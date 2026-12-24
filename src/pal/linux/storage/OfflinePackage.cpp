@@ -94,6 +94,23 @@ bool validateInfo(OfflinePackageInfo* info, StorageError* error) {
         }
         return false;
     }
+    if (info->formatVersion < 0 || info->features.size() > 64 ||
+        std::any_of(info->features.cbegin(), info->features.cend(), [](const QString& feature) {
+            return feature.isEmpty() || feature.size() > 64;
+        })) {
+        if (error) {
+            *error = makeStorageError(StorageErrorCode::InvalidArgument,
+                                      QStringLiteral("formatVersion 或 features 不合法"), info->id);
+        }
+        return false;
+    }
+    if (info->hasCenter && !(std::abs(info->centerLat) <= 90.0 && std::abs(info->centerLon) <= 180.0)) {
+        if (error) {
+            *error = makeStorageError(StorageErrorCode::InvalidArgument,
+                                      QStringLiteral("center 不是合法 WGS84 坐标"), info->id);
+        }
+        return false;
+    }
     if (info->name.isEmpty()) info->name = info->id;
     if (info->name.size() > 200 || info->description.size() > 4096 ||
         info->license.size() > 200 || info->attribution.size() > 1024) {
@@ -364,6 +381,34 @@ bool OfflinePackage::parseManifest(const QByteArray& json, OfflinePackageInfo* i
         info->versionCode = versionCodeFromString(info->version);
     }
 
+    // 可选字段；旧清单没有这些内容。
+    const QJsonValue formatVersion = root.value(QStringLiteral("formatVersion"));
+    if (!formatVersion.isUndefined()) {
+        qint64 number = 0;
+        if (!readJsonInteger(formatVersion, &number) || number < 0 || number > std::numeric_limits<int>::max()) {
+            if (error) {
+                *error = makeStorageError(StorageErrorCode::InvalidArgument,
+                                          QStringLiteral("formatVersion 必须是非负整数"));
+            }
+            return false;
+        }
+        info->formatVersion = static_cast<int>(number);
+    }
+    for (const QJsonValue& feature : root.value(QStringLiteral("features")).toArray())
+        info->features.append(feature.toString());
+    const QJsonValue center = root.value(QStringLiteral("center"));
+    if (!center.isUndefined()) {
+        if (!readJsonDouble(center.toObject().value(QStringLiteral("lat")), &info->centerLat) ||
+            !readJsonDouble(center.toObject().value(QStringLiteral("lon")), &info->centerLon)) {
+            if (error) {
+                *error = makeStorageError(StorageErrorCode::InvalidArgument,
+                                          QStringLiteral("center 必须包含有限的 lat/lon"));
+            }
+            return false;
+        }
+        info->hasCenter = true;
+    }
+
     const QJsonValue bounds = root.value(QStringLiteral("bounds"));
     if (!bounds.isUndefined()) {
         if (!bounds.isObject()) {
@@ -521,6 +566,13 @@ QByteArray OfflinePackage::serializeManifest(const OfflinePackageInfo& info) {
     root.insert(QStringLiteral("version"), info.version);
     root.insert(QStringLiteral("versionCode"), info.versionCode);
     root.insert(QStringLiteral("format"), info.format);
+    if (info.formatVersion > 0) root.insert(QStringLiteral("formatVersion"), info.formatVersion);
+    if (!info.features.isEmpty())
+        root.insert(QStringLiteral("features"), QJsonArray::fromStringList(info.features));
+    if (info.hasCenter) {
+        root.insert(QStringLiteral("center"), QJsonObject{{QStringLiteral("lat"), info.centerLat},
+                                                          {QStringLiteral("lon"), info.centerLon}});
+    }
     if (!info.description.isEmpty()) root.insert(QStringLiteral("description"), info.description);
     if (!info.license.isEmpty()) root.insert(QStringLiteral("license"), info.license);
     if (!info.attribution.isEmpty()) root.insert(QStringLiteral("attribution"), info.attribution);
@@ -676,6 +728,11 @@ bool OfflinePackage::build(const QString& sourcePath, const QString& outputDirec
     info.version = spec.version;
     info.versionCode = spec.versionCode > 0 ? spec.versionCode : versionCodeFromString(spec.version);
     info.format = spec.format;
+    info.formatVersion = spec.formatVersion;
+    info.features = spec.features;
+    info.hasCenter = spec.hasCenter;
+    info.centerLat = spec.centerLat;
+    info.centerLon = spec.centerLon;
     info.description = spec.description;
     info.license = spec.license;
     info.attribution = spec.attribution;

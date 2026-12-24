@@ -1,182 +1,243 @@
-// 1 号（第 4 次作业）：语音的地点、起终点与地图操作指令。只在构建含语音时编译（见 CMakeLists.txt）。
+// 1 号：需要地图、起终点或收藏的语音指令。只在构建含语音时编译（见 CMakeLists.txt）。
 //
-// 参照位置（“最近的…”“我在哪”“收藏这里”）：导航中为车辆位置，否则为最近一次系统定位（地图页
-// currentPosition），都没有时用起点；“最近的…”在没有任何参照位置时拒绝并提示先设起点或定位。
-// 地点查找在工作线程（QtConcurrent）进行；新请求使旧请求作废，过期结果丢弃。
+// 一条指令的过程：
+//   1. 固定指令（主题、总览、收藏、定位等，见 runsOnClient）直接在本机执行；
+//   2. 其余交给当前地图理解（MapDataSource::understand）：离线地图在本机，在线地图在服务端，
+//      两者用同一个函数，返回要说的话和要做的操作；收藏名只在本机查，不发给服务端；
+//   3. 更换目的地或清除路线时先显示确认条，回答“确认”后才执行。
+// 理解在工作线程进行；新指令使旧的作废。理解或确认期间起终点、导航或地图变了，就不再执行。
+// 参照位置：导航中为车辆位置，否则为最近一次系统定位，都没有时用起点。
 #include "app/MainWindow.h"
 
+#include "app/MapDataSource.h"
 #include "app/NavigationWorkflow.h"
 #include "app/user/UserDataService.h"
+#include "app/voice/VoiceInterpreter.h"
 #include "app/voice/VoiceNavigationBridge.h"
-#include "app/voice/VoicePlaces.h"
 #include "ui/common/Theme.h"
 
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QFutureWatcher>
+#include <QTimer>
 #include <QtConcurrent/QtConcurrent>
 
 #include <utility>
 
 namespace p1::app {
+using protocol::VoiceActionType;
 
 namespace {
+constexpr int kQuestionMs = 30000;
 
 bool callBool(QObject* o, const char* method) {
     bool ok = false;
     QMetaObject::invokeMethod(o, method, Q_RETURN_ARG(bool, ok));
     return ok;
 }
-
 std::optional<QPointF> callPoint(QObject* o, const char* method) {
     QVariant v;
     QMetaObject::invokeMethod(o, method, Q_RETURN_ARG(QVariant, v));
     if (!v.isValid()) return std::nullopt;
     return v.toPointF();
 }
+void showStatus(QObject* map, const QString& text) { QMetaObject::invokeMethod(map, "showVoiceStatus", Q_ARG(QString, text)); }
 
-struct PlaceResult {
-    std::optional<PlaceHit> hit;
+struct Understood {
+    protocol::VoiceReply reply;
     QString error;
 };
-
-// “这里/当前位置/我的位置”指向参照位置，而不是兴趣点。
-bool meansHere(const QString& w) {
-    for (const char* x : {"这里", "这儿", "当前位置", "我的位置", "我这里", "现在的位置", "我现在的位置"})
-        if (w == QString::fromUtf8(x)) return true;
-    return false;
-}
-
 }  // namespace
+
+struct MainWindow::VoiceBasis {
+    quint64 map = 0;
+    bool navigating = false;
+    std::optional<QPointF> start, destination;
+    bool operator==(const VoiceBasis& o) const { return map == o.map && navigating == o.navigating && start == o.start && destination == o.destination; }
+};
+struct MainWindow::VoiceQuestion {
+    protocol::VoiceReply reply;
+    VoiceBasis basis;
+};
+
+void MainWindow::connectVoiceCommands() {
+    connect(voiceBridge_, &VoiceNavigationBridge::applicationCommandRequested, this, &MainWindow::handleVoiceAppCommand);
+    connect(voiceBridge_, &VoiceNavigationBridge::answered, this, &MainWindow::answerVoiceQuestion);
+    connect(voiceBridge_, &VoiceNavigationBridge::commandRecognized, this, [this](const VoiceCommand& c) {
+        if (c.kind != VoiceCommandKind::None) closeVoiceQuestion();  // 说了别的指令：之前的问题作废
+    });
+    connect(map_, SIGNAL(confirmationAnswered(bool)), this, SLOT(answerVoiceQuestion(bool)));
+    connect(qApp, &QCoreApplication::aboutToQuit, this, [this] { if (voicePlaceCancel_) voicePlaceCancel_->store(true); });  // 退出时不等网络
+    connect(workflow_, &NavigationWorkflow::changed, this, [this] {
+        if (voiceQuestion_ && !(voiceQuestion_->basis == voiceBasis())) closeVoiceQuestion();
+    });
+}
 
 void MainWindow::voiceReply(const QString& text, bool urgent) {
     if (voiceBridge_) voiceBridge_->announce(text, urgent);
-    QMetaObject::invokeMethod(map_, "showVoiceStatus", Q_ARG(QString, text));
+    showStatus(map_, voiceHeard_.isEmpty() ? text : QStringLiteral("“%1” · %2").arg(voiceHeard_, text));
     notify(text);
 }
 
-// 设置起点或终点并给出下一步：导航中改终点则从车辆位置重新规划并继续导航；navigate 时规划并开始导航；
-// 否则两端都有时只规划路线，等待“开始导航”。
-void MainWindow::applyVoiceEndpoint(bool start, QPointF geo, const QString& name, bool navigate, const QString& detail) {
-    const bool navigating = callBool(map_, "navigationActive");
-    setCurrentPage("map");
-    if (start) {
-        if (navigating) { voiceReply(QStringLiteral("导航中不能修改起点，请先说“停止导航”"), true); return; }
-        workflow_->setEndpoint(true, geo);
-        startName_ = std::make_pair(geo, name);
-        const bool planned = workflow_->endPoint() && callBool(map_, "planNow");
-        voiceReply(QStringLiteral("已将%1设为起点%2%3").arg(name, detail, planned ? QStringLiteral("，正在规划路线") : QString()));
-        return;
-    }
-    // 没有起点但有当前位置（定位/车辆）时，以当前位置为起点。
-    if (!workflow_->startPoint() && !navigating)
-        if (const auto here = callPoint(map_, "currentPosition")) {
-            workflow_->setEndpoint(true, *here);
-            startName_ = std::make_pair(*here, QStringLiteral("我的位置"));
-        }
-    workflow_->setEndpoint(false, geo);
-    endName_ = std::make_pair(geo, name);
-    if (!callBool(map_, "hasMap")) {
-        voiceReply(QStringLiteral("已将%1设为终点，请先加载地图").arg(name), true);
-        return;
-    }
-    if (navigating) {
-        lastRecorded_.reset();
-        const bool ok = callBool(map_, "rerouteNow");
-        voiceReply(ok ? QStringLiteral("目的地改为%1%2，正在重新规划路线").arg(name, detail)
-                      : QStringLiteral("已将%1设为终点，但当前无法重新规划").arg(name), !ok);
-        return;
-    }
-    if (!workflow_->startPoint()) {
-        voiceReply(QStringLiteral("已将%1设为终点%2。请设置起点，或说“定位我的位置”").arg(name, detail));
-        return;
-    }
-    if (navigate) {
-        const bool ok = callBool(map_, "navigateNow");
-        voiceReply(ok ? QStringLiteral("正在规划去%1的路线并开始导航%2").arg(name, detail)
-                      : QStringLiteral("已将%1设为终点，但当前无法开始导航").arg(name), !ok);
-        return;
-    }
-    const bool planned = callBool(map_, "planNow");
-    voiceReply(QStringLiteral("已将%1设为目的地%2%3").arg(name, detail,
-        planned ? QStringLiteral("，正在规划路线，说“开始导航”即可出发") : QString()));
+VoiceSituation MainWindow::voiceSituation() const {
+    VoiceSituation s;
+    s.mapOpen = workflow_->map() != nullptr;
+    s.navigating = callBool(map_, "navigationActive");
+    s.paused = callBool(map_, "navigationPaused");
+    QMetaObject::invokeMethod(map_, "navigationHandle", Q_RETURN_ARG(QString, s.navigationHandle));
+    s.driving = workflow_->routeMode() == RouteMode::Driving;
+    s.position = callPoint(map_, "currentPosition");
+    s.start = workflow_->startPoint();
+    s.destination = workflow_->endPoint();
+    s.viewCenter = callPoint(map_, "viewCenter");
+    return s;
 }
 
-// 地点 → 坐标：收藏（完全相同优先）→ 最近的同名兴趣点或该类地点。nearestOnly（“最近的…”）跳过收藏，
-// 且必须有参照位置；其他情况没有参照位置时以地图视野中心为参照。
-void MainWindow::resolveVoicePlace(bool start, const QString& spoken, bool navigate, bool nearestOnly) {
-    const QString place = spoken.trimmed();
-    if (place.isEmpty()) { voiceReply(QStringLiteral("没有听清地点名称"), true); return; }
-    if (!nearestOnly && meansHere(place)) {
-        if (const auto here = callPoint(map_, "currentPosition")) { applyVoiceEndpoint(start, *here, QStringLiteral("我的位置"), navigate, {}); return; }
-        if (start) {
-            VoiceCommand locate;
-            locate.kind = VoiceCommandKind::SetStartToMyLocation;
-            handleVoiceAppCommand(locate);
-        } else {
-            voiceReply(QStringLiteral("还没有你的位置，可以说“定位我的位置”"), true);
-        }
-        return;
-    }
-    if (!nearestOnly)
-        if (const auto favorite = userData_->findFavorite(place)) {
-            applyVoiceEndpoint(start, QPointF(favorite->lon, favorite->lat), favorite->name, navigate, QStringLiteral("（收藏）"));
-            return;
-        }
-    if (!callBool(map_, "hasMap")) {
-        voiceReply(QStringLiteral("请先加载地图，再查找%1").arg(place), true);
-        return;
-    }
-    const auto& dataset = workflow_->activeDataset();
-    if (!dataset || dataset->cachePath.isEmpty() || dataset->sourceFormat == QLatin1String("osmx")) {
-        voiceReply(QStringLiteral("当前地图没有兴趣点数据（仅标准 OSM 导入提供），无法查找%1").arg(place), true);
-        return;
-    }
-    // 参照位置：当前位置 → 起点 →（非“最近的”）视野中心。
-    std::optional<QPointF> origin = callPoint(map_, "currentPosition");
-    QString originLabel = QStringLiteral("当前位置");
-    if (!origin && workflow_->startPoint()) { origin = workflow_->startPoint(); originLabel = QStringLiteral("起点"); }
-    if (!origin && !nearestOnly) { origin = callPoint(map_, "viewCenter"); originLabel = QStringLiteral("地图中心"); }
-    if (!origin) {
-        voiceReply(QStringLiteral("要查找最近的%1，请先设置起点，或说“定位我的位置”").arg(place), true);
-        return;
-    }
-    if (voicePlaceCancel_) voicePlaceCancel_->store(true);
-    auto token = std::make_shared<std::atomic_bool>(false);
-    voicePlaceCancel_ = token;
-    QMetaObject::invokeMethod(map_, "showVoiceStatus", Q_ARG(QString, QStringLiteral("正在查找离%1最近的%2…").arg(originLabel, place)));
-    auto* watcher = new QFutureWatcher<PlaceResult>(this);
-    connect(watcher, &QFutureWatcher<PlaceResult>::finished, this,
-            [this, watcher, token, start, navigate, nearestOnly, place, originLabel] {
-        const PlaceResult r = watcher->result();
-        watcher->deleteLater();
-        if (token->load()) return;
-        if (!r.error.isEmpty()) { voiceReply(QStringLiteral("查找%1失败：%2").arg(place, r.error), true); return; }
-        if (!r.hit) {
-            voiceReply(nearestOnly ? QStringLiteral("附近 100 公里内没有找到%1").arg(place)
-                                   : QStringLiteral("没有找到%1，可以换个说法，或先收藏这个地点").arg(place), true);
-            return;
-        }
-        const QString detail = QStringLiteral("，距%1%2").arg(originLabel, spokenDistance(r.hit->distanceM));
-        const QString name = nearestOnly && r.hit->name == r.hit->kindLabel ? QStringLiteral("最近的") + r.hit->name : r.hit->name;
-        applyVoiceEndpoint(start, r.hit->geo, name, navigate, detail);
-    });
-    watcher->setFuture(QtConcurrent::run([cache = dataset->cachePath, place, from = *origin, token]() -> PlaceResult {
-        try {
-            return {findNearestPlace(cache, place, from, 100.0, token), {}};
-        } catch (const std::exception& e) {
-            return {std::nullopt, token->load() ? QString() : QString::fromUtf8(e.what())};
-        }
-    }));
+MainWindow::VoiceBasis MainWindow::voiceBasis() const {
+    return {workflow_->datasetRevision(), callBool(map_, "navigationActive"), workflow_->startPoint(), workflow_->endPoint()};
 }
 
 void MainWindow::handleVoiceAppCommand(const VoiceCommand& c) {
     if (!map_) return;
+    if (c.kind == VoiceCommandKind::None && voiceQuestion_) {
+        const QString text = QStringLiteral("没有听懂“%1”，请说“确认”或“取消”").arg(c.heard.trimmed());
+        showStatus(map_, text);
+        notify(text);
+        return;
+    }
+    voiceHeard_ = c.heard.trimmed();
+    if (c.kind == VoiceCommandKind::StartNavigation || c.kind == VoiceCommandKind::Reroute) setCurrentPage("map");
+    if (runsOnClient(c.kind)) runVoiceOnClient(c);
+    else understandVoice(c);
+}
+
+void MainWindow::understandVoice(const VoiceCommand& c) {
+    if (voicePlaceCancel_) voicePlaceCancel_->store(true);
+    auto token = std::make_shared<std::atomic_bool>(false);
+    voicePlaceCancel_ = token;
+    const auto situation = voiceSituation();
+    const auto basis = voiceBasis();
+    std::optional<protocol::VoiceCandidate> favorite;
+    if (mayNameFavorite(c.kind))
+        if (const auto saved = userData_->findFavorite(c.argument.trimmed()))
+            favorite = protocol::VoiceCandidate{saved->name, QStringLiteral("收藏"), QPointF(saved->lon, saved->lat), {}};
+    const auto map = workflow_->map();
+    if (favorite || !map) return receiveVoiceReply(interpretVoiceCommand(c, situation, {}, favorite), basis);  // 不需要查地图
+    showStatus(map_, c.argument.isEmpty() ? QStringLiteral("正在处理“%1”…").arg(c.heard.trimmed()) : QStringLiteral("正在查找%1…").arg(c.argument));
+    auto* watcher = new QFutureWatcher<Understood>(this);
+    connect(watcher, &QFutureWatcher<Understood>::finished, this, [this, watcher, token, basis] {
+        const Understood r = watcher->result();
+        watcher->deleteLater();
+        if (token->load()) return;
+        if (r.error.isEmpty()) receiveVoiceReply(r.reply, basis);
+        else voiceReply(QStringLiteral("无法处理这条指令：%1").arg(r.error), true);
+    });
+    watcher->setFuture(QtConcurrent::run([map, text = c.heard, situation, token]() -> Understood {
+        try { return {map->understand(text, situation, token), {}}; }
+        catch (const std::exception& e) { return {{}, QString::fromUtf8(e.what())}; }
+    }));
+}
+
+void MainWindow::receiveVoiceReply(const protocol::VoiceReply& reply, const VoiceBasis& basis) {
+    if (!reply.understood) {  // 只显示，不出声：可能只是周围有人说话
+        const QString text = reply.speech ? reply.speech->text : QStringLiteral("没有听懂");
+        showStatus(map_, text);
+        notify(text);
+        return;
+    }
+    if (reply.actions.isEmpty()) {
+        if (reply.speech) voiceReply(reply.speech->text, reply.speech->urgent);
+        return;
+    }
+    if (!(basis == voiceBasis())) return voiceReply(QStringLiteral("地图或导航状态刚刚改变了，请再说一遍"), true);
+    if (!reply.needsConfirmation) return performVoiceActions(reply, false);
+    voiceQuestion_ = std::make_shared<VoiceQuestion>(VoiceQuestion{reply, basis});
+    setCurrentPage("map");
+    voiceBridge_->awaitAnswer(true);
+    voiceReply(reply.speech ? reply.speech->text : reply.confirmationPrompt, true);
+    QMetaObject::invokeMethod(map_, "askConfirmation", Q_ARG(QString, reply.confirmationPrompt));
+    QTimer::singleShot(kQuestionMs, this, [this, asked = std::weak_ptr<VoiceQuestion>(voiceQuestion_)] {
+        if (!voiceQuestion_ || asked.lock() != voiceQuestion_) return;
+        closeVoiceQuestion();
+        showStatus(map_, QStringLiteral("没有收到回答，已取消"));
+    });
+}
+
+void MainWindow::closeVoiceQuestion() {
+    if (!voiceQuestion_) return;
+    voiceQuestion_.reset();
+    voiceBridge_->awaitAnswer(false);
+    QMetaObject::invokeMethod(map_, "closeConfirmation");
+}
+
+void MainWindow::answerVoiceQuestion(bool yes) {
+    const auto question = voiceQuestion_;
+    closeVoiceQuestion();
+    if (!question) return;
+    if (!yes) voiceReply(QStringLiteral("已取消"), true);
+    else if (!(question->basis == voiceBasis())) voiceReply(QStringLiteral("地图或导航状态刚刚改变了，请再说一遍"), true);
+    else performVoiceActions(question->reply, true);
+}
+
+void MainWindow::performVoiceActions(const protocol::VoiceReply& reply, bool confirmed) {
+    setCurrentPage("map");
+    // 改端点会先停止导航，之后就读不到车辆位置了：换目的地要从车辆现在的位置出发。
+    const auto vehicle = callBool(map_, "navigationActive") ? callPoint(map_, "currentPosition") : std::nullopt;
+    const auto client = [this](VoiceCommandKind kind, const QString& argument = {}) { runVoiceOnClient({kind, argument, {}}); };
+    QString destination, failed;
+    for (const auto& a : reply.actions) {
+        const auto* at = a.candidateIndex >= 0 && a.candidateIndex < reply.candidates.size() ? &reply.candidates[a.candidateIndex] : nullptr;
+        switch (a.type) {
+        case VoiceActionType::SetStart:
+            if (!at) break;
+            workflow_->setEndpoint(true, at->at);
+            startName_ = std::make_pair(at->at, at->name);
+            break;
+        case VoiceActionType::SetDestination:
+            if (!at) break;
+            if (vehicle) {
+                workflow_->setEndpoint(true, *vehicle);
+                startName_ = std::make_pair(*vehicle, QStringLiteral("我的位置"));
+            }
+            workflow_->setEndpoint(false, at->at);
+            endName_ = std::make_pair(at->at, at->name);
+            destination = at->name;
+            break;
+        case VoiceActionType::PlanRoute: if (!callBool(map_, "planNow")) failed = QStringLiteral("规划路线"); break;
+        case VoiceActionType::StartNavigation: if (!callBool(map_, "navigateNow")) failed = QStringLiteral("开始导航"); break;
+        case VoiceActionType::NavigationAction:
+            if (a.text == QLatin1String("reroute")) {
+                lastRecorded_.reset();
+                if (!callBool(map_, "rerouteNow")) failed = QStringLiteral("重新规划");
+            } else if (a.text == QLatin1String("pause")) voiceBridge_->control(VoiceCommandKind::PauseNavigation);
+            else if (a.text == QLatin1String("resume")) voiceBridge_->control(VoiceCommandKind::ResumeNavigation);
+            else if (a.text == QLatin1String("stop")) voiceBridge_->control(VoiceCommandKind::StopNavigation);
+            break;
+        case VoiceActionType::ClearRoute:
+            workflow_->clearEndpoints();
+            startName_.reset();
+            endName_.reset();
+            break;
+        case VoiceActionType::SetRouteMode: QMetaObject::invokeMethod(map_, "applyRouteMode", Q_ARG(bool, a.on)); break;
+        // 以下由各自的函数回答，不再播报 speech。
+        case VoiceActionType::LocateMe: return client(VoiceCommandKind::SetStartToMyLocation);
+        case VoiceActionType::SaveFavorite: return client(VoiceCommandKind::SaveFavorite, a.text);
+        case VoiceActionType::ShowRouteOverview: return client(VoiceCommandKind::RouteOverview);
+        case VoiceActionType::SetTheme: return client(a.on ? VoiceCommandKind::DarkTheme : VoiceCommandKind::LightTheme);
+        case VoiceActionType::SpeakRemaining: return voiceBridge_->control(VoiceCommandKind::AskRemaining);
+        case VoiceActionType::Zoom: emit voiceBridge_->zoomRequested(a.on); break;
+        case VoiceActionType::SetVoiceGuidance: voiceBridge_->handleRecognized(a.on ? QStringLiteral("打开语音播报") : QStringLiteral("关闭语音播报")); return;
+        }
+    }
+    const auto& speech = confirmed ? reply.speechOnConfirm : reply.speech;
+    if (!failed.isEmpty())
+        voiceReply(destination.isEmpty() ? QStringLiteral("当前无法%1").arg(failed) : QStringLiteral("已将%1设为终点，但当前无法%2").arg(destination, failed), true);
+    else if (speech) voiceReply(speech->text, speech->urgent);
+}
+
+// 固定指令中由应用层执行的部分；暂停、停止、缩放、播报开关等在 VoiceNavigationBridge 中执行。
+void MainWindow::runVoiceOnClient(const VoiceCommand& c) {
     switch (c.kind) {
-    case VoiceCommandKind::NavigateTo: resolveVoicePlace(false, c.argument, true, false); break;
-    case VoiceCommandKind::SetDestination: resolveVoicePlace(false, c.argument, false, false); break;
-    case VoiceCommandKind::SetStart: resolveVoicePlace(true, c.argument, false, false); break;
-    case VoiceCommandKind::FindNearby: resolveVoicePlace(false, c.argument, false, true); break;
-    case VoiceCommandKind::NavigateToNearby: resolveVoicePlace(false, c.argument, true, true); break;
     case VoiceCommandKind::SetStartToMyLocation: {
         setCurrentPage("map");
         if (callBool(map_, "navigationActive")) { voiceReply(QStringLiteral("导航中，车辆位置就是当前出发点")); break; }
@@ -184,38 +245,7 @@ void MainWindow::handleVoiceAppCommand(const VoiceCommand& c) {
         bool ok = false;
         QMetaObject::invokeMethod(map_, "locateMeNow", Q_RETURN_ARG(bool, ok), Q_ARG(bool, true));
         if (!ok) { voiceLocatePending_ = false; voiceReply(QStringLiteral("请先加载地图，再定位你的位置"), true); }
-        else if (voiceLocatePending_) QMetaObject::invokeMethod(map_, "showVoiceStatus", Q_ARG(QString, QStringLiteral("正在定位你的位置…")));
-        break;
-    }
-    case VoiceCommandKind::WhereAmI: {
-        std::optional<QPointF> here = callPoint(map_, "currentPosition");
-        QString who = QStringLiteral("你");
-        if (!here && workflow_->startPoint()) { here = workflow_->startPoint(); who = QStringLiteral("起点"); }
-        if (!here) { voiceReply(QStringLiteral("还没有你的位置，可以说“定位我的位置”"), true); break; }
-        const auto& dataset = workflow_->activeDataset();
-        if (!dataset || dataset->cachePath.isEmpty() || dataset->sourceFormat == QLatin1String("osmx")) {
-            voiceReply(QStringLiteral("%1在北纬%2度、东经%3度").arg(who).arg(here->y(), 0, 'f', 4).arg(here->x(), 0, 'f', 4));
-            break;
-        }
-        if (voicePlaceCancel_) voicePlaceCancel_->store(true);
-        auto token = std::make_shared<std::atomic_bool>(false);
-        voicePlaceCancel_ = token;
-        auto* watcher = new QFutureWatcher<PlaceResult>(this);
-        connect(watcher, &QFutureWatcher<PlaceResult>::finished, this, [this, watcher, token, who] {
-            const PlaceResult r = watcher->result();
-            watcher->deleteLater();
-            if (token->load()) return;
-            if (!r.error.isEmpty()) voiceReply(QStringLiteral("查询位置失败：") + r.error, true);
-            else if (!r.hit) voiceReply(QStringLiteral("%1附近一公里内没有已命名的地点").arg(who));
-            else voiceReply(QStringLiteral("%1在%2附近，相距%3").arg(who, r.hit->name, spokenDistance(r.hit->distanceM)));
-        });
-        watcher->setFuture(QtConcurrent::run([cache = dataset->cachePath, from = *here, token]() -> PlaceResult {
-            try {
-                return {nearestNamedPlace(cache, from, 1000, token), {}};
-            } catch (const std::exception& e) {
-                return {std::nullopt, token->load() ? QString() : QString::fromUtf8(e.what())};
-            }
-        }));
+        else if (voiceLocatePending_) showStatus(map_, QStringLiteral("正在定位你的位置…"));
         break;
     }
     case VoiceCommandKind::SaveFavorite: {
@@ -228,26 +258,10 @@ void MainWindow::handleVoiceAppCommand(const VoiceCommand& c) {
         else voiceReply(QStringLiteral("收藏失败：") + userData_->lastError(), true);
         break;
     }
-    case VoiceCommandKind::ClearRoute:
-        if (callBool(map_, "navigationActive")) { voiceReply(QStringLiteral("导航中不能清除路线，请先说“停止导航”"), true); break; }
-        workflow_->clearEndpoints();
-        startName_.reset();
-        endName_.reset();
-        voiceReply(QStringLiteral("已清除起终点与路线"));
-        break;
     case VoiceCommandKind::RouteOverview:
         setCurrentPage("map");
-        voiceReply(callBool(map_, "showRoute") ? QStringLiteral("已显示全程路线") : QStringLiteral("当前没有路线"), false);
+        voiceReply(callBool(map_, "showRoute") ? QStringLiteral("已显示全程路线") : QStringLiteral("当前没有路线"));
         break;
-    case VoiceCommandKind::DrivingMode:
-    case VoiceCommandKind::GeneralMode: {
-        const bool driving = c.kind == VoiceCommandKind::DrivingMode;
-        QMetaObject::invokeMethod(map_, "applyRouteMode", Q_ARG(bool, driving));
-        const bool replan = workflow_->startPoint() && workflow_->endPoint();
-        voiceReply(QStringLiteral("已切换到%1%2").arg(driving ? QStringLiteral("行车模式") : QStringLiteral("一般模式"),
-                                                    replan ? QStringLiteral("，正在按新模式重新规划") : QString()));
-        break;
-    }
     case VoiceCommandKind::DarkTheme:
     case VoiceCommandKind::LightTheme:
         theme_.setDark(c.kind == VoiceCommandKind::DarkTheme);

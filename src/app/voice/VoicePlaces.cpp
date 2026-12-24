@@ -5,6 +5,7 @@
 
 #include <QRegularExpression>
 
+#include <algorithm>
 #include <cmath>
 
 namespace p1::app {
@@ -96,13 +97,14 @@ QString categoryHitName(const QString& name, const QString& label) {
 }
 
 // 由近及远按类别搜索：框内取到的候选按距离排序，只有落在当前半径内的才确定为最近（框角比半径远）。
-std::optional<PlaceHit> nearestByCategory(const data::ImportedDataset& dataset, const PlaceCategory& c, QPointF origin,
-                                          double maxKm, const std::shared_ptr<std::atomic_bool>& cancel) {
+QVector<data::PoiHit> placesByCategory(const data::ImportedDataset& dataset, const PlaceCategory& c, QPointF origin, int limit,
+                                       double maxKm, const std::shared_ptr<std::atomic_bool>& cancel) {
     const double lat = origin.y(), lon = origin.x();
-    std::optional<PlaceHit> best;
+    QVector<data::PoiHit> found;
     for (double km : {1.0, 3.0, 10.0, 30.0, 100.0}) {
         km = std::min(km, maxKm);
         check(cancel);
+        found.clear();
         data::OsmxBounds box;
         const double dLat = km / 111.32, dLon = km / (111.32 * std::max(0.05, std::cos(lat * M_PI / 180.0)));
         box.minLat = lat - dLat; box.maxLat = lat + dLat; box.minLon = lon - dLon; box.maxLon = lon + dLon; box.valid = true;
@@ -112,15 +114,24 @@ std::optional<PlaceHit> nearestByCategory(const data::ImportedDataset& dataset, 
             // 上限 10000 由契约限定；只有 100 km 一档在大城市可能截断，截断时结果仍是框内已取到的最近者。
             for (const auto& poi : dataset.pois(box, key, 10000)) {
                 if (!c.tags.contains(Tag(poi.category, poi.kind))) continue;
-                const double d = data::poiDistanceMeters(lat, lon, poi.latitude, poi.longitude);
-                if (!best || d < best->distanceM)
-                    best = PlaceHit{QPointF(poi.longitude, poi.latitude), categoryHitName(poi.name, c.label), c.label, d};
+                found.append({poi, 0, data::poiDistanceMeters(lat, lon, poi.latitude, poi.longitude)});
             }
         }
-        if (best && best->distanceM <= km * 1000.0) return best;
+        std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.distanceM < b.distanceM; });
+        if (found.size() >= limit && found[limit - 1].distanceM <= km * 1000.0) break;
         if (km >= maxKm) break;
     }
-    return best && best->distanceM <= maxKm * 1000.0 ? best : std::nullopt;
+    while (!found.isEmpty() && found.last().distanceM > maxKm * 1000.0) found.removeLast();
+    if (found.size() > limit) found.resize(limit);
+    return found;
+}
+
+std::optional<PlaceHit> nearestByCategory(const data::ImportedDataset& dataset, const PlaceCategory& c, QPointF origin,
+                                          double maxKm, const std::shared_ptr<std::atomic_bool>& cancel) {
+    const auto hits = placesByCategory(dataset, c, origin, 1, maxKm, cancel);
+    if (hits.isEmpty()) return std::nullopt;
+    const auto& poi = hits.first().poi;
+    return PlaceHit{QPointF(poi.longitude, poi.latitude), categoryHitName(poi.name, c.label), c.label, hits.first().distanceM};
 }
 
 // 名称匹配：取离参照最近的 20 个“名称包含”结果，再按 名称完全相同 > 以说法开头 > 仅包含 排序，
@@ -193,6 +204,16 @@ std::optional<PlaceHit> findNearestPlace(const QString& cachePath, const QString
     check(cancel);
     if (!byName && category && exact) byName = nearestByName(cachePath, text, origin, maxKm, cancel);
     return byName;
+}
+
+QVector<data::PoiHit> nearestPlaces(const QString& cachePath, const PlaceCategory& category, QPointF origin, int limit,
+                                    double maxKm, const std::shared_ptr<std::atomic_bool>& cancel) {
+    return placesByCategory(data::ImportedDataset(cachePath), category, origin, limit, maxKm, cancel);
+}
+
+QString placeKindLabel(const QString& category, const QString& kind) {
+    for (const auto& entry : categories()) if (entry.category.tags.contains(Tag(category, kind))) return entry.category.label;
+    return kind.isEmpty() ? category : category + QLatin1Char('/') + kind;
 }
 
 std::optional<PlaceHit> nearestNamedPlace(const QString& cachePath, QPointF origin, double radiusM,

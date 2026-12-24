@@ -8,7 +8,7 @@
 //     事件（桥接据此播报“导航已暂停”等确认语）；
 //   - start()/locationUpdated()/requestReroute()/routeResultReady()… 属于 4 号状态机与 3 号算法的输入，
 //     地图页由 NavigationWorkflow 驱动，这里一律拒绝（返回 0 / 忽略）。开始导航与重算由桥接的
-//     startNavigationRequested()/rerouteRequested() 信号交给地图页处理。
+//     applicationCommandRequested() 信号交给地图页处理。
 //   - 不转发引导（guidanceUpdated）：地图页的转向播报已经由 SimulatedDrive::announcement() 送达桥接，
 //     再转发会重复播报。
 // 线程：GUI 线程。drive 由地图页拥有，可能先于本对象销毁（QPointer 保护）。

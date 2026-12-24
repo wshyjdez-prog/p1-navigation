@@ -1,0 +1,383 @@
+{
+ "version": 1,
+ "examples": [
+  {
+   "name": "start",
+   "text": "开始导航",
+   "intent": "startNavigation",
+   "argument": ""
+  },
+  {
+   "name": "start vosk spaces",
+   "text": "开始 导航",
+   "intent": "startNavigation",
+   "argument": ""
+  },
+  {
+   "name": "start whisper punct",
+   "text": "开始导航。",
+   "intent": "startNavigation",
+   "argument": ""
+  },
+  {
+   "name": "start traditional",
+   "text": "開始導航",
+   "intent": "startNavigation",
+   "argument": ""
+  },
+  {
+   "name": "stop",
+   "text": "停止导航",
+   "intent": "stopNavigation",
+   "argument": ""
+  },
+  {
+   "name": "stop polite",
+   "text": "请帮我结束导航",
+   "intent": "stopNavigation",
+   "argument": ""
+  },
+  {
+   "name": "pause",
+   "text": "暂停导航",
+   "intent": "pauseNavigation",
+   "argument": ""
+  },
+  {
+   "name": "pause traditional",
+   "text": "暫停導航",
+   "intent": "pauseNavigation",
+   "argument": ""
+  },
+  {
+   "name": "resume",
+   "text": "继续导航",
+   "intent": "resumeNavigation",
+   "argument": ""
+  },
+  {
+   "name": "resume traditional",
+   "text": "繼續導航",
+   "intent": "resumeNavigation",
+   "argument": ""
+  },
+  {
+   "name": "reroute",
+   "text": "重新规划路线",
+   "intent": "reroute",
+   "argument": ""
+  },
+  {
+   "name": "reroute other",
+   "text": "换一条路",
+   "intent": "reroute",
+   "argument": ""
+  },
+  {
+   "name": "remaining",
+   "text": "还有多远",
+   "intent": "askRemaining",
+   "argument": ""
+  },
+  {
+   "name": "eta",
+   "text": "现在几点到达",
+   "intent": "askRemaining",
+   "argument": ""
+  },
+  {
+   "name": "zoom in",
+   "text": "放大地图",
+   "intent": "zoomIn",
+   "argument": ""
+  },
+  {
+   "name": "zoom out",
+   "text": "缩小 地图",
+   "intent": "zoomOut",
+   "argument": ""
+  },
+  {
+   "name": "voice off",
+   "text": "关闭语音播报",
+   "intent": "voiceGuidanceOff",
+   "argument": ""
+  },
+  {
+   "name": "voice on",
+   "text": "打开语音播报",
+   "intent": "voiceGuidanceOn",
+   "argument": ""
+  },
+  {
+   "name": "navigate to",
+   "text": "导航到武汉大学",
+   "intent": "navigateTo",
+   "argument": "武汉大学"
+  },
+  {
+   "name": "go to",
+   "text": "我想去黄鹤楼",
+   "intent": "navigateTo",
+   "argument": "黄鹤楼"
+  },
+  {
+   "name": "noise",
+   "text": "今天天气不错",
+   "intent": null,
+   "argument": ""
+  },
+  {
+   "name": "empty",
+   "text": "",
+   "intent": null,
+   "argument": ""
+  },
+  {
+   "name": "find nearest parking",
+   "text": "定位最近的停车场",
+   "intent": "findNearby",
+   "argument": "停车场"
+  },
+  {
+   "name": "find nearest vosk spaces",
+   "text": "定位 最近 的 停车场",
+   "intent": "findNearby",
+   "argument": "停车场"
+  },
+  {
+   "name": "find nearby polite",
+   "text": "帮我找一下附近的加油站",
+   "intent": "findNearby",
+   "argument": "加油站"
+  },
+  {
+   "name": "nearest to me",
+   "text": "离我最近的医院在哪里",
+   "intent": "findNearby",
+   "argument": "医院"
+  },
+  {
+   "name": "nearby has",
+   "text": "附近有没有厕所",
+   "intent": "findNearby",
+   "argument": "厕所"
+  },
+  {
+   "name": "where is",
+   "text": "停车场在哪",
+   "intent": "findNearby",
+   "argument": "停车场"
+  },
+  {
+   "name": "navigate nearest",
+   "text": "导航到最近的加油站",
+   "intent": "navigateToNearby",
+   "argument": "加油站"
+  },
+  {
+   "name": "go nearby",
+   "text": "去附近的医院",
+   "intent": "navigateToNearby",
+   "argument": "医院"
+  },
+  {
+   "name": "locate me",
+   "text": "定位我的位置",
+   "intent": "setStartToMyLocation",
+   "argument": ""
+  },
+  {
+   "name": "locate bare",
+   "text": "定位",
+   "intent": "setStartToMyLocation",
+   "argument": ""
+  },
+  {
+   "name": "from here",
+   "text": "从这里出发",
+   "intent": "setStartToMyLocation",
+   "argument": ""
+  },
+  {
+   "name": "my location as start",
+   "text": "把我的位置设为起点",
+   "intent": "setStartToMyLocation",
+   "argument": ""
+  },
+  {
+   "name": "start at",
+   "text": "起点设为黄鹤楼",
+   "intent": "setStart",
+   "argument": "黄鹤楼"
+  },
+  {
+   "name": "from place",
+   "text": "从公司出发",
+   "intent": "setStart",
+   "argument": "公司"
+  },
+  {
+   "name": "place as start",
+   "text": "把武汉站设为起点",
+   "intent": "setStart",
+   "argument": "武汉站"
+  },
+  {
+   "name": "end at",
+   "text": "把终点设为武汉大学",
+   "intent": "setDestination",
+   "argument": "武汉大学"
+  },
+  {
+   "name": "destination is",
+   "text": "目的地是光谷广场",
+   "intent": "setDestination",
+   "argument": "光谷广场"
+  },
+  {
+   "name": "where am i",
+   "text": "我在哪",
+   "intent": "whereAmI",
+   "argument": ""
+  },
+  {
+   "name": "where am i now",
+   "text": "我现在在哪里",
+   "intent": "whereAmI",
+   "argument": ""
+  },
+  {
+   "name": "save here",
+   "text": "把这里收藏为家",
+   "intent": "saveFavorite",
+   "argument": "家"
+  },
+  {
+   "name": "save current",
+   "text": "收藏当前位置",
+   "intent": "saveFavorite",
+   "argument": ""
+  },
+  {
+   "name": "clear route",
+   "text": "清除路线",
+   "intent": "clearRoute",
+   "argument": ""
+  },
+  {
+   "name": "overview",
+   "text": "路线总览",
+   "intent": "routeOverview",
+   "argument": ""
+  },
+  {
+   "name": "driving mode",
+   "text": "切换到行车模式",
+   "intent": "drivingMode",
+   "argument": ""
+  },
+  {
+   "name": "general mode",
+   "text": "一般模式",
+   "intent": "generalMode",
+   "argument": ""
+  },
+  {
+   "name": "dark",
+   "text": "夜间模式",
+   "intent": "darkTheme",
+   "argument": ""
+  },
+  {
+   "name": "light",
+   "text": "切换浅色主题",
+   "intent": "lightTheme",
+   "argument": ""
+  },
+  {
+   "name": "traditional nearby",
+   "text": "定位最近的停車場",
+   "intent": "findNearby",
+   "argument": "停车场"
+  },
+  {
+   "name": "start still",
+   "text": "出发",
+   "intent": "startNavigation",
+   "argument": ""
+  },
+  {
+   "name": "cancel navigation still stop",
+   "text": "取消导航",
+   "intent": "stopNavigation",
+   "argument": ""
+  },
+  {
+   "name": "navigate favorite still",
+   "text": "导航到公司",
+   "intent": "navigateTo",
+   "argument": "公司"
+  },
+  {
+   "name": "stop talking",
+   "text": "静音",
+   "intent": "voiceGuidanceOff",
+   "argument": ""
+  },
+  {
+   "name": "return home favourite",
+   "text": "带我去家",
+   "intent": "navigateTo",
+   "argument": "家"
+  },
+  {
+   "name": "start is here",
+   "text": "起点设为这里",
+   "intent": "setStartToMyLocation",
+   "argument": ""
+  },
+  {
+   "name": "save plain",
+   "text": "收藏",
+   "intent": "saveFavorite",
+   "argument": ""
+  },
+  {
+   "name": "destination is here",
+   "text": "终点设为当前位置",
+   "intent": "setDestination",
+   "argument": "当前位置"
+  },
+  {
+   "name": "brand first",
+   "text": "去最近的中石化加油站",
+   "intent": "navigateToNearby",
+   "argument": "中石化加油站"
+  },
+  {
+   "name": "unknown category",
+   "text": "最近的动物园",
+   "intent": "findNearby",
+   "argument": "动物园"
+  },
+  {
+   "name": "landmark",
+   "text": "导航到测试公园",
+   "intent": "navigateTo",
+   "argument": "测试公园"
+  },
+  {
+   "name": "clear all",
+   "text": "清空起终点",
+   "intent": "clearRoute",
+   "argument": ""
+  },
+  {
+   "name": "noise long",
+   "text": "我们明天几点开会来着",
+   "intent": null,
+   "argument": ""
+  }
+ ]
+}

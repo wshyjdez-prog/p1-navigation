@@ -89,6 +89,11 @@ AsyncStorageService::AsyncStorageService(contracts::StorageAdapter* adapter, QOb
 
 AsyncStorageService::~AsyncStorageService() {
     destroying_.store(true);
+    {
+        // 下载可能还要很久：先要求停止，再等待。已下载的部分保留，下次继续。
+        std::lock_guard<std::mutex> lock(tasksMutex_);
+        for (const auto& [id, state] : tasks_) if (state) state->cancelled.store(true);
+    }
     queue_.stop();
     std::lock_guard<std::mutex> lock(tasksMutex_);
     tasks_.clear();

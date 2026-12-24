@@ -21,6 +21,13 @@
 | 导航工作流（1/3/4 装配） | `src/app/NavigationWorkflow.h`：`load/loadNearRoads/plan/setEndpoint/startNavigation/stopNavigation/match/...`，信号 `changed/completed(kind, ok)` | GUI 线程协调者；解析、建图、规划、匹配都在工作线程的不可变快照上进行 |
 | G6 客户端（4） | `src/pal/g6/G6NavigationClient.h`：实现 `NavigationController`，HTTP 会话/快照/动作 | 字段映射与联调结论见 [G6-field-mapping.md](G6-field-mapping.md)、[G6-联调测试报告.md](G6-联调测试报告.md) |
 
+| 公共库（1，2026-12-24） | CMake 目标 `p1_navigation_core`（导航流程）、`p1_map_tiles`（底图瓦片）、`p1_voice_commands`（指令解析与地点查找）、`p1_protocol`（接口字段与错误码）、`p1_remote`（客户端访问服务端） | 不链接 Qt Widgets，服务端与客户端共用；源文件位置未变，见 [server-plan.md](server-plan.md) 第 4 节 |
+| 地图服务端（1） | 程序 `p1-map-server`、`p1-map-publish`；库 `p1_server`（`src/server/`） | 接口见 [server-api.md](server-api.md)，部署见 [server-deployment.md](server-deployment.md) |
+| 地图数据来源（1，2026-12-24） | `src/app/MapDataSource.h`：`LocalMapSource`（本地数据）、`p1::remote::RemoteMap`（在线）；`src/ui/map/TileSource.h`：`LocalTiles`、`RemoteTiles`；`src/app/RoutePlanning.h`：`planRoute()` | 地图页只看 `MapInfo` 中支持的功能；除 `info()`、`openTiles()`、`createNavigation()` 外都在工作线程调用，可取消 |
+| 一次导航（1，2026-12-24，涉及 4、5） | `src/app/NavigationRun.h`：`LocalNavigationRun`（本机）、`p1::remote::RemoteNavigationRun`（服务端会话）；由 `MapDataSource::createNavigation()` 创建 | 与 `NavigationWorkflow` 同一线程使用；输入 `LocationSource`，输出匹配位置、快照、播报文字和新路线；`stop()` 同步，之后不再发信号 |
+| 文字指令（1，2026-12-24） | `src/app/voice/VoiceInterpreter.h`：`interpretVoiceCommand()`，由 `MapDataSource::understand()` 调用；`src/protocol/VoiceProtocol.h`：`VoiceReply` | 只给出回答和要做的操作，不执行；离线与服务端用同一个函数；在工作线程调用。规则与例句见 `resources/voice/` |
+| 离线地图下载（1，经 2 号契约） | `src/remote/HttpPackageSource.h`：实现 `PackageSourceReader` | 同步等待网络，只能在工作线程调用；有超时，可取消；不跟随跳转 |
+
 ## 3. 1 号第 4 次作业新增 API
 
 ### 3.1 `p1::app::UserDataService`（`src/app/user/UserDataService.h`）

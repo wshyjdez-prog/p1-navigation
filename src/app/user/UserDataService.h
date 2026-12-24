@@ -41,6 +41,7 @@ public:
     static constexpr const char* kThemeDark = "theme.dark";              // "1" / "0"
     static constexpr const char* kRestoreLastMap = "startup.restoreMap"; // "1" / "0"
     static constexpr const char* kLastDataset = "startup.lastDataset";   // 导入缓存路径
+    static constexpr const char* kMapServer = "offline.server";          // 上次连接成功的地图服务器地址（不含令牌）
     static constexpr const char* kRouteMode = "route.mode";              // "general" / "driving"
     static constexpr const char* kRouteAlgorithm = "route.algorithm";    // "ch" / "bidirectional" / "astar"
     static constexpr const char* kMapGpu = "map.gpu";                    // "1" / "0"；未保存时有 GPU 即开启

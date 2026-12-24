@@ -1,11 +1,13 @@
 #include "app/MainWindow.h"
 #include "app/ImportFactory.h"
 #include "app/ImportPage.h"
+#include "app/MapDataSource.h"
 #include "app/NavigationWorkflow.h"
 #include "app/user/OfflinePage.h"
 #include "app/user/UserDataService.h"
 #include "app/user/UserPage.h"
 #include "contracts/ImportedDataset.h"
+#include "remote/RemoteMap.h"
 #ifdef P1_VOICE_AVAILABLE
 #include "app/voice/DriveNavigationController.h"
 #include "app/voice/VoiceNavigationBridge.h"
@@ -77,7 +79,7 @@ MainWindow::MainWindow(Theme& theme, QWidget* parent, const QString& importCache
 #endif
     addNavigation("algorithms","算法实验","code",false);
     addNavigation("history","收藏历史","clock",false);
-    addNavigation("offline","离线数据","folder",false);
+    addNavigation("offline","离线地图","folder",false);
     sidebarLayout->addStretch();
     toolsLabel_ = label("公共工具", "caption");
     sidebarLayout->addWidget(toolsLabel_);
@@ -146,7 +148,7 @@ MainWindow::MainWindow(Theme& theme, QWidget* parent, const QString& importCache
     connect(workflow,&NavigationWorkflow::mapPickRequested,this,[this]{setCurrentPage("map");});
     trace("workflow");
     auto* map=createMapPage(theme,workflow,importCacheDirectory);
-    registerPage("map","地图导航","拖动自动加载本地地图，右键设置起终点。",map);
+    registerPage("map","地图导航","拖动浏览地图，右键设置起终点。",map);
     connect(map,SIGNAL(pageRequested(QString)),this,SLOT(openPage(QString)));
     trace("mapPage");
     connect(map,SIGNAL(toggleMapOnlyRequested()),this,SLOT(toggleMapOnly()));
@@ -177,23 +179,8 @@ MainWindow::MainWindow(Theme& theme, QWidget* parent, const QString& importCache
         controller->setObjectName("driveNavigationController");
         voiceBridge->attach(controller);
     }
-    // 需要业务数据的指令：开始导航、重新规划、导航到收藏地点、缩放。
-    auto mapCall=[map](const char* method){bool ok=false;QMetaObject::invokeMethod(map,method,Q_RETURN_ARG(bool,ok));return ok;};
-    connect(voiceBridge,&VoiceNavigationBridge::startNavigationRequested,this,[this,voiceBridge,mapCall]{
-        setCurrentPage("map");
-        if(!mapCall("navigateNow")) voiceBridge->announce(QStringLiteral("请先在地图上设置起点和终点"),true);
-    });
-    connect(voiceBridge,&VoiceNavigationBridge::rerouteRequested,this,[this,voiceBridge,mapCall]{
-        setCurrentPage("map");
-        lastRecorded_.reset();
-        if(mapCall("rerouteNow")) voiceBridge->announce(QStringLiteral("正在重新规划路线"),false);
-        else voiceBridge->announce(QStringLiteral("当前没有可以重新规划的路线"),true);
-    });
-    // 导航到 X：收藏优先，其次最近的同名兴趣点或该类地点；地点、起终点与地图操作类指令见 MainWindowVoice.cpp。
     voiceBridge_=voiceBridge;
-    connect(voiceBridge,&VoiceNavigationBridge::navigateToRequested,this,[this](const QString& name){
-        VoiceCommand c;c.kind=VoiceCommandKind::NavigateTo;c.argument=name;handleVoiceAppCommand(c);});
-    connect(voiceBridge,&VoiceNavigationBridge::applicationCommandRequested,this,&MainWindow::handleVoiceAppCommand);
+    connectVoiceCommands();
     connect(map,SIGNAL(myLocationFound(QPointF,bool,bool)),this,SLOT(voiceLocationFound(QPointF,bool,bool)));
     connect(map,SIGNAL(myLocationFailed(QString)),this,SLOT(voiceLocationFailed(QString)));
     // 地图页语音按钮：点一下开始聆听，再点结束；首次使用征得麦克风同意（与语音助手页共用）。
@@ -205,10 +192,10 @@ MainWindow::MainWindow(Theme& theme, QWidget* parent, const QString& importCache
     connect(voice,&VoiceService::listenStarted,map,[mapVoiceStatus]{mapVoiceStatus(QStringLiteral("正在聆听…请说出指令，如“开始导航”“导航到公司”"));});
     connect(voice,&VoiceService::listenPartial,map,[mapVoiceStatus](std::uint64_t,const QString& t){mapVoiceStatus(QStringLiteral("听到：%1 …").arg(t));});
     connect(voiceBridge,&VoiceNavigationBridge::commandRecognized,map,[mapVoiceStatus](const VoiceCommand& c){
+        if(c.kind==VoiceCommandKind::None) return;  // 由应用层回答，见 MainWindowVoice.cpp
         QString name=voiceCommandName(c.kind);
         if(!c.argument.isEmpty()) name+=QStringLiteral("：")+c.argument;
-        mapVoiceStatus(c.kind==VoiceCommandKind::None?QStringLiteral("没有听懂“%1”，可以说“开始导航”“导航到公司”“放大”").arg(c.heard)
-                                                     :QStringLiteral("语音指令：%1（“%2”）").arg(name,c.heard));
+        mapVoiceStatus(QStringLiteral("语音指令：%1（“%2”）").arg(name,c.heard));
     });
     // 只显示由地图按钮发起的那次 listen 的错误（无语音、超时、麦克风不可用等），播报错误不在此提示。
     connect(voice,&VoiceService::errorOccurred,map,[this,mapVoiceStatus](std::uint64_t id,int,const QString& message){
@@ -238,13 +225,7 @@ MainWindow::MainWindow(Theme& theme, QWidget* parent, const QString& importCache
                      [this,workflow,importCacheDirectory]{return createAlgorithmsPage(theme_,workflow,importCacheDirectory);});
     trace("algorithmsLazy");
     connect(qobject_cast<ImportPage*>(registry_["import"].widget), &ImportPage::importFinished, this,
-        [this,workflow](const ImportResult& result) { if(result.ok) {
-            // 武汉演示点只在其附近确有道路时使用；否则按道路实际分布取中心，
-            // 不用文件头范围的中心（远处的航线/边界会把它拉到海上）。
-            const bool wuhan=result.hasBounds && result.minLat<=30.593 && result.maxLat>=30.593 &&
-                result.minLon<=114.305 && result.maxLon>=114.305;
-            QVector<QPointF> candidates; if(wuhan) candidates.append(QPointF(114.305,30.593));
-            workflow->loadNearRoads(result,candidates,1.0); setCurrentPage("map"); } });
+        [this](const ImportResult& result) { if(result.ok) openDataset(result,{},{},true); });
     connectDatasetRemoval();
     userPage_ = new UserPage(theme,userData_);
     registerPage("history","收藏历史","收藏地点与最近路线，保存在本机 SQLite，重启后仍在。",userPage_);
@@ -256,8 +237,9 @@ MainWindow::MainWindow(Theme& theme, QWidget* parent, const QString& importCache
         navigateTo(end,endName,start,startName);});
     connect(map,SIGNAL(favoriteRequested(QPointF,QString)),userPage_,SLOT(requestAddFavorite(QPointF,QString)));
     trace("userPage");
-    registerPage("offline","离线数据","离线地图包：随应用分发、安装、校验，以及从本地仓库增量下载更新。",
-                 new OfflinePage(theme,userData_->available()?userData_->adapter():nullptr));
+    auto* offlinePage=new OfflinePage(theme,userData_->available()?userData_->adapter():nullptr);
+    registerPage("offline","离线地图","从地图服务器下载和更新地图；下载后不联网也能看图、搜索、规划和导航。",offlinePage);
+    connectOfflineMaps(offlinePage);
     trace("offlinePage");
     registerLazyPage("components","组件预览","检查公共控件与交互状态。此页为独立演示，不导入业务数据。",[this]{return makeGallery();});
     registerPage("settings","设置与帮助",userData_->available()?"让工作台适合你。偏好保存在本机，重启后保留。":"让工作台适合你。本地数据不可用，偏好仅在本次会话中保留。",makeSettings());
@@ -525,7 +507,7 @@ bool MainWindow::navigateTo(QPointF destination,const QString& name,std::optiona
     workflow_->setEndpoint(false,destination);endName_=std::make_pair(destination,name);
     setCurrentPage("map");
     bool hasMap=false;QMetaObject::invokeMethod(map_,"hasMap",Q_RETURN_ARG(bool,hasMap));
-    if(!hasMap) {notify(QStringLiteral("请先在“数据导入”或地图菜单中加载地图，再导航到 %1").arg(name));return false;}
+    if(!hasMap) {notify(QStringLiteral("请先在“数据导入”“离线地图”或地图菜单中打开地图，再导航到 %1").arg(name));return false;}
     if(!workflow_->startPoint()) {notify(QStringLiteral("终点：%1。请在地图上右键设置起点").arg(name));return false;}
     bool ok=false;QMetaObject::invokeMethod(map_,"navigateNow",Q_RETURN_ARG(bool,ok));
     if(ok) notify(QStringLiteral("正在规划到 %1 的路线").arg(name));
@@ -555,6 +537,10 @@ void MainWindow::voiceLocationFailed(const QString& reason) {
 #endif
 }
 
+#ifndef P1_VOICE_AVAILABLE
+void MainWindow::answerVoiceQuestion(bool) {}
+#endif
+
 void MainWindow::toggleMapVoiceControl() {
 #ifdef P1_VOICE_AVAILABLE
     auto* voice=findChild<VoiceService*>("voiceService");
@@ -577,31 +563,89 @@ void MainWindow::toggleMapVoiceControl() {
 void MainWindow::connectDatasetRemoval() {
     auto* page=qobject_cast<ImportPage*>(registry_["import"].widget);
     page->setDatasetUsageQuery([this](const ImportResult& dataset){
-        ImportPage::DatasetUsage usage;
-        usage.inUse=workflow_->usesDataset(dataset.cachePath);
-        bool navigating=false;QMetaObject::invokeMethod(map_,"navigationActive",Q_RETURN_ARG(bool,navigating));
-        if(usage.inUse&&(navigating||workflow_->liveNavigation().active))
-            usage.blocked=QStringLiteral("正在用这份地图导航，请先停止导航再删除。");
-        else if(restoring_||(usage.inUse&&workflow_->busy()))
-            usage.blocked=QStringLiteral("地图正在加载或计算，请等它完成或取消后再删除。");
-        return usage;
+        const auto use=datasetUse(dataset.cachePath);
+        return ImportPage::DatasetUsage{use.inUse,use.blocked};
     });
-    connect(page,&ImportPage::datasetRemoving,this,[this](const ImportResult& dataset){
-        removedTileCache_.clear();
-        QMetaObject::invokeMethod(map_,"tileCacheDirectory",Q_RETURN_ARG(QString,removedTileCache_),Q_ARG(p1::app::ImportResult,dataset));
-    });
+    connect(page,&ImportPage::datasetRemoving,this,&MainWindow::rememberTileCache);
     connect(page,&ImportPage::datasetRemoved,this,[this](const ImportResult& dataset,const QString& error){
         if(!error.isEmpty()) {notify(QStringLiteral("删除数据集失败：%1").arg(error));return;}
         workflow_->unloadDataset(dataset.cachePath);
-        QMetaObject::invokeMethod(map_,"discardTileCache",Q_ARG(QString,removedTileCache_));
-        if(userData_->preference(UserDataService::kScopeApp,UserDataService::kLastDataset)==dataset.cachePath) {
-            userData_->setPreference(UserDataService::kScopeApp,UserDataService::kLastDataset,QString());
-            userData_->setPreference(UserDataService::kScopeApp,"startup.lastCenter",QString());
-        }
+        forgetDataset(dataset,true);
         // 算法页只在打开时和点“刷新数据集”时读取列表；地图菜单每次打开都会刷新。
         if(auto* refresh=findChild<QPushButton*>("refreshMapDatasets")) refresh->click();
         notify(QStringLiteral("已删除本地数据集：%1").arg(dataset.fileName));
     });
+}
+
+MainWindow::DatasetUse MainWindow::datasetUse(const QString& cachePath) const {
+    DatasetUse use;
+    use.inUse=workflow_->usesDataset(cachePath);
+    bool navigating=false;QMetaObject::invokeMethod(map_,"navigationActive",Q_RETURN_ARG(bool,navigating));
+    if(use.inUse&&(navigating||workflow_->liveNavigation().active))
+        use.blocked=QStringLiteral("正在用这份地图导航，请先停止导航再删除。");
+    else if(restoring_||(use.inUse&&workflow_->busy()))
+        use.blocked=QStringLiteral("地图正在加载或计算，请等它完成或取消后再删除。");
+    return use;
+}
+
+void MainWindow::rememberTileCache(const ImportResult& dataset) {
+    removedTileCache_.clear();
+    QMetaObject::invokeMethod(map_,"tileCacheDirectory",Q_RETURN_ARG(QString,removedTileCache_),Q_ARG(p1::app::ImportResult,dataset));
+}
+
+void MainWindow::forgetDataset(const ImportResult& dataset,bool removed) {
+    QMetaObject::invokeMethod(map_,"discardTileCache",Q_ARG(QString,removedTileCache_));
+    if(removed&&userData_->preference(UserDataService::kScopeApp,UserDataService::kLastDataset)==dataset.cachePath) {
+        userData_->setPreference(UserDataService::kScopeApp,UserDataService::kLastDataset,QString());
+        userData_->setPreference(UserDataService::kScopeApp,"startup.lastCenter",QString());
+    }
+}
+
+void MainWindow::openDataset(const ImportResult& dataset,std::optional<QPointF> preferred,std::optional<QPointF> fallback,bool showMap) {
+    QVector<QPointF> candidates;if(preferred) candidates.append(*preferred);
+    // 武汉演示点只在其附近确有道路时使用；否则按道路实际分布取中心，
+    // 不用文件头范围的中心（远处的航线/边界会把它拉到海上）。
+    const bool wuhan=dataset.hasBounds&&dataset.minLat<=30.593&&dataset.maxLat>=30.593&&
+        dataset.minLon<=114.305&&dataset.maxLon>=114.305;
+    if(wuhan) candidates.append(QPointF(114.305,30.593));
+    if(fallback) candidates.append(*fallback);
+    workflow_->loadNearRoads(dataset,candidates,1.0);
+    if(showMap) setCurrentPage("map");
+}
+
+// 离线地图页：打开、替换、删除下载的地图。替换前关闭地图，完成后由页面要求重新打开。
+void MainWindow::connectOfflineMaps(OfflinePage* page) {
+    page->setMapUsageQuery([this](const ImportResult& map){
+        const auto use=datasetUse(map.cachePath);
+        return OfflinePage::MapUsage{use.inUse,use.blocked};
+    });
+    page->setServerAddress(userData_->preference(UserDataService::kScopeApp,UserDataService::kMapServer));
+    connect(page,&OfflinePage::serverConnected,this,[this](const QString& address){
+        userData_->setPreference(UserDataService::kScopeApp,UserDataService::kMapServer,address);});
+    connect(page,&OfflinePage::openMapRequested,this,[this](const ImportResult& map,const QString& name,std::optional<QPointF> center,bool showMap){
+        std::optional<QPointF> last;  // 同一张地图回到上次的位置
+        if(userData_->preference(UserDataService::kScopeApp,UserDataService::kLastDataset)==map.cachePath) {
+            const auto parts=userData_->preference(UserDataService::kScopeApp,"startup.lastCenter").split(',');
+            if(parts.size()==2) last=QPointF(parts[0].toDouble(),parts[1].toDouble());
+        }
+        openDataset(map,last,center,showMap);
+        notify(showMap?QStringLiteral("正在打开离线地图：%1").arg(name):QStringLiteral("已更新并重新打开：%1").arg(name));
+    });
+    connect(page,&OfflinePage::openOnlineRequested,this,[this](const std::shared_ptr<remote::ApiClient>& client,const protocol::DatasetOffer& offer){
+        const auto& p=offer.package;
+        // 武汉演示点在范围内时优先，与打开本地地图一致；否则用服务器给出的默认位置。
+        const QPointF demo(114.305,30.593);
+        const bool wuhan=p.hasBounds&&demo.y()>=p.minLat&&demo.y()<=p.maxLat&&demo.x()>=p.minLon&&demo.x()<=p.maxLon;
+        const QPointF center=wuhan?demo:p.hasCenter?QPointF(p.centerLon,p.centerLat):QPointF((p.minLon+p.maxLon)/2,(p.minLat+p.maxLat)/2);
+        workflow_->openMap(std::make_shared<remote::RemoteMap>(client,offer,center));
+        setCurrentPage("map");
+        notify(QStringLiteral("正在使用在线地图：%1").arg(p.name));
+    });
+    connect(page,&OfflinePage::mapReleasing,this,[this](const ImportResult& map){
+        rememberTileCache(map);
+        workflow_->unloadDataset(map.cachePath);
+    });
+    connect(page,&OfflinePage::mapReleased,this,&MainWindow::forgetDataset);
 }
 
 bool MainWindow::restoreLastMap() {
@@ -725,7 +769,7 @@ void MainWindow::showHelp() {
         "2. 地图导航：右键设置起点/终点或“收藏此地点”，点“导航”规划路线并开始导航（菜单可选路线模式与路径规划算法）；底部选择模拟定位或真实 GeoClue2 定位，可暂停/倍速/拖离路线测试偏航重算。\n"
         "3. 语音助手：本地中文播报与识别。可说“开始导航”“暂停”“继续”“还有多远”“重新规划”“导航到 + 收藏名称”“放大/缩小”“关闭语音播报”。\n"
         "4. 收藏历史：收藏地点与最近路线保存在本机，可一键再次导航。\n"
-        "5. 离线数据：查看随应用分发的离线包，从本地仓库增量下载更新，并校验完整性。\n\n"
+        "5. 离线地图：填写地图服务器地址后下载或更新地图；下载后点“打开地图”，不联网也能搜索、规划和导航。\n\n"
         "完整说明见安装目录 share/doc/p1-navigation/user-manual.md。", "secondary"));
     auto* close = button("知道了",true);
     connect(close,&QPushButton::clicked,dialog,&QDialog::accept);

@@ -18,12 +18,16 @@ class QHBoxLayout;
 class QVBoxLayout;
 class QFrame;
 namespace p1::ui { class Theme; }
+namespace p1::protocol { struct VoiceReply; }
 namespace p1::app {
 class NavigationWorkflow;
 class UserDataService;
 class UserPage;
+class OfflinePage;
+struct ImportResult;
 class VoiceNavigationBridge;
 struct VoiceCommand;
+struct VoiceSituation;
 class MainWindow final : public QMainWindow {
     Q_OBJECT
 public:
@@ -68,6 +72,8 @@ private slots:
     // 地图页 locateMeNow(true) 的结果（语音“定位我的位置”）。
     void voiceLocationFound(QPointF geo, bool startSet, bool approximate);
     void voiceLocationFailed(const QString& reason);
+    // 语音确认条的回答（按钮或“确认/取消”）。
+    void answerVoiceQuestion(bool yes);
     // 地图菜单“GPU 渲染”切换后保存偏好。
     void saveMapGpu(bool on);
 protected:
@@ -84,11 +90,27 @@ private:
     void recordRouteHistory();
     void notify(const QString& message);
     void connectDatasetRemoval();
-    // 语音地点/起终点/地图操作（MainWindowVoice.cpp，构建含语音时定义）。
+    void connectOfflineMaps(OfflinePage* page);
+    // 地图页是否正在使用这份数据；blocked 非空时说明现在不能删除或替换的原因。
+    struct DatasetUse { bool inUse = false; QString blocked; };
+    DatasetUse datasetUse(const QString& cachePath) const;
+    // 打开一份标准 OSM 数据。依次尝试 preferred、武汉演示点、fallback，都没有道路时按道路分布取中心。
+    void openDataset(const ImportResult& dataset, std::optional<QPointF> preferred, std::optional<QPointF> fallback, bool showMap);
+    void rememberTileCache(const ImportResult& dataset);
+    void forgetDataset(const ImportResult& dataset, bool removed);
+    // 需要地图、起终点或收藏的语音指令（MainWindowVoice.cpp，构建含语音时定义）。
+    struct VoiceBasis;     // 理解指令时依据的状态；执行前已经改变则不执行
+    struct VoiceQuestion;  // 等待用户确认的操作
+    void connectVoiceCommands();
     void handleVoiceAppCommand(const VoiceCommand& command);
+    void runVoiceOnClient(const VoiceCommand& command);
+    void understandVoice(const VoiceCommand& command);
+    VoiceSituation voiceSituation() const;
+    VoiceBasis voiceBasis() const;
+    void receiveVoiceReply(const protocol::VoiceReply& reply, const VoiceBasis& basis);
+    void performVoiceActions(const protocol::VoiceReply& reply, bool confirmed);
+    void closeVoiceQuestion();
     void voiceReply(const QString& text, bool urgent = false);
-    void applyVoiceEndpoint(bool start, QPointF geo, const QString& name, bool navigate, const QString& detail);
-    void resolveVoicePlace(bool start, const QString& spoken, bool navigate, bool nearestOnly);
     ui::Theme& theme_;
     QFrame* sidebar_;
     QWidget *header_,*status_;
@@ -110,6 +132,8 @@ private:
     VoiceNavigationBridge* voiceBridge_ = nullptr;
     std::shared_ptr<std::atomic_bool> voicePlaceCancel_;  // 最近一次语音地点查找；新请求使旧结果作废
     bool voiceLocatePending_ = false;
+    std::shared_ptr<VoiceQuestion> voiceQuestion_;
+    QString voiceHeard_;  // 最近一条指令的识别文字，与回答一起显示在地图上
     UserDataService* userData_ = nullptr;  // 由 main（QApplication）或本窗口持有，存活期不短于窗口
     NavigationWorkflow* workflow_ = nullptr;
     QWidget* map_ = nullptr;
@@ -120,7 +144,7 @@ private:
     std::optional<std::pair<QPointF, QPointF>> lastRecorded_;
     quint64 lastSavedDataset_ = 0;
     bool restoring_ = false;
-    QString removedTileCache_;  // 正在删除的数据集的瓦片缓存目录
+    QString removedTileCache_;  // 正在删除或替换的数据集的瓦片缓存目录
     QVector<QPair<QString, double>> constructionTrace_;
     bool compact_ = false;
     bool mapOnly_ = true;

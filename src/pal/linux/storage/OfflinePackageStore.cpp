@@ -10,8 +10,13 @@
 #include <QFileInfo>
 #include <QFileInfoList>
 #include <QMap>
+#include <QCryptographicHash>
+#include <QDirIterator>
+#include <QLockFile>
+#include <QStorageInfo>
 
 #include <algorithm>
+#include <utility>
 
 namespace p1::storage {
 namespace contracts = p1::contracts;
@@ -42,6 +47,31 @@ bool packageFileEntry(const contracts::OfflinePackageInfo& info, const QString& 
         }
     }
     return false;
+}
+
+// 磁盘写满会影响其他程序，因此下载时留出这么多空间。
+constexpr qint64 kFreeSpaceReserveBytes = 64LL * 1024 * 1024;
+
+// 下载缓存对应哪一份候选内容；内容变了，旧的部分文件不能再用来续传。
+constexpr char kDownloadMarker[] = ".p1-download";
+
+QByteArray contentKey(const contracts::OfflinePackageInfo& candidate) {
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    for (const contracts::OfflineFileInfo& file : candidate.files) {
+        hash.addData(file.path.toUtf8());
+        hash.addData(file.sha256.toLatin1());
+    }
+    return hash.result().toHex();
+}
+
+qint64 cachedBytes(const QString& directory) {
+    qint64 total = 0;
+    QDirIterator it(directory, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        it.next();
+        total += it.fileInfo().size();
+    }
+    return total;
 }
 
 } // namespace
@@ -293,6 +323,15 @@ bool OfflinePackageStore::installPackage(const QString& sourceDirectory,
             return false;
         }
     }
+    if (options.acceptContent) {
+        contracts::OfflinePackageInfo staged = info;
+        staged.rootPath = staging;
+        QString problem;
+        if (!options.acceptContent(staged, &problem)) {
+            cleanup();
+            return failWith(contracts::StorageErrorCode::UnsupportedVersion, problem, info.id);
+        }
+    }
     if (callbacks.progress) callbacks.progress(95, QStringLiteral("发布离线包"));
     if (!publishDirectory(staging, target, options.replaceExisting, error)) return false;
     if (callbacks.progress) callbacks.progress(100, QStringLiteral("离线包已安装"));
@@ -509,6 +548,57 @@ bool OfflinePackageStore::updateFromSource(const contracts::PackageSourceReader&
                         packageId);
     }
 
+    if (options.acceptCandidate) {
+        QString problem;
+        if (!options.acceptCandidate(candidate, &problem)) {
+            return failWith(contracts::StorageErrorCode::UnsupportedVersion, problem, packageId);
+        }
+    }
+
+    // 两个程序窗口同时下载同一个包会互相覆盖缓存：后来的一个直接提示。
+    const QString downloads = downloadCacheDirectory(packageId);
+    if (!ensureDirectory(QFileInfo(downloads).absolutePath(), error)) return false;
+    QLockFile downloadLock(QFileInfo(downloads).absolutePath() + QStringLiteral("/.") + packageId + QStringLiteral(".lock"));
+    downloadLock.setStaleLockTime(0);  // 只在持有者已退出时才视为失效；下载可能持续很久
+    if (!downloadLock.tryLock(0)) {
+        return failWith(contracts::StorageErrorCode::Busy,
+                        QStringLiteral("另一个程序窗口正在下载这份数据，请等它完成"), packageId);
+    }
+
+    // 上次没下完的是另一个版本时，先清掉。
+    const QString marker = downloads + QLatin1Char('/') + QLatin1String(kDownloadMarker);
+    const QByteArray key = contentKey(candidate);
+    {
+        QFile previous(marker);
+        if (previous.open(QIODevice::ReadOnly) && previous.readAll() != key) {
+            previous.close();
+            if (!removeTree(downloads, error)) return false;
+        }
+    }
+    if (!ensureDirectory(downloads, error)) return false;
+
+    // 空间检查：下载内容放在缓存目录，复用的旧文件复制到安装目录；两处可能不在同一个磁盘。
+    {
+        const QStorageInfo cacheDisk(downloads), packageDisk(paths_.userPackageRoot);
+        const bool sameDisk = cacheDisk.device() == packageDisk.device();
+        const qint64 download = std::max<qint64>(0, current.transferBytes() - cachedBytes(downloads));
+        const qint64 copied = current.unchangedBytes + (sameDisk ? 0 : current.transferBytes());
+        auto enough = [&](const QStorageInfo& disk, qint64 needed) {
+            if (needed <= 0 || !disk.isValid() || disk.bytesAvailable() < 0) return true;
+            if (disk.bytesAvailable() - kFreeSpaceReserveBytes >= needed) return true;
+            const auto mib = [](qint64 bytes) { return QString::number(bytes / (1024.0 * 1024.0), 'f', 0); };
+            return failWith(contracts::StorageErrorCode::NoSpace,
+                            QStringLiteral("磁盘空间不足：需要 %1 MB，可用 %2 MB")
+                                .arg(mib(needed + kFreeSpaceReserveBytes), mib(disk.bytesAvailable())),
+                            disk.rootPath());
+        };
+        if (sameDisk ? !enough(cacheDisk, download + copied)
+                     : (!enough(cacheDisk, download) || !enough(packageDisk, copied))) {
+            return false;
+        }
+    }
+    if (!writeFileAtomic(marker, key, error)) return false;
+
     const QString target = installedPackageDirectory(packageId);
     const QString staging = paths_.userPackageRoot + QLatin1Char('/') + QLatin1Char('.') +
                             packageId + QStringLiteral(".staging-") + uniqueSuffix();
@@ -516,6 +606,16 @@ bool OfflinePackageStore::updateFromSource(const contracts::PackageSourceReader&
     auto cleanup = [&]() {
         contracts::StorageError ignored;
         removeTree(staging, &ignored);
+    };
+    // 已经收完的文件：取消时放回下载缓存，下次不用重新下载。
+    QVector<std::pair<QString, QString>> received;
+    auto keepDownloads = [&]() {
+        for (const auto& [stagedPath, partialPath] : std::as_const(received)) {
+            contracts::StorageError ignored;
+            if (ensureDirectory(QFileInfo(partialPath).absolutePath(), &ignored)) {
+                QDir().rename(stagedPath, partialPath);
+            }
+        }
     };
 
     // 只有本地确实有同名包、且允许复用时，才从旧目录复制未变化文件。
@@ -564,6 +664,7 @@ bool OfflinePackageStore::updateFromSource(const contracts::PackageSourceReader&
             contracts::StorageError receiveError;
             if (!receivePackageFile(source, packageId, file, partial, destination, callbacks, from,
                                     to, &receiveError)) {
+                keepDownloads();
                 cleanup();
                 if (receiveError.code == contracts::StorageErrorCode::Cancelled) {
                     return failWith(contracts::StorageErrorCode::Cancelled,
@@ -572,10 +673,12 @@ bool OfflinePackageStore::updateFromSource(const contracts::PackageSourceReader&
                 if (error) *error = receiveError;
                 return false;
             }
+            received.append({destination, partial});
         }
         doneBytes += file.bytes;
     }
     if (cancelled) {
+        keepDownloads();
         cleanup();
         return failWith(contracts::StorageErrorCode::Cancelled,
                         QStringLiteral("更新已取消（部分文件保留供续传）"), packageId);
@@ -595,6 +698,7 @@ bool OfflinePackageStore::updateFromSource(const contracts::PackageSourceReader&
         contracts::StorageError verifyError;
         if (!verifyDirectory(staged, &problems, callbacks, &verifyError, 96, 99) ||
             !problems.isEmpty()) {
+            if (verifyError.code == contracts::StorageErrorCode::Cancelled) keepDownloads();
             cleanup();
             if (!verifyError.isOk()) {
                 if (error) *error = verifyError;
@@ -605,6 +709,22 @@ bool OfflinePackageStore::updateFromSource(const contracts::PackageSourceReader&
                                 .arg(problems.join(QStringLiteral("; "))),
                             staging);
         }
+    }
+    if (options.acceptContent) {
+        contracts::OfflinePackageInfo staged = candidate;
+        staged.rootPath = staging;
+        QString problem;
+        if (!options.acceptContent(staged, &problem)) {
+            cleanup();
+            return failWith(contracts::StorageErrorCode::UnsupportedVersion, problem, packageId);
+        }
+    }
+    const auto cancelRequested = [&callbacks] { return callbacks.cancelled && callbacks.cancelled(); };
+    if (options.readyToPublish && !options.readyToPublish(cancelRequested)) {
+        keepDownloads();
+        cleanup();
+        return failWith(contracts::StorageErrorCode::Cancelled,
+                        QStringLiteral("更新已取消（已下载的内容保留，下次可继续）"), packageId);
     }
     if (callbacks.progress) callbacks.progress(99, QStringLiteral("发布离线包"));
     const QFileInfo targetInfo(target);

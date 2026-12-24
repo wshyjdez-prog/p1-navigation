@@ -1326,7 +1326,12 @@ private slots:
         QVERIFY(s.waiting());
         int second = 11;
         for (const double lon : {114.3033, 114.3032, 114.3031, 114.3029}) {
-            QVERIFY2(s.match(second++, parallelLat, lon), qPrintable(s.flow.status()));
+            // On a busy machine the reroute can be applied before await() looks again, and
+            // that clears the match: a request also shows that the fix was matched.
+            const auto sent = s.seq;
+            s.push(second++, parallelLat, lon);
+            QVERIFY2(await([&] { const auto& match = s.flow.liveNavigation().match;
+                return !requests.isEmpty() || (match && match->locationSeq == sent); }), qPrintable(s.flow.status()));
             if (!requests.isEmpty()) break;
         }
         QCOMPARE(requests.count(), 1);

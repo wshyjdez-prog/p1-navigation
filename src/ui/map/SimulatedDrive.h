@@ -5,7 +5,7 @@
 //     · 沿当前路线按 NavigationSimulation 行驶（可暂停、倍速），或
 //     · 被鼠标拖到任意位置（free_：可离开道路，用于模拟偏航）；
 //   每个模拟秒把真值交给 SimulatedGpsLocationSource，加上 GpsDriftModel 漂移后发出 PositionSample；
-//   样本经 NavigationWorkflow::startNavigation() 进入 3/4 号既有的连续导航：
+//   样本交给 app::NavigationRun（本地地图在本机、在线地图在服务端完成，见该文件）：
 //     16 点窗口 FMM/HMM 匹配 → 偏离路线 > 15 m 且持续 ≥ 3 s → 从匹配点重算 → 发布新路线；
 //   地图上的车辆图标与仪表盘只使用 FMM 匹配后的位置（snapshot()），不直接使用真值。
 //
@@ -16,8 +16,7 @@
 // 匹配稳定层门限 ≥ 20 m，落点离路线 20–25 m 时原先会永久停住）。
 // 到达：真值走到路线终点，且匹配位置的剩余距离 ≤ 25 m（与 4 号状态机到达阈值一致）。
 //
-// 语音引导：每条路线（开始与每次重算）用 guidance::buildRouteGuidance 生成机动点与限速区间，
-// 匹配位置每更新一次交给 GuidanceAnnouncer，需要播报的句子经 announcement() 发出（转向卡同源）。
+// 语音引导：需要播报的句子由 NavigationRun 给出，经 announcement() 发出（与转向卡同源）。
 // 数据标记：GPS 样本与快照均为 SourceKind::Mock（输入为模拟定位）；匹配与重算是真实 FMM / A*。
 //
 // 真实定位（2026-12-03，1 号接入 4 号 GeoClue2）：startReal(source) 用外部 LocationSource
@@ -25,7 +24,7 @@
 // 偏航重算、引导播报）。没有真值、不能拖动、暂停与倍速无效；到达只看匹配位置剩余 ≤ 25 m；
 // 快照与定位点标为 SourceKind::Real。定位源由调用方拥有，本对象只负责 start()/stop() 与断开连接。
 // 线程：只在 GUI 线程使用；内部 QTimer 与本对象同线程。
-#include "app/guidance/GuidanceAnnouncer.h"
+#include "app/NavigationRun.h"
 #include "contracts/LocationSource.h"
 #include "contracts/NavigationTypes.h"
 #include "navigation/GpsDriftModel.h"
@@ -54,7 +53,6 @@ public:
     static constexpr double kRejoinRouteM = 20.0;
     static constexpr double kFarFromRouteM = 1000.0;
     static constexpr int kSettleOnRouteFixes = 4;     // > the 3 s off-route confirmation window  // real fix this far from the route: explain why nothing matches
-    static constexpr double kArrivalM = 25.0;
     static constexpr int kTickMs = 100;
 
     explicit SimulatedDrive(app::NavigationWorkflow* flow, QObject* parent = nullptr);
@@ -91,62 +89,58 @@ public:
     bool onRoute() const { return active_ && !free_; }
 
     std::optional<QPointF> truePosition() const;
-    std::optional<QPointF> matchedPosition() const { return matched_; }
+    std::optional<QPointF> matchedPosition() const { return run_ ? run_->matched() : std::nullopt; }
     const QVector<navigation::GpsFix>& recentFixes() const { return fixes_; }
     // Navigation snapshot at the map-matched position; empty before the first match.
-    const std::optional<contracts::NavigationSnapshot>& snapshot() const { return snapshot_; }
-    std::optional<double> matchedDistanceToRouteM() const { return matchedDistanceM_; }
+    const std::optional<contracts::NavigationSnapshot>& snapshot() const;
+    std::optional<double> matchedDistanceToRouteM() const { return run_ ? run_->distanceToRouteM() : std::nullopt; }
     int rerouteCount() const { return reroutes_; }
     quint64 fixCount() const { return published_; }
     QString phase() const;
+    // Session id of an online navigation, for voice commands; empty for local maps.
+    QString navigationHandle() const { return run_ ? run_->handle() : QString(); }
     QString lastError() const { return error_; }
     // Voice guidance (announcement() is not emitted while disabled).
     void setVoiceEnabled(bool enabled) { voiceEnabled_ = enabled; }
     bool voiceEnabled() const { return voiceEnabled_; }
-    const app::guidance::RouteGuidance& guidance() const { return announcer_.plan(); }
+    const app::guidance::RouteGuidance& guidance() const;
     QStringList spokenLog() const { return spoken_; }
 
 signals:
     void changed();
     void announcement(const QString& text, bool urgent);
+    void failed(const QString& reason);  // the run ended by itself: a server or route problem
+    void notice(const QString& text);
 
 private:
-    void onFlowChanged();
-    void onMatchUpdated();
+    void onMatched();
     bool publishFix();
     bool begin(contracts::LocationSource* source);
     void onExternalFix(const contracts::PositionSample& sample);
-    void adoptRoute(const QVector<QPointF>& route);
-    void arrive();
-    bool liveIsOurs() const;
-    void resetGuidance(bool rerouted);
-    void say(const QVector<app::guidance::Announcement>& items);
+    void adoptRoute();
+    void onArrived();
+    void dropRun();
 
     QPointer<app::NavigationWorkflow> flow_;  // owned elsewhere; may be destroyed first
-    NavigationSimulation truth_, display_;
-    QVector<QPointF> route_;
-    std::optional<QPointF> free_, matched_;
-    std::optional<double> matchedDistanceM_;
+    app::NavigationRun* run_ = nullptr;       // from start() to stop(); keeps the final state after arrival
+    NavigationSimulation truth_;              // real mode: only the route, to measure distances to it
+    std::optional<QPointF> free_;
     navigation::SimulatedGpsLocationSource* source_ = nullptr;
     QPointer<contracts::LocationSource> external_;   // real mode, not owned
     QVector<QMetaObject::Connection> externalConnections_;
     std::optional<contracts::LocationStatus> sourceStatus_;
     QString sourceError_;
-    std::optional<double> fixToRouteM_, externalSpeedMps_;
+    std::optional<double> fixToRouteM_;
     QVector<navigation::GpsFix> fixes_;
-    std::optional<contracts::NavigationSnapshot> snapshot_;
     QTimer timer_;
     QElapsedTimer clock_;
     bool autoTick_ = true;
     double multiplier_ = 1.0, simClockMs_ = 0.0;
     std::int64_t epochMs_ = 0, simTimeMs_ = 0;
-    std::uint64_t liveSession_ = 0, lastMatchSeq_ = 0;
-    bool haveMatch_ = false;
     quint64 runs_ = 0, published_ = 0;
     bool active_ = false, arrived_ = false, paused_ = false, dragging_ = false;
     bool reroutedDuringDrag_ = false;
-    bool voiceEnabled_ = true, offRouteSaid_ = false;
-    app::guidance::GuidanceAnnouncer announcer_;
+    bool voiceEnabled_ = true;
     QStringList spoken_;  // everything announced in this run (tests, diagnostics)
     int reroutes_ = 0;
     int settledOnRoute_ = 0;  // consecutive on-route matches while waiting off the route

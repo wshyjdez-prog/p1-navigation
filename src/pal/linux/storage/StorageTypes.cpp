@@ -61,6 +61,9 @@ const char* toString(StorageErrorCode code) {
     case StorageErrorCode::Busy: return "Busy";
     case StorageErrorCode::Cancelled: return "Cancelled";
     case StorageErrorCode::VersionConflict: return "VersionConflict";
+    case StorageErrorCode::NoSpace: return "NoSpace";
+    case StorageErrorCode::NetworkError: return "NetworkError";
+    case StorageErrorCode::Timeout: return "Timeout";
     }
     return "Unknown";
 }

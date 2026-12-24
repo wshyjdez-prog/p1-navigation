@@ -724,12 +724,12 @@ private slots:
         QVERIFY(!bar->isVisible()&&button->isVisible());QCOMPARE(canvas->property("poiCount").toInt(),0);
     }
     void planningExpandsAreaWhenRouteLeavesIt(){
-        // A and B (~960 m apart) connect only via a detour 1.5 km north: the
-        // northern way lies wholly outside the 1 km planning margin (ways that
+        // A and B (~960 m apart) connect only via a detour 3.5 km north: the
+        // northern way lies wholly outside the 3 km planning margin (ways that
         // cross the margin are loaded whole). D-E is an isolated road east of B.
         const QByteArray osm=R"(<osm version="0.6">
 <node id="1" lat="30.5000" lon="114.3000"/><node id="2" lat="30.5000" lon="114.3100"/>
-<node id="3" lat="30.5135" lon="114.3000"/><node id="4" lat="30.5135" lon="114.3100"/>
+<node id="3" lat="30.5315" lon="114.3000"/><node id="4" lat="30.5315" lon="114.3100"/>
 <node id="5" lat="30.5000" lon="114.3200"/><node id="6" lat="30.5000" lon="114.3220"/>
 <way id="1"><nd ref="1"/><nd ref="3"/><tag k="highway" v="residential"/></way>
 <way id="2"><nd ref="3"/><nd ref="4"/><tag k="highway" v="residential"/></way>
@@ -739,19 +739,36 @@ private slots:
         const auto entry=data::OsmImportParser(dir_->filePath("detour-cache")).parse(file,{},{},{});QVERIFY2(entry.ok,qPrintable(entry.error));
         app::NavigationWorkflow flow;QSignalSpy done(&flow,&app::NavigationWorkflow::completed);
         flow.load(entry,30.5,114.3,0.2);QTRY_COMPARE_WITH_TIMEOUT(done.count(),1,10000);QVERIFY2(done.last()[1].toBool(),qPrintable(flow.status()));
-        {   // The old fixed 1 km margin alone has no path.
-            const double dy=1000./111195.08,dx=dy/std::cos(30.5*std::acos(-1.)/180);
+        {   // The 3 km margin alone has no path.
+            const double dy=3000./111195.08,dx=dy/std::cos(30.5*std::acos(-1.)/180);
             auto ds=data::ImportedDataset(entry.cachePath).roads({30.5-dy,114.30-dx,30.5+dy,114.31+dx,true});auto n=app::NavigationWorkflow::buildNetwork(ds);
             QCOMPARE(n->model->route(*ds->nearestNode(30.5,114.30,10),*ds->nearestNode(30.5,114.31,10),algorithms::roadmodel::Profile::General).status,algorithms::RouteStatus::Unreachable);
         }
         flow.plan({114.30,30.5},{114.31,30.5});QTRY_COMPARE_WITH_TIMEOUT(done.count(),2,10000);
         QVERIFY2(done.last()[1].toBool(),qPrintable(flow.status()));
-        QVERIFY(flow.state().distanceM>3900&&flow.state().distanceM<4100);
-        QVERIFY2(flow.status().contains("自动扩大到起终点外 2 km"),qPrintable(flow.status()));
-        bool north=false;for(auto p:flow.state().route)if(p.y()>30.513)north=true;QVERIFY(north);
+        QVERIFY(flow.state().distanceM>7900&&flow.state().distanceM<8100);
+        QVERIFY2(flow.status().contains("自动扩大到起终点外 4 km"),qPrintable(flow.status()));
+        bool north=false;for(auto p:flow.state().route)if(p.y()>30.531)north=true;QVERIFY(north);
         flow.plan({114.30,30.5},{114.32,30.5});QTRY_COMPARE_WITH_TIMEOUT(done.count(),3,10000);
         QVERIFY(!done.last()[1].toBool());
         QVERIFY2(flow.status().contains("无法规划")&&flow.status().contains("8 km 仍不连通"),qPrintable(flow.status()));
+    }
+    void planningKeepsFullDetailNearTheSizeLimit(){
+        // 0.27° of latitude: over the 0.3° limit with 3 km on both sides, within it with
+        // 1 km. Residential roads only, so the tiered network could not connect the ends.
+        const QByteArray osm=R"(<osm version="0.6">
+<node id="1" lat="30.4000" lon="114.3000"/><node id="2" lat="30.5000" lon="114.3000"/>
+<node id="3" lat="30.6000" lon="114.3000"/><node id="4" lat="30.6700" lon="114.3000"/>
+<way id="1"><nd ref="1"/><nd ref="2"/><tag k="highway" v="residential"/></way>
+<way id="2"><nd ref="2"/><nd ref="3"/><tag k="highway" v="residential"/></way>
+<way id="3"><nd ref="3"/><nd ref="4"/><tag k="highway" v="residential"/></way></osm>)";
+        const auto file=dir_->filePath("near-limit.osm");write(file,osm);
+        const auto entry=data::OsmImportParser(dir_->filePath("near-limit-cache")).parse(file,{},{},{});QVERIFY2(entry.ok,qPrintable(entry.error));
+        app::NavigationWorkflow flow;QSignalSpy done(&flow,&app::NavigationWorkflow::completed);
+        flow.load(entry,30.5,114.3,1);QTRY_COMPARE_WITH_TIMEOUT(done.count(),1,10000);QVERIFY2(done.last()[1].toBool(),qPrintable(flow.status()));
+        flow.plan({114.3,30.4},{114.3,30.67});QTRY_COMPARE_WITH_TIMEOUT(done.count(),2,10000);
+        QVERIFY2(done.last()[1].toBool(),qPrintable(flow.status()));
+        QVERIFY(!flow.state().tiered);QVERIFY(flow.state().distanceM>29900&&flow.state().distanceM<30200);
     }
     void longRouteUsesTieredNetwork(){
         // 0.7° of longitude (~67 km): over the full-detail limit. A-B link via a

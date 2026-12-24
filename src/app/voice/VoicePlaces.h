@@ -5,6 +5,8 @@
 // 缓存表已有 pois_position / pois_category 索引），名称查询复用地图搜索的名称索引
 // data::searchNearestPois（DEC-20261111-1-poi-index-01）。不建新索引、不读私有表。
 // 所有函数都是同步的，供工作线程调用（QtConcurrent）；cancel 置位后尽快返回空结果。
+#include "data/import/PoiSearch.h"
+
 #include <QPointF>
 #include <QString>
 #include <QStringList>
@@ -43,6 +45,11 @@ std::optional<PlaceHit> findNearestPlace(const QString& cachePath, const QString
 // 离 origin 最近、有名称的兴趣点（“我在哪”），radiusM 之内没有时返回空。
 std::optional<PlaceHit> nearestNamedPlace(const QString& cachePath, QPointF origin, double radiusM = 1000,
                                           const std::shared_ptr<std::atomic_bool>& cancel = {});
+// 某一类地点，由近到远，最多 limit 个、不超过 maxKm。
+QVector<data::PoiHit> nearestPlaces(const QString& cachePath, const PlaceCategory& category, QPointF origin, int limit,
+                                    double maxKm = 100, const std::shared_ptr<std::atomic_bool>& cancel = {});
+// OSM 标签的中文类别名；没有对应名称时返回“category/kind”。
+QString placeKindLabel(const QString& category, const QString& kind);
 // “约 350 米”“约 2.4 公里”。
 QString spokenDistance(double metres);
 

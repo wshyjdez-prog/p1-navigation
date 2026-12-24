@@ -1,7 +1,7 @@
 #pragma once
 #include "contracts/MapGeometry.h"
 #include "pal/linux/renderer/RailPainter.h"
-#include "ui/common/Theme.h"
+#include "ui/common/MapColors.h"
 #include <algorithm>
 #include <cmath>
 namespace p1::ui {

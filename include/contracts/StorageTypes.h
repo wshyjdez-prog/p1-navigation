@@ -31,7 +31,10 @@ enum class StorageErrorCode : std::uint8_t {
     UnsupportedVersion,  // 清单 schema 或数据库 user_version 高于本程序
     Busy,                // SQLite 被其他连接占用，超时
     Cancelled,           // 调用方通过 callbacks.cancelled() 取消
-    VersionConflict      // 版本冲突：例如未允许的降级（追加值，不改变既有编号）
+    VersionConflict,     // 版本冲突：例如未允许的降级（追加值，不改变既有编号）
+    NoSpace,             // 磁盘剩余空间不足
+    NetworkError,        // 网络来源无法连接、中途断开或返回了无法识别的内容
+    Timeout              // 网络来源长时间没有响应
 };
 
 const char* toString(StorageErrorCode code);
@@ -96,6 +99,9 @@ const char* toString(PackageSource source);
 // | version     | QString          | 展示/比较用版本字符串                     |
 // | versionCode | int              | 单调递增整数，用于更新比较；缺省由版本推导 |
 // | format      | QString          | osmx/osm-sqlite/p1-json 等资源格式        |
+// | formatVersion | int            | 该资源格式自身的版本；0 表示清单未说明    |
+// | features    | QStringList      | 数据里实际包含的内容，如 buildingHeights；可为空 |
+// | center      | centerLat/Lon    | 默认显示位置（WGS84 度），hasCenter 为真时有效 |
 // | files       | QVector          | 包内文件清单，读取接口只接受清单内路径    |
 // | source      | PackageSource    | 运行时来源，不写入 manifest               |
 // | rootPath    | QString          | 包目录绝对路径                            |
@@ -105,6 +111,8 @@ struct OfflinePackageInfo {
     QString version;
     int versionCode = 0;
     QString format;
+    int formatVersion = 0;
+    QStringList features;
     QString description;
     QString license;
     QString attribution;
@@ -114,6 +122,9 @@ struct OfflinePackageInfo {
     double minLon = 0.0;
     double maxLat = 0.0;
     double maxLon = 0.0;
+    bool hasCenter = false;
+    double centerLat = 0.0;
+    double centerLon = 0.0;
     qint64 totalBytes = 0;
     QVector<OfflineFileInfo> files;
     PackageSource source = PackageSource::Bundled;
@@ -121,11 +132,16 @@ struct OfflinePackageInfo {
     QString manifestPath;
 };
 
+// 内容检查：true 表示接受，false 时在 problem 中写明原因（可直接显示）。
+using PackageCheck = std::function<bool(const OfflinePackageInfo& package, QString* problem)>;
+
 struct PackageInstallOptions {
     // 目标 ID 已存在时：false 返回 AlreadyExists；true 先备份旧目录再原子替换。
     bool replaceExisting = false;
     // 复制完成后重新读取校验哈希（默认 true）。大包可关闭以缩短安装时间。
     bool verifyAfterInstall = true;
+    // 启用前检查内容，例如数据格式版本；package.rootPath 是暂存目录。在调用线程执行，可为空。
+    PackageCheck acceptContent;
 };
 
 // 建包参数：从普通文件/目录生成一个可分发离线包。
@@ -136,6 +152,8 @@ struct PackageBuildSpec {
     QString version;
     int versionCode = 0;
     QString format;
+    int formatVersion = 0;
+    QStringList features;
     QString description;
     QString license;
     QString attribution;
@@ -144,6 +162,9 @@ struct PackageBuildSpec {
     double minLon = 0.0;
     double maxLat = 0.0;
     double maxLon = 0.0;
+    bool hasCenter = false;
+    double centerLat = 0.0;
+    double centerLon = 0.0;
 };
 
 // 用户偏好（SQLite preferences 表）。
@@ -258,6 +279,15 @@ struct PackageUpdateOptions {
     // 复用本地已安装包中内容未变化的文件，只传输变化文件（增量更新的核心）；
     // 关闭后等价于整包重新传输。
     bool reuseUnchangedFiles = true;
+    // 以下回调都在执行更新的线程调用，可为空。
+    // 传输前检查候选包，例如拒绝本程序不支持的格式版本；此时 rootPath 不可用。
+    PackageCheck acceptCandidate;
+    // 校验通过后、启用前检查内容；package.rootPath 是暂存目录。
+    PackageCheck acceptContent;
+    // 启用前最后调用：等待旧版本不再被使用（例如停止导航并关闭地图）后返回 true；
+    // 返回 false 表示用户取消，旧版本不变，已下载的内容保留供下次继续。
+    // 等待期间须定期调用参数 cancelled()，它返回 true 时立即返回 false。
+    std::function<bool(const std::function<bool()>& cancelled)> readyToPublish;
 };
 
 // 版本比较：两侧 versionCode 均 >0 且不等时以它为序；否则按点分数字段比较。

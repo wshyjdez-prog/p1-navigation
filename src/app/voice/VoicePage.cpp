@@ -262,7 +262,7 @@ private:
 bool confirmMicrophoneUse(QWidget* parent, VoiceService* voice) {
     if (voice->microphoneConsent()) return true;
     const auto r = QMessageBox::question(parent, QStringLiteral("使用麦克风"),
-        QStringLiteral("语音指令需要使用麦克风。音频只在本机离线识别，不保存、不上传。是否允许？"));
+        QStringLiteral("语音指令需要使用麦克风。音频只在本机离线识别，不保存、不上传。\n\n使用在线地图时，识别出的文字会连同当前位置、起终点和地图中心发给所连接的地图服务器，用来查找地点；服务器不保存。\n\n是否允许使用麦克风？"));
     voice->setMicrophoneConsent(r == QMessageBox::Yes);
     return voice->microphoneConsent();
 }

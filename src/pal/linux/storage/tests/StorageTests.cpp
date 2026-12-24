@@ -211,6 +211,9 @@ private slots:
     void updateFromSourceResumesPartialFile();
     void asyncUpdateRunsOffGuiThread();
     void asyncCancelReportsCancelled();
+    void updateHooksAndDownloadReuse();
+    void updateRefusesWithoutSpace();
+    void closingServiceStopsRunningDownload();
 
 private:
     StoragePaths isolatedPaths() const;
@@ -1330,6 +1333,110 @@ void StorageTests::asyncCancelReportsCancelled() {
     QVERIFY(adapter.offline().readResource(QStringLiteral("cancel-pkg"),
                                            QStringLiteral("data/blob.bin"), &read, &error));
     QCOMPARE(read, QByteArrayLiteral("small"));
+}
+
+// 传输前、启用前的检查，以及“等旧版本不再使用”：任一步拒绝都保留旧版本；
+// 启用前取消时，已下载的内容留给下一次；内容换了版本则不再复用。
+void StorageTests::updateHooksAndDownloadReuse() {
+    const QString id = QStringLiteral("hooks"), path = QStringLiteral("data/blob.bin");
+    const QByteArray content(5000, 'n');
+    QString v1Directory;
+    auto v1 = memorySource(QStringLiteral("hooks-v1"), id, QStringLiteral("1.0.0"), {{path, QByteArrayLiteral("old")}}, &v1Directory);
+    auto v2 = memorySource(QStringLiteral("hooks-v2"), id, QStringLiteral("2.0.0"), {{path, content}}, nullptr);
+    auto v3 = memorySource(QStringLiteral("hooks-v3"), id, QStringLiteral("3.0.0"), {{path, QByteArray(6000, 'm')}}, nullptr);
+    QVERIFY(v1 && v2 && v3);
+    LinuxStorageAdapter adapter(isolatedPaths());
+    QVERIFY(openAdapter(adapter, nullptr));
+    StorageError error;
+    auto version = [&] {
+        OfflinePackageInfo info;
+        return adapter.offline().packageInfo(id, &info) ? info.version : QString();
+    };
+    p1::contracts::PackageInstallOptions install;
+    install.acceptContent = [](const OfflinePackageInfo&, QString* problem) { *problem = QStringLiteral("打不开"); return false; };
+    QVERIFY(!adapter.offline().installPackage(v1Directory, install, {}, &error));
+    QCOMPARE(error.message, QStringLiteral("打不开"));
+    QCOMPARE(version(), QString());
+    QVERIFY(adapter.offline().installPackage(v1Directory, {}, {}, &error));
+
+    p1::contracts::PackageUpdateOptions options;
+    options.acceptCandidate = [](const OfflinePackageInfo& p, QString* problem) { *problem = QStringLiteral("格式太新"); return p.version != QLatin1String("2.0.0"); };
+    QVERIFY(!adapter.offline().updateFromSource(*v2, id, options, {}, nullptr, &error));
+    QCOMPARE(int(error.code), int(StorageErrorCode::UnsupportedVersion));
+    QVERIFY(v2->readOffsets(path).isEmpty());  // 没有开始传输
+    options.acceptCandidate = {};
+
+    bool waited = false;
+    options.readyToPublish = [&](const std::function<bool()>& cancelled) {
+        waited = !cancelled();
+        // 此时另一个程序（同样的目录）不能同时下载这个包。
+        LinuxStorageAdapter other(isolatedPaths());
+        StorageError busy;
+        if (!openAdapter(other, nullptr) || other.offline().updateFromSource(*v3, id, {}, {}, nullptr, &busy) ||
+            busy.code != StorageErrorCode::Busy)
+            waited = false;
+        return false;
+    };
+    QVERIFY(!adapter.offline().updateFromSource(*v2, id, options, {}, nullptr, &error));
+    QVERIFY(waited);
+    QCOMPARE(int(error.code), int(StorageErrorCode::Cancelled));
+    QCOMPARE(version(), QStringLiteral("1.0.0"));
+    options.readyToPublish = {};
+    v2->resetOffsets();
+    QString stagedRoot;
+    options.acceptContent = [&](const OfflinePackageInfo& staged, QString*) { stagedRoot = staged.rootPath; return QFileInfo(staged.rootPath + "/data/blob.bin").size() == 5000; };
+    QVERIFY2(adapter.offline().updateFromSource(*v2, id, options, {}, nullptr, &error), qPrintable(error.toString()));
+    QVERIFY(v2->readOffsets(path).isEmpty());  // 上次已经下完，不再传输
+    QVERIFY(!stagedRoot.isEmpty() && !QFileInfo::exists(stagedRoot));
+    QCOMPARE(version(), QStringLiteral("2.0.0"));
+
+    // v3 下载一部分后，服务器换成 v4：旧的部分文件必须丢弃，从头下载。
+    options = {};
+    options.readyToPublish = [](const std::function<bool()>&) { return false; };
+    QVERIFY(!adapter.offline().updateFromSource(*v3, id, options, {}, nullptr, &error));
+    auto v4 = memorySource(QStringLiteral("hooks-v4"), id, QStringLiteral("4.0.0"), {{path, QByteArray(7000, 'k')}}, nullptr);
+    QVERIFY(v4);
+    QVERIFY2(adapter.offline().updateFromSource(*v4, id, {}, {}, nullptr, &error), qPrintable(error.toString()));
+    QCOMPARE(v4->readOffsets(path), QVector<qint64>{0});
+    QCOMPARE(version(), QStringLiteral("4.0.0"));
+}
+
+void StorageTests::updateRefusesWithoutSpace() {
+    auto source = memorySource(QStringLiteral("space"), QStringLiteral("space"), QStringLiteral("1.0.0"),
+                               {{QStringLiteral("data/blob.bin"), QByteArrayLiteral("x")}}, nullptr);
+    QVERIFY(source);
+    source->package.files.first().bytes = source->package.totalBytes = qint64(1) << 52;
+    LinuxStorageAdapter adapter(isolatedPaths());
+    QVERIFY(openAdapter(adapter, nullptr));
+    StorageError error;
+    QVERIFY(!adapter.offline().updateFromSource(*source, QStringLiteral("space"), {}, {}, nullptr, &error));
+    QCOMPARE(int(error.code), int(StorageErrorCode::NoSpace));
+    QVERIFY(source->readOffsets(QStringLiteral("data/blob.bin")).isEmpty());
+}
+
+// 关闭程序时正在下载：要求任务停止，而不是等它下完。
+void StorageTests::closingServiceStopsRunningDownload() {
+    auto source = memorySource(QStringLiteral("close"), QStringLiteral("close"), QStringLiteral("1.0.0"),
+                               {{QStringLiteral("data/blob.bin"), QByteArrayLiteral("x")}}, nullptr);
+    QVERIFY(source);
+    LinuxStorageAdapter adapter(isolatedPaths());
+    QVERIFY(openAdapter(adapter, nullptr));
+    std::atomic_bool waiting{false}, stopped{false};
+    p1::contracts::PackageUpdateOptions options;
+    options.readyToPublish = [&](const std::function<bool()>& cancelled) {
+        waiting = true;
+        for (int i = 0; i < 1000; ++i) {
+            if (cancelled()) { stopped = true; return false; }
+            QThread::msleep(10);
+        }
+        return true;
+    };
+    {
+        p1::storage::AsyncStorageService service(&adapter);
+        QVERIFY(service.updateFromSource(source.get(), QStringLiteral("close"), options) > 0);
+        QTRY_VERIFY_WITH_TIMEOUT(waiting.load(), 5000);
+    }
+    QVERIFY(stopped);
 }
 
 QTEST_GUILESS_MAIN(StorageTests)

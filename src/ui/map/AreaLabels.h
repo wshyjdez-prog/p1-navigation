@@ -1,6 +1,6 @@
 #pragma once
 #include "contracts/MapGeometry.h"
-#include "ui/common/Theme.h"
+#include "ui/common/MapColors.h"
 #include <QPainter>
 #include <QRectF>
 #include <memory>

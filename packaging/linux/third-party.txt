@@ -1,0 +1,10 @@
+P1 导航使用的第三方组件
+
+- Qt 6（LGPL-3.0）、SQLite（公有领域）、Boost（BSL-1.0）、GDAL（MIT）等：使用 Ubuntu 软件包，不包含在本安装包中。
+- FMM / Fast Map Matching（Apache-2.0）：https://github.com/cyang-kth/fmm ，提交 19ef34e1f57ff2f2484231aa0d01dfffea986ec1，构建修改见 tools/build-fmm-backend.sh。
+- Vosk 0.3.45 与 vosk-model-small-cn-0.22（Apache-2.0）：https://alphacephei.com/vosk/
+- G4 路径规划算法（MIT）、earcut.hpp（ISC）；G5 地图匹配算法，经 G5 组同意移植，见 src/algorithms/external/g5/SOURCE.md。
+- 建筑高度数据：© OpenStreetMap contributors（ODbL 1.0）；估算输入 3D-GloBFP，Che 等，2024（CC BY 4.0），https://doi.org/10.5281/zenodo.15487006 。
+- 地图数据：© OpenStreetMap contributors（ODbL 1.0）。
+
+没有包含：Piper 语音合成（MIT，内含 GPL-3.0 的 espeak-ng）和 zh_CN-huayan 音色（作者标注的许可证为“未知”）。运行 p1-navigation-install-voice 时由用户从原始来源下载。

@@ -24,11 +24,85 @@ add_subdirectory(src/pal/linux/storage)
 # 4 号：GeoClue2 定位适配器（LocationAdapter，Qt6::DBus 不可用时自动跳过）。
 add_subdirectory(src/pal/linux/location)
 
+# ---- 与界面无关的公共库（服务端与客户端共用，不得链接 Qt Widgets，见 docs/server-plan.md 第 4 节） ----
+# 路网加载、规划、匹配、偏航重算、转弯提示与行驶过程。源文件留在原目录，只改变归属。
+add_library(p1_navigation_core STATIC
+    src/app/BatchMatching.cpp
+    src/app/BatchMatching.h
+    src/app/MapDataSource.cpp
+    src/app/MapDataSource.h
+    src/app/RoutePlanning.cpp
+    src/app/RoutePlanning.h
+    src/app/NavigationRun.cpp
+    src/app/NavigationRun.h
+    src/app/NavigationWorkflow.cpp
+    src/app/NavigationWorkflowLive.cpp
+    src/app/NavigationWorkflow.h
+    src/app/RoutingProfile.cpp
+    src/app/RoutingProfile.h
+    src/app/TurnRestrictions.cpp
+    src/app/TurnRestrictions.h
+    src/app/guidance/RouteGuidance.cpp
+    src/app/guidance/RouteGuidance.h
+    src/app/guidance/GuidanceAnnouncer.cpp
+    src/app/guidance/GuidanceAnnouncer.h
+    src/ui/map/NavigationSimulation.cpp
+    src/ui/map/NavigationSimulation.h
+    src/ui/map/SimulatedDrive.cpp
+    src/ui/map/SimulatedDrive.h)
+target_link_libraries(p1_navigation_core
+    PUBLIC p1_data_import p1_map_tiles p1_voice_commands p1_algorithms_astar p1_algorithms_roadmodel p1_algorithms_fmm Boost::headers Qt6::Core
+    PRIVATE p1_navigation p1_geo_projector Qt6::Concurrent)
+# 底图瓦片：绘制、文字标注、配色与磁盘缓存。绘制文字需要 QGuiApplication。
+add_library(p1_map_tiles STATIC
+    src/ui/common/MapColors.cpp
+    src/ui/common/MapColors.h
+    src/ui/common/MapFont.cpp
+    src/ui/common/MapFont.h
+    src/ui/map/AreaLabels.cpp
+    src/ui/map/AreaLabels.h
+    src/ui/map/MapFrame.h
+    src/ui/map/RoadStyle.h
+    src/ui/map/SceneLabels.cpp
+    src/ui/map/SceneLabels.h
+    src/ui/map/LocalTiles.cpp
+    src/ui/map/LocalTiles.h
+    src/ui/map/TileSource.h
+    src/ui/map/TilePyramid.cpp
+    src/ui/map/TilePyramid.h)
+target_link_libraries(p1_map_tiles PUBLIC p1_data_import Qt6::Gui PRIVATE SQLite::SQLite3 Qt6::Concurrent)
+# 文字指令解析、播报文字与地点查找；不依赖语音引擎。
+add_library(p1_voice_commands STATIC
+    src/app/voice/VoiceCommands.cpp
+    src/app/voice/VoiceCommands.h
+    src/app/voice/VoiceInterpreter.cpp
+    src/app/voice/VoiceInterpreter.h
+    src/app/voice/VoicePlaces.cpp
+    src/app/voice/VoicePlaces.h)
+target_link_libraries(p1_voice_commands PUBLIC p1_data_import p1_protocol Qt6::Core)
+# 接口 /api/v1 的字段与错误码，服务端和客户端共用。
+add_library(p1_protocol STATIC src/protocol/Protocol.cpp src/protocol/Protocol.h
+    src/protocol/JsonFields.h src/protocol/MapProtocol.cpp src/protocol/MapProtocol.h
+    src/protocol/NavigationProtocol.cpp src/protocol/NavigationProtocol.h
+    src/protocol/VoiceProtocol.cpp src/protocol/VoiceProtocol.h)
+target_link_libraries(p1_protocol PUBLIC Qt6::Core)
+# 客户端访问服务端：离线地图下载与在线地图。
+add_library(p1_remote STATIC src/remote/ApiClient.cpp src/remote/ApiClient.h
+    src/remote/HttpPackageSource.cpp src/remote/HttpPackageSource.h src/remote/RemoteMap.cpp src/remote/RemoteMap.h
+    src/remote/RemoteNavigationRun.cpp src/remote/RemoteNavigationRun.h)
+target_link_libraries(p1_remote PUBLIC p1_protocol p1_navigation_core p1_map_tiles Qt6::Network)
+foreach(core_target p1_navigation_core p1_map_tiles p1_voice_commands p1_protocol p1_remote)
+    target_include_directories(${core_target} PUBLIC src include)
+    target_compile_options(${core_target} PRIVATE
+        "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"
+        "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
+endforeach()
+
 add_library(p1_ui_common STATIC
     src/ui/common/Theme.cpp
     src/ui/common/Components.cpp)
 target_include_directories(p1_ui_common PUBLIC src include)
-target_link_libraries(p1_ui_common PUBLIC Qt6::Widgets)
+target_link_libraries(p1_ui_common PUBLIC p1_map_tiles Qt6::Widgets)
 add_subdirectory(src/app)
 
 set(P1_UI_VOICE_SOURCES)
@@ -42,8 +116,6 @@ if(P1_BUILD_VOICE)
         src/app/voice/VoicePage.h
         src/app/voice/DriveNavigationController.cpp
         src/app/voice/DriveNavigationController.h
-        src/app/voice/VoicePlaces.cpp
-        src/app/voice/VoicePlaces.h
         src/app/MainWindowVoice.cpp)
 endif()
 add_library(p1_ui STATIC
@@ -51,40 +123,16 @@ add_library(p1_ui STATIC
     src/ui/map/MapDemoWidget.h
     src/ui/map/MapPage.cpp
     src/ui/map/MapView.cpp
-    src/ui/map/NavigationSimulation.cpp
-    src/ui/map/NavigationSimulation.h
-    src/ui/map/SimulatedDrive.cpp
-    src/ui/map/SimulatedDrive.h
-    src/ui/map/AreaLabels.cpp
-    src/ui/map/AreaLabels.h
-    src/ui/map/RoadStyle.h
     src/ui/map/RouteSplit.cpp
     src/ui/map/RouteSplit.h
     src/ui/map/MapGlLayer.h
     src/ui/map/FollowCamera.cpp
     src/ui/map/FollowCamera.h
-    src/ui/map/SceneLabels.cpp
-    src/ui/map/SceneLabels.h
     src/ui/map/BuildingStore.cpp
     src/ui/map/BuildingStore.h
-    src/ui/map/TilePyramid.cpp
-    src/ui/map/TilePyramid.h
     src/ui/map/MapPage.h
     src/ui/map/MapRegionLoader.cpp
     src/ui/map/MapRegionLoader.h
-    src/app/BatchMatching.cpp
-    src/app/BatchMatching.h
-    src/app/NavigationWorkflow.cpp
-    src/app/NavigationWorkflowLive.cpp
-    src/app/RoutingProfile.cpp
-    src/app/RoutingProfile.h
-    src/app/TurnRestrictions.cpp
-    src/app/TurnRestrictions.h
-    src/app/NavigationWorkflow.h
-    src/app/guidance/RouteGuidance.cpp
-    src/app/guidance/RouteGuidance.h
-    src/app/guidance/GuidanceAnnouncer.cpp
-    src/app/guidance/GuidanceAnnouncer.h
     src/app/location/CurrentLocation.cpp
     src/app/location/CurrentLocation.h
     # 1 号（第 4 次作业）：用户系统（收藏/历史/偏好）与离线数据页，经 2 号 StorageAdapter。
@@ -102,7 +150,7 @@ if(P1_BUILD_VOICE)
     set(P1_UI_VOICE_LIBRARIES p1_voice)
     target_compile_definitions(p1_ui PUBLIC P1_VOICE_AVAILABLE=1)
 endif()
-target_link_libraries(p1_ui PUBLIC p1_ui_common p1_import_page Qt6::Widgets p1_renderer p1_storage ${P1_UI_VOICE_LIBRARIES} PRIVATE Qt6::OpenGLWidgets Qt6::Concurrent Qt6::Network)
+target_link_libraries(p1_ui PUBLIC p1_ui_common p1_navigation_core p1_map_tiles p1_voice_commands p1_import_page Qt6::Widgets p1_renderer p1_storage p1_remote ${P1_UI_VOICE_LIBRARIES} PRIVATE Qt6::OpenGLWidgets Qt6::Concurrent Qt6::Network)
 # 1 号：地图页真实定位（4 号 GeoClue2 LocationAdapter）；Qt6::DBus 缺失时只保留模拟定位。
 if(TARGET p1_pal_location)
     target_link_libraries(p1_ui PUBLIC p1_pal_location)
@@ -138,11 +186,27 @@ if(BUILD_TESTING)
         # 1 号：语音服务与导航桥接（真实 LinuxVoiceAdapter，WAV 输入输出，无需声卡）。
         qt_add_executable(p1-voice-bridge-tests tests/VoiceBridgeTests.cpp)
         target_link_libraries(p1-voice-bridge-tests PRIVATE p1_ui Qt6::Test)
+        target_compile_definitions(p1-voice-bridge-tests PRIVATE "P1_VOICE_RESOURCES=\"${CMAKE_CURRENT_SOURCE_DIR}/resources/voice\"")
         add_test(NAME voice-bridge COMMAND p1-voice-bridge-tests)
         # 1 号：语音地点查找基准（手动运行，不进 CTest；需要真实导入缓存）。
         qt_add_executable(p1-voice-places-bench tools/bench/voice_places_bench.cpp)
         target_link_libraries(p1-voice-places-bench PRIVATE p1_ui)
         set_tests_properties(voice-bridge PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
+    endif()
+endif()
+
+# 地图服务端（无界面）与数据发布工具，见 docs/server-deployment.md。
+option(P1_BUILD_SERVER "Build p1-map-server and p1-map-publish" ON)
+if(P1_BUILD_SERVER)
+    add_subdirectory(src/server)
+    if(BUILD_TESTING)
+        qt_add_executable(p1-map-server-tests tests/MapServerTests.cpp)
+        target_link_libraries(p1-map-server-tests PRIVATE p1_server p1_remote SQLite::SQLite3 Qt6::Network Qt6::Concurrent Qt6::Test)
+        add_test(NAME map-server COMMAND p1-map-server-tests)
+        set_tests_properties(map-server PROPERTIES TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+        # 服务端必须能在没有桌面的机器上运行：不得引入 Qt Widgets。
+        add_test(NAME server-without-widgets COMMAND ldd $<TARGET_FILE:p1-map-server>)
+        set_tests_properties(server-without-widgets PROPERTIES PASS_REGULAR_EXPRESSION "libQt6Core" FAIL_REGULAR_EXPRESSION "libQt6Widgets")
     endif()
 endif()
 
@@ -165,7 +229,7 @@ add_subdirectory(src/algorithms)
 if(TARGET p1-fmm-worker)
     add_dependencies(p1-navigation p1-fmm-worker p1-fmm-guard)
 endif()
-target_compile_definitions(p1_ui PRIVATE "P1_FMM_CACHE_BACKEND_ID=\"${P1_FMM_CACHE_BACKEND_ID}\"")
+target_compile_definitions(p1_navigation_core PRIVATE "P1_FMM_CACHE_BACKEND_ID=\"${P1_FMM_CACHE_BACKEND_ID}\"")
 # 4 号：位置源契约、固定轨迹读取与 Mock 回放。
 add_subdirectory(src/navigation)
 # 4 号（第 4 次作业）：G6 导航引擎 HTTP 客户端适配层。
@@ -189,17 +253,12 @@ if(P1_FMM_BACKEND_DIR)
     if(NOT EXISTS "${P1_FMM_BACKEND_DIR}/fmm" OR NOT EXISTS "${P1_FMM_BACKEND_DIR}/ubodt_gen")
         message(WARNING "P1_FMM_BACKEND_DIR=${P1_FMM_BACKEND_DIR} 下缺少 fmm 或 ubodt_gen")
     endif()
-    target_compile_definitions(p1_ui PRIVATE "P1_FMM_BACKEND_DIR=\"${P1_FMM_BACKEND_DIR}\"")
+    target_compile_definitions(p1_navigation_core PRIVATE "P1_FMM_BACKEND_DIR=\"${P1_FMM_BACKEND_DIR}\"")
     message(STATUS "FMM back end for the app: ${P1_FMM_BACKEND_DIR}")
 else()
     message(STATUS "FMM back end not configured (P1_FMM_BACKEND_DIR): map-page navigation needs P1_FMM_EXECUTABLE/P1_UBODT_EXECUTABLE, ../libexec or PATH")
 endif()
-target_link_libraries(p1_ui PUBLIC
-    p1_algorithms_astar
-    p1_algorithms_roadmodel
-    p1_algorithms_fmm
-    Boost::headers
-    PRIVATE p1_navigation p1_geo_projector)
+target_link_libraries(p1_ui PRIVATE p1_navigation p1_geo_projector)
 if(BUILD_TESTING)
     qt_add_executable(p1-pyramid-tests tests/TilePyramidTests.cpp)
     target_link_libraries(p1-pyramid-tests PRIVATE p1_ui Qt6::Test)
@@ -210,12 +269,44 @@ if(BUILD_TESTING)
     target_link_libraries(p1-buildings3d-tests PRIVATE p1_ui Qt6::OpenGLWidgets Qt6::Test)
     add_test(NAME map-buildings-3d COMMAND p1-buildings3d-tests)
     set_tests_properties(map-buildings-3d PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    # 1 号：离线地图全流程（真实启动服务端程序，下载后关闭服务端再导航）。
+    if(P1_BUILD_SERVER)
+        qt_add_executable(p1-offline-map-tests tests/OfflineMapTests.cpp)
+        target_link_libraries(p1-offline-map-tests PRIVATE p1_ui Qt6::Network Qt6::Test)
+        target_compile_definitions(p1-offline-map-tests PRIVATE
+            P1_MAP_SERVER="$<TARGET_FILE:p1-map-server>" P1_MAP_PUBLISH="$<TARGET_FILE:p1-map-publish>")
+        add_dependencies(p1-offline-map-tests p1-map-server p1-map-publish)
+        add_test(NAME offline-maps COMMAND p1-offline-map-tests)
+        set_tests_properties(offline-maps PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 180)
+        # 1 号：在线地图（底图与路线同本地逐项比较、断线恢复、接口错误、界面全流程）。
+        qt_add_executable(p1-online-map-tests tests/OnlineMapTests.cpp)
+        target_link_libraries(p1-online-map-tests PRIVATE p1_ui p1_server Qt6::Network Qt6::Test)
+        target_compile_definitions(p1-online-map-tests PRIVATE P1_MAP_SERVER="$<TARGET_FILE:p1-map-server>")
+        add_dependencies(p1-online-map-tests p1-map-server)
+        add_test(NAME online-maps COMMAND p1-online-map-tests)
+        set_tests_properties(online-maps PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 240)
+        # 1 号：在线导航会话：偏航、重算、到达、断线重连、多会话隔离、停止与清理。
+        qt_add_executable(p1-online-navigation-tests tests/OnlineNavigationTests.cpp)
+        target_link_libraries(p1-online-navigation-tests PRIVATE p1_ui p1_server Qt6::Network Qt6::Test)
+        target_compile_definitions(p1-online-navigation-tests PRIVATE P1_MAP_SERVER="$<TARGET_FILE:p1-map-server>")
+        add_dependencies(p1-online-navigation-tests p1-map-server)
+        add_test(NAME online-navigation COMMAND p1-online-navigation-tests)
+        set_tests_properties(online-navigation PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 240)
+        # 1 号：文字指令：在线与离线逐条对比、确认、断网，以及没有上传录音。
+        qt_add_executable(p1-online-voice-tests tests/OnlineVoiceTests.cpp)
+        target_link_libraries(p1-online-voice-tests PRIVATE p1_ui p1_server Qt6::Network Qt6::Test)
+        target_compile_definitions(p1-online-voice-tests PRIVATE P1_MAP_SERVER="$<TARGET_FILE:p1-map-server>"
+            "P1_VOICE_RESOURCES=\"${CMAKE_CURRENT_SOURCE_DIR}/resources/voice\"")
+        add_dependencies(p1-online-voice-tests p1-map-server)
+        add_test(NAME online-voice COMMAND p1-online-voice-tests)
+        set_tests_properties(online-voice PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 240)
+    endif()
     qt_add_executable(p1-business-tests tests/BusinessTests.cpp)
     target_link_libraries(p1-business-tests PRIVATE p1_ui Qt6::Test)
     if(P1_FMM_BACKEND_DIR)
         target_compile_definitions(p1-business-tests PRIVATE P1_FMM_BACKEND_DIR_CONFIGURED=1)
     endif()
-    add_test(NAME business-workflow COMMAND p1-business-tests regionalRoads routeAndCancel uiPipeline automaticMapRegions clarityMenu gpuSwitchWithoutGpu gpuMatchesCpu drivenRouteIsNotShown drivingObeysTurnRestrictions drivingAccessFollowsNavit drivingModeExcludesNonCarRoads routeModeMenu poiSearchGoHere mapNavigateGpsAndDrag mapRealLocationSelector mapLocateMe batchMatchingPlan matchingBackendLookup planningExpandsAreaWhenRouteLeavesIt longRouteUsesTieredNetwork panZoomKeepsVisibleMapBeforeWorkerReturns newestMapRegionWins trackPointsExportAndMatch malformedTrajectory)
+    add_test(NAME business-workflow COMMAND p1-business-tests regionalRoads routeAndCancel uiPipeline automaticMapRegions clarityMenu gpuSwitchWithoutGpu gpuMatchesCpu drivenRouteIsNotShown drivingObeysTurnRestrictions drivingAccessFollowsNavit drivingModeExcludesNonCarRoads routeModeMenu poiSearchGoHere mapNavigateGpsAndDrag mapRealLocationSelector mapLocateMe batchMatchingPlan matchingBackendLookup planningExpandsAreaWhenRouteLeavesIt planningKeepsFullDetailNearTheSizeLimit longRouteUsesTieredNetwork panZoomKeepsVisibleMapBeforeWorkerReturns newestMapRegionWins trackPointsExportAndMatch malformedTrajectory)
     set_tests_properties(business-workflow PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     qt_add_executable(p1-live-navigation-tests tests/LiveNavigationTests.cpp)

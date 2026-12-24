@@ -16,6 +16,7 @@
 namespace p1::contracts { class LocationSource; }
 
 namespace p1::app {
+class MapDataSource;
 // GUI-owned coordinator. All parsing, graph conversion and external processes
 // run on workers over immutable snapshots. Geo points use x=longitude,y=latitude.
 // The routable model (projection, directed graph, snapping index, car
@@ -38,6 +39,9 @@ struct WorkflowResult {
     std::optional<QPointF> origin, destination; // of the route
     RouteMode routeMode=RouteMode::General;
     QString message;
+    QString algorithm;      // of the route: "CH", "双向 A*" or "A*"
+    QString notice;         // of the route: passes a gate marked as private or closed
+    QString routeHandle;    // of the route: names it on the map server, empty for local maps
     bool ok=false;
     double elapsedMs=0, distanceM=0, algorithmMs=0;
     int count=0;
@@ -105,6 +109,11 @@ public:
     // on ImportedDataset::roadCenter() instead of the header bounds. OSMX loads
     // the whole cropped network and ignores the candidates.
     void loadNearRoads(const ImportResult&, const QVector<QPointF>& candidates, double radiusKm);
+    // Opens a map that needs no local data (online map): replaces the current map and
+    // clears endpoints and route. Local maps are opened with load()/loadNearRoads().
+    void openMap(std::shared_ptr<const MapDataSource> map);
+    // The open map, local or online; empty before one is opened. A new object for every opening.
+    const std::shared_ptr<const MapDataSource>& map() const { return map_; }
     // True when the dataset is loaded, or a load of it is still running.
     bool usesDataset(const QString& cachePath) const;
     // Drops the loaded map after its local dataset was deleted: stops navigation
@@ -112,9 +121,19 @@ public:
     // Does nothing (returns false) when the dataset is not in use.
     bool unloadDataset(const QString& cachePath);
     void plan(QPointF start, QPointF end);
+    // Publishes a route that planRoute() already returned, with its network (server
+    // sessions). Stops navigation; no map needs to be open.
+    void openRoute(const WorkflowResult& planned);
     bool startNavigation(contracts::LocationSource* source = nullptr,
                          const LiveNavigationOptions& options = {});
     bool startNavigationReplay(const QString& trackFile);
+    // Navigation along the current route whose matching and rerouting happen elsewhere
+    // (online map, see p1::remote::RemoteNavigationRun). It counts as active navigation:
+    // planning, changing an endpoint or opening a map stops it like any other.
+    // Returns the session id for liveNavigation(), 0 when there is no route.
+    std::uint64_t startExternalNavigation();
+    // New route of that session; ignored once the session has ended.
+    void replaceExternalRoute(std::uint64_t session, const QVector<QPointF>& route, double distanceM);
     void locationUpdated(const contracts::PositionSample&);
     void pauseNavigation();
     void resumeNavigation();
@@ -187,6 +206,7 @@ signals:
 private:
     struct Live;
     void run(const QString& kind, std::function<WorkflowResult(std::shared_ptr<std::atomic_bool>)>);
+    void publishRoute(const WorkflowResult& planned);
     void runMatch(QVector<QPointF> points, QString csvPath);
     // Prepares the chosen algorithm for state_.network in the background and
     // drops a preparation that is no longer wanted. GUI thread; call after
@@ -208,6 +228,7 @@ private:
     WorkflowResult state_;
     WorkflowResult lastResult_;
     std::optional<ImportResult> activeDataset_, pendingDataset_;
+    std::shared_ptr<const MapDataSource> map_;
     std::optional<QPointF> startPoint_, endPoint_;
     QVector<QPointF> trackPoints_;
     quint64 datasetRevision_=0;

@@ -31,7 +31,7 @@ CMake 目标：`p1_storage`（STATIC）、`p1-storage-cli`、`p1-storage-tests`�
 明确不做：
 
 - 不解析 OSM/OSMX 数据；消费者拿到 `resourcePath()` 后交给现有 `OsmxParser` 或标准 OSM 导入缓存读取。
-- 不实现 G7 的 HTTP/HTTPS 传输本身：本轮按约束“不引入外网依赖、全部离线可用”只交付本地/离线仓库实现（目录与 `file://`）；`PackageSourceReader` 是留给 G7 协议的接入点，传入 `http(s)://` 会被明确拒绝（`InvalidArgument`），不会隐式联网。
+- 本模块自身不联网：`LocalMirrorPackageSource` 只接受目录与 `file://`，传入 `http(s)://` 会返回 `InvalidArgument`。2026-12-24 起，从本组服务端下载由 `src/remote/HttpPackageSource` 实现（1 号，X07 方案 B），通过同一个 `PackageSourceReader` 接入；G7 协议交付后再增加一个实现。
 - 不做二进制 delta patch、压缩或加密；增量更新是**文件级**的（未变化文件本地复用，变化文件整文件传输，可断点续传）。
 - 不做瓦片缓存淘汰、坐标转换、多进程安装锁。
 - 不提供 UI；页面由 1 号在用户页中调用本契约或 `AsyncStorageService`。
@@ -159,9 +159,18 @@ adapter->offline().installPackage(packageDir, options, callbacks, &error);
 
 - `removePackage(id)` 只允许删除用户安装包；bundled 包返回 `PermissionDenied`。删除先把目录改名为 `.trash-*`，再递归删除。
 - `verifyPackage(id)` 逐文件核对存在性、符号链接、长度和 SHA-256，返回问题列表；不会修改包。
-- 多进程同时安装同一 ID 没有跨进程锁；建议由 1 号在应用层保证同一时刻只有一个安装任务。
+- `updateFromSource()` 对每个包有跨进程锁（`<cacheRoot>/downloads/.<id>.lock`）：另一个程序正在下载同一个包时返回 `Busy`。`installPackage()` 仍没有跨进程锁。
 
 ### 4.4 G7 离线包下载、版本比对与增量更新
+
+2026-12-24 增量（1 号，用户授权的跨模块修改，请 2 号评审）：
+
+- 清单与 `OfflinePackageInfo` 增加可选字段 `formatVersion`、`features`、`center`；旧清单照常读取。
+- `PackageUpdateOptions` 增加三个可选回调：`acceptCandidate`（传输前检查，如格式版本）、`acceptContent`（启用前打开检查）、`readyToPublish`（等旧版本不再使用）。`PackageInstallOptions` 增加 `acceptContent`。
+- 传输前检查剩余空间并预留 64 MiB，不足时返回 `NoSpace`。
+- 下载缓存记录对应的内容（`.p1-download`）；候选内容变化后，旧的部分文件不再用于续传。启用前取消时，已收完的文件放回缓存。
+- 错误类别追加 `NoSpace`、`NetworkError`、`Timeout`。
+- `AsyncStorageService` 析构时先取消正在执行的任务，不再等它做完。
 
 传输缝与本地仓库：
 
@@ -403,12 +412,12 @@ cmake --install build --prefix /tmp/p1-install
 | 2026-12-10 新增源码的构建与 CTest | 未验证 | 宿主无终端、无 Ubuntu 环境；恢复后按 10.2 执行并补写 10.3 |
 | Ubuntu/Qt 6.4.2 构建与 CTest（既有 20 项） | 未验证 | 无可用虚拟机；恢复后按 10.2 执行 |
 | 真实 `test.osmx` 打包/校验/安装 | 本机冒烟通过（2026-12-01） | 49,356,479 B；Windows 单次 0.77/0.40/0.65 s，非基准；未与 `OsmxParser` 消费联调，大包未提交 |
-| G7 的 HTTP/HTTPS 下载协议本体 | 待外部确认 | 已提供 `PackageSourceReader` 传输缝与本地/离线实现；HTTP 实现待协议确认后新增，不动调用方 |
+| G7 的 HTTP/HTTPS 下载协议本体 | 待外部确认 | 本组自己的协议已由 `HttpPackageSource` 实现，见 [服务端接口](server-api.md) 第 3 节；它不代表完成 G7 对接 |
 | 二进制 delta patch / 压缩 / 加密 | 未实现 | 当前增量是文件级（未变化文件复用 + 变化文件整传 + 断点续传） |
 | 应用内用户页面接入 | 由 1 号负责 | 偏好/收藏/历史接口与 `AsyncStorageService` 已就绪，页面未接 |
 | 导入缓存改用 StorageAdapter | 未开始 | 现有 `imports/` 布局保持不变，避免破坏既有导入回归 |
 | 缓存淘汰/配额（含 `downloads/` 自动清理策略） | 未实现 | 仅提供 `clearDownloadCache()`，不做自动淘汰 |
-| 多进程并发安装锁 | 未实现 | 建议应用层单实例或后续加锁文件 |
+| 多进程并发安装锁 | 部分实现 | 下载更新已加锁；从目录安装尚未加锁 |
 | Navit 对标 | 受阻（未测） | 见 `NAVIT-20261201-2-storage-adapter-01`；无统一 VM、无 Navit 基线 |
 
 ## 12. 文件清单

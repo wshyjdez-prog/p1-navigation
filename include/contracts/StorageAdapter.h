@@ -40,9 +40,9 @@ class QIODevice;
 namespace p1::contracts {
 
 // 离线包来源读取器：下载/更新的传输缝（G7/X07 接入点）。
-// 当前实现为 LocalMirrorPackageSource（本地镜像目录或 file:// URL，完全离线可用）。
-// 未来的 HTTP 下载器只需实现同一接口，OfflineStore::planUpdate()/updateFromSource()
-// 与调用方代码无需改动。
+// 实现：LocalMirrorPackageSource（本地镜像目录或 file:// URL，完全离线可用）；
+// p1::remote::HttpPackageSource（本组地图服务端，src/remote/，X07 方案 B）。
+// G7 协议交付后再增加一个实现即可，OfflineStore::planUpdate()/updateFromSource() 与调用方不变。
 class PackageSourceReader {
 public:
     virtual ~PackageSourceReader() = default;
@@ -116,6 +116,7 @@ public:
     //   3. 未完成的部分文件保留在 <cacheRoot>/downloads/<id>/，下次调用自动续传；
     //   4. 暂存目录逐文件校验后原子发布，可选二次校验；失败/取消保留旧版本。
     // UpToDate 直接返回 true（不产生 IO）；Blocked 返回 VersionConflict。
+    // 传输前检查剩余空间，不足时返回 NoSpace，不开始下载。
     virtual bool updateFromSource(const PackageSourceReader& source, const QString& packageId,
                                   const PackageUpdateOptions& options,
                                   const StorageCallbacks& callbacks, PackageUpdatePlan* plan = nullptr,

@@ -477,11 +477,14 @@ private slots:
         QTRY_VERIFY(!page.busy());
         QCOMPARE(page.packageCount(), bundled);
 
-        // 随应用分发的包只读：删除按钮不可用；网络来源被 2 号 X07 方案 A 明确拒绝。
+        // 随应用分发的包只读：删除按钮不可用；不支持的地址和不存在的目录说明原因（服务器下载见 OfflineMapTests）。
         packages->setCurrentRow(0);
         QVERIFY(!page.findChild<QPushButton*>("offlineRemove")->isEnabled());
-        page.openSource(QStringLiteral("https://example.invalid/packages"));
-        QVERIFY(page.findChild<QLabel*>("offlineSourceLabel")->text().contains(QStringLiteral("无法打开仓库")));
+        for (const QString& bad : {QStringLiteral("ftp://example.invalid/packages"), dir_->filePath("missing")}) {
+            page.openSource(bad);
+            QVERIFY(page.findChild<QLabel*>("offlineSourceLabel")->text().contains(QStringLiteral("无法打开")));
+            QCOMPARE(page.candidateCount(), 0);
+        }
     }
 
 #ifdef P1_VOICE_AVAILABLE
@@ -546,7 +549,7 @@ private slots:
 
         // 没有起点也没有定位：拒绝并提示。
         QCOMPARE(bridge->handleRecognized(QStringLiteral("定位最近的停车场")).kind, app::VoiceCommandKind::FindNearby);
-        QVERIFY2(notice->text().contains(QStringLiteral("请先设置起点")), qPrintable(notice->text()));
+        QTRY_VERIFY2_WITH_TIMEOUT(notice->text().contains(QStringLiteral("请先设置起点")), qPrintable(notice->text()), 5000);
         QVERIFY(!flow->endPoint());
 
         // 有起点：最近的（无名）停车场设为终点并规划路线，不开始导航。
@@ -565,10 +568,26 @@ private slots:
         QVERIFY(!navigating);
 
         // 按名称设终点（兴趣点，非收藏）；“附近有没有加油站”取最近的加油站。
+        // 已经有目的地：先确认再更换（1 号 2026-12-24 决定，离线也一样）。
+        auto* question = window.findChild<QWidget*>("voiceConfirm");
+        const auto asked = [&] { return !question->isHidden(); };
+        QVERIFY(question && !asked());
         bridge->handleRecognized(QStringLiteral("终点设为江边测试餐厅"));
-        QTRY_VERIFY_WITH_TIMEOUT(near(flow->endPoint(), 114.3061, 30.5940), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(asked(), 10000);
+        QCOMPARE(question->findChild<QLabel*>("voiceConfirmText")->text(), QStringLiteral("要把目的地改为江边测试餐厅吗？"));
+        QVERIFY(near(flow->endPoint(), 114.3068, 30.5931));  // 回答之前不变
+        window.findChild<QPushButton*>("voiceConfirmNo")->click();
+        QVERIFY(!asked() && near(flow->endPoint(), 114.3068, 30.5931));
+        bridge->handleRecognized(QStringLiteral("终点设为江边测试餐厅"));
+        QTRY_VERIFY_WITH_TIMEOUT(asked(), 10000);
+        window.findChild<QPushButton*>("voiceConfirmYes")->click();
+        QVERIFY(!asked() && near(flow->endPoint(), 114.3061, 30.5940));
         bridge->handleRecognized(QStringLiteral("附近有没有加油站"));
-        QTRY_VERIFY_WITH_TIMEOUT(near(flow->endPoint(), 114.3052, 30.5938), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(asked(), 10000);
+        bridge->handleRecognized(QStringLiteral("嗯那个"));  // 听不懂：继续等
+        QVERIFY(asked() && notice->text().contains(QStringLiteral("请说“确认”或“取消”")));
+        bridge->handleRecognized(QStringLiteral("确定。"));
+        QVERIFY(!asked() && near(flow->endPoint(), 114.3052, 30.5938));
         QTRY_VERIFY_WITH_TIMEOUT(notice->text().contains(QStringLiteral("测试石化加油站")), 10000);
 
         // 我在哪：无定位时以起点为参照，报最近的有名称地点。
@@ -581,6 +600,16 @@ private slots:
         QVERIFY(saved && std::abs(saved->lon - 114.305) < 1e-6 && std::abs(saved->lat - 30.593) < 1e-6);
         QTRY_VERIFY_WITH_TIMEOUT(!flow->busy(), 10000);
         bridge->handleRecognized(QStringLiteral("清除路线"));
+        QTRY_VERIFY_WITH_TIMEOUT(asked(), 5000);
+        bridge->handleRecognized(QStringLiteral("放大"));  // 说了别的指令：不清除
+        QVERIFY(!asked() && flow->startPoint() && flow->endPoint());
+        bridge->handleRecognized(QStringLiteral("清除路线"));
+        QTRY_VERIFY_WITH_TIMEOUT(asked(), 5000);
+        flow->setEndpoint(false, QPointF(114.3061, 30.5940));  // 等待期间起终点变了：问题作废
+        QVERIFY(!asked());
+        bridge->handleRecognized(QStringLiteral("清除路线"));
+        QTRY_VERIFY_WITH_TIMEOUT(asked(), 5000);
+        bridge->handleRecognized(QStringLiteral("确定"));
         QVERIFY(!flow->startPoint() && !flow->endPoint());
         bridge->handleRecognized(QStringLiteral("起点设为测试点"));
         QVERIFY(near(flow->startPoint(), 114.305, 30.593));
@@ -588,10 +617,10 @@ private slots:
 
         // 路线模式、主题。
         bridge->handleRecognized(QStringLiteral("切换到行车模式"));
-        QCOMPARE(flow->routeMode(), app::RouteMode::Driving);
+        QTRY_COMPARE_WITH_TIMEOUT(flow->routeMode(), app::RouteMode::Driving, 5000);
         QVERIFY(window.findChild<QAction*>("routeModeDriving")->isChecked());
         bridge->handleRecognized(QStringLiteral("一般模式"));
-        QCOMPARE(flow->routeMode(), app::RouteMode::General);
+        QTRY_COMPARE_WITH_TIMEOUT(flow->routeMode(), app::RouteMode::General, 5000);
         bridge->handleRecognized(QStringLiteral("夜间模式"));
         QVERIFY(theme.isDark());
         bridge->handleRecognized(QStringLiteral("白天模式"));

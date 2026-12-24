@@ -292,6 +292,22 @@ struct NavigationWorkflow::Live {
         return true;
     }
 
+    // Only the bookkeeping of a session; matching and rerouting happen on the map server.
+    std::uint64_t startExternal() {
+        if (owner.busy_ || owner.state_.route.size() < 2) return 0;
+        stop(false);
+        state = {};
+        state.active = external = true;
+        state.sessionId = ++sessionCount;
+        state.routeRevision = 1;
+        owner.state_.observations.clear();
+        owner.state_.matched.clear();
+        owner.state_.liveTrail = true;
+        setRouteId();
+        notify("在线导航已开始");
+        return state.sessionId;
+    }
+
     void bind(contracts::LocationSource* input) {
         source = input;
         sourceConnections.push_back(connect(input, &contracts::LocationSource::positionUpdated,
@@ -310,7 +326,7 @@ struct NavigationWorkflow::Live {
 
     void stop(bool publish = true) {
         if (!state.active) return;
-        state.active = false;
+        state.active = external = false;
         state.paused = state.locationLost = state.preparing = state.rerouting = false;
         silence.stop();
         resetFixes();
@@ -331,7 +347,7 @@ struct NavigationWorkflow::Live {
     }
 
     void pause() {
-        if (!state.active || state.paused) return;
+        if (!state.active || state.paused || external) return;
         state.paused = true;
         state.locationLost = false;
         silence.stop();
@@ -352,7 +368,7 @@ struct NavigationWorkflow::Live {
     }
 
     void update(const contracts::PositionSample& fix) {
-        if (!state.active || state.paused) return;
+        if (!state.active || state.paused || external) return;
         if (lastFix && (fix.sessionId < lastFix->sessionId ||
                         (fix.sessionId == lastFix->sessionId && fix.seq <= lastFix->seq)))
             return;
@@ -426,7 +442,7 @@ struct NavigationWorkflow::Live {
     }
 
     void pump() {
-        if (!state.active || state.paused || matchId || prepareToken || owner.state_.network != network) return;
+        if (!state.active || state.paused || external || matchId || prepareToken || owner.state_.network != network) return;
         if (!matcher) {
             if (preparationAttempts >= 3) return;
             const int delay = preparationAttempts < 2 ? 1000 : 5000;
@@ -846,6 +862,8 @@ struct NavigationWorkflow::Live {
         owner.state_.route = std::move(result.geographic);
         owner.state_.distanceM = result.path.total_distance_m;
         owner.state_.count = int(result.path.edges.size() - skippedEdges);
+        owner.state_.notice = QString::fromStdString(result.path.message);
+        owner.state_.routeHandle.clear();
         owner.state_.routeGeometry = std::make_shared<const std::vector<MetricPoint>>(std::move(result.path.geometry));
         resetFixes();
         pending = newest;
@@ -921,7 +939,7 @@ struct NavigationWorkflow::Live {
     algorithms::RouteDeparture departure;
     QPointF destination;
     RouteMode mode{};
-    bool retiring{};
+    bool retiring{}, external{};
     bool postPublishVerified{}, successfulSpan{};
     unsigned preparationAttempts{};
     quint64 sessionCount{}, requestCount{}, prepSession{}, fixEpoch{}, matchId{}, notificationId{}, rerouteId{}, resourceCount{};
@@ -951,6 +969,23 @@ bool NavigationWorkflow::startNavigationReplay(const QString& trackFile) {
 
 void NavigationWorkflow::locationUpdated(const contracts::PositionSample& fix) {
     if (QThread::currentThread() == thread()) live_->update(fix);
+}
+
+std::uint64_t NavigationWorkflow::startExternalNavigation() {
+    return QThread::currentThread() == thread() ? live_->startExternal() : 0;
+}
+
+void NavigationWorkflow::replaceExternalRoute(std::uint64_t session, const QVector<QPointF>& route, double distanceM) {
+    auto& live = *live_;
+    if (!live.external || !live.state.active || live.state.sessionId != session || route.size() < 2) return;
+    state_.route = route;
+    state_.distanceM = distanceM;
+    state_.count = int(route.size()) - 1;
+    state_.routeGeometry.reset();
+    state_.routeHandle.clear();
+    ++live.state.routeRevision;
+    live.setRouteId();
+    live.notify("服务器已更换路线");
 }
 
 void NavigationWorkflow::pauseNavigation() { live_->pause(); }

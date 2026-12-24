@@ -8,7 +8,7 @@
 //   - 不拥有 StorageAdapter，调用方必须保证 adapter 的存活期长于 service；
 //   - updateFromSource() 传入的 PackageSourceReader 指针也必须在该任务结束前保持存活；
 //   - 任务在内部单线程队列中串行执行（安装/更新本身已由适配器串行化，无需并发）；
-//   - 析构会丢弃尚未开始的任务并等待正在执行的任务结束，之后不再发出信号。
+//   - 析构会丢弃尚未开始的任务，取消正在执行的任务并等它停下，之后不再发出信号。
 
 #include "contracts/StorageAdapter.h"
 #include "contracts/StorageTypes.h"

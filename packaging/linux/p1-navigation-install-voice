@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# 安装中文语音播报：从原始来源下载 Piper 和 zh_CN-huayan 音色，按 SHA-256 校验。
+# 它们不随安装包提供：音色的许可证标注为“未知”，Piper 内含 GPL-3.0 的 espeak-ng。
+# 语音识别（Vosk）已随安装包提供，不受影响。用法：sudo p1-navigation-install-voice
+set -euo pipefail
+target="${1:-/opt/p1-navigation/share/p1-navigation/voice}"
+[[ -d "$target" && -w "$target" ]] || { echo "没有写入 $target 的权限，请用 sudo 运行" >&2; exit 1; }
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+fetch() {
+  echo "下载 $1"
+  curl -fL --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 30 -o "$tmp/$1" "$2"
+  echo "$3  $tmp/$1" | sha256sum -c --quiet -
+}
+voices=https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/zh/zh_CN/huayan/medium
+fetch piper.tar.gz https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_x86_64.tar.gz \
+  a50cb45f355b7af1f6d758c1b360717877ba0a398cc8cbe6d2a7a3a26e225992
+fetch zh_CN-huayan-medium.onnx "$voices/zh_CN-huayan-medium.onnx" 9929917bf8cabb26fd528ea44d3a6699c11e87317a14765312420be230be0f3d
+fetch zh_CN-huayan-medium.onnx.json "$voices/zh_CN-huayan-medium.onnx.json" d521dc45504a8ccc99e325822b35946dd701840bfb07e3dbb31a40929ed6a82b
+tar -xzf "$tmp/piper.tar.gz" -C "$tmp" --no-same-owner
+mkdir -p "$target/piper-voice"
+rm -rf "$target/piper"
+mv "$tmp/piper" "$target/piper"
+install -m 0644 "$tmp"/zh_CN-huayan-medium.onnx "$tmp"/zh_CN-huayan-medium.onnx.json "$target/piper-voice/"
+chmod -R a+rX "$target/piper"
+echo "语音播报已安装，重新打开 P1 导航后生效。"

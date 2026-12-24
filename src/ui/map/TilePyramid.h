@@ -1,5 +1,6 @@
 #pragma once
 #include "SceneLabels.h"
+#include "TileSource.h"
 #include "contracts/MapGeometry.h"
 #include <QImage>
 #include <QObject>
@@ -7,6 +8,7 @@
 #include <QSize>
 #include <QThreadPool>
 #include <QFutureWatcher>
+#include <functional>
 namespace p1::ui {
 // Web Mercator world coordinates, in metres. Routing retains its own projection.
 QPointF mapProject(QPointF geo);
@@ -31,6 +33,9 @@ public:
     explicit TilePyramid(QObject* parent=nullptr,QString cacheRoot={});
     ~TilePyramid() override;
     void setDataset(const app::ImportResult&,std::shared_ptr<const data::OsmxDataset>);
+    // Any other source, for example a map server. Called again when the clarity changes.
+    using SourceFactory=std::function<std::shared_ptr<TileSource>(const QString& cacheRoot,double density)>;
+    void setSource(SourceFactory open);
     // Back to "no map": cancels running work; request() does nothing until setDataset().
     void clearDataset();
     // Disk cache directory of a dataset (tiles and geometry index). Depends on the
@@ -55,7 +60,7 @@ private:
     std::shared_ptr<TileBackend> backend_;
     QString root_;
     MapClarity clarity_=MapClarity::Low;
-    app::ImportResult entry_;std::shared_ptr<const data::OsmxDataset> dataset_;bool hasDataset_=false;
+    SourceFactory open_;
     QFutureWatcher<QString>* watcher_=nullptr;
     std::shared_ptr<std::atomic_bool> cancel_;
     QRectF view_;QSize size_;bool dark_=false,names_=true,pending_=false;

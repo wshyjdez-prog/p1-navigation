@@ -7,6 +7,10 @@
 #include "contracts/VoiceFfi.h"
 
 #include <QElapsedTimer>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -75,76 +79,47 @@ public:
 class VoiceBridgeTests final : public QObject {
     Q_OBJECT
 private slots:
+    // 例句与规则都放在 resources/voice，安卓客户端以后用同样的文件检查自己的实现。
     void parsesCommands_data() {
         QTest::addColumn<QString>("heard");
-        QTest::addColumn<int>("kind");
+        QTest::addColumn<QString>("intent");
         QTest::addColumn<QString>("argument");
-        const auto row = [](const char* name, const char* heard, VoiceCommandKind k, const char* arg = "") {
-            QTest::newRow(name) << QString::fromUtf8(heard) << int(k) << QString::fromUtf8(arg);
-        };
-        row("start", "开始导航", VoiceCommandKind::StartNavigation);
-        row("start vosk spaces", "开始 导航", VoiceCommandKind::StartNavigation);
-        row("start whisper punct", "开始导航。", VoiceCommandKind::StartNavigation);
-        row("start traditional", "開始導航", VoiceCommandKind::StartNavigation);
-        row("stop", "停止导航", VoiceCommandKind::StopNavigation);
-        row("stop polite", "请帮我结束导航", VoiceCommandKind::StopNavigation);
-        row("pause", "暂停导航", VoiceCommandKind::PauseNavigation);
-        row("pause traditional", "暫停導航", VoiceCommandKind::PauseNavigation);
-        row("resume", "继续导航", VoiceCommandKind::ResumeNavigation);
-        row("resume traditional", "繼續導航", VoiceCommandKind::ResumeNavigation);
-        row("reroute", "重新规划路线", VoiceCommandKind::Reroute);
-        row("reroute other", "换一条路", VoiceCommandKind::Reroute);
-        row("remaining", "还有多远", VoiceCommandKind::AskRemaining);
-        row("eta", "现在几点到达", VoiceCommandKind::AskRemaining);
-        row("zoom in", "放大地图", VoiceCommandKind::ZoomIn);
-        row("zoom out", "缩小 地图", VoiceCommandKind::ZoomOut);
-        row("voice off", "关闭语音播报", VoiceCommandKind::VoiceGuidanceOff);
-        row("voice on", "打开语音播报", VoiceCommandKind::VoiceGuidanceOn);
-        row("navigate to", "导航到武汉大学", VoiceCommandKind::NavigateTo, "武汉大学");
-        row("go to", "我想去黄鹤楼", VoiceCommandKind::NavigateTo, "黄鹤楼");
-        row("noise", "今天天气不错", VoiceCommandKind::None);
-        row("empty", "", VoiceCommandKind::None);
-        // 第 4 次作业：地点与地图操作指令。
-        row("find nearest parking", "定位最近的停车场", VoiceCommandKind::FindNearby, "停车场");
-        row("find nearest vosk spaces", "定位 最近 的 停车场", VoiceCommandKind::FindNearby, "停车场");
-        row("find nearby polite", "帮我找一下附近的加油站", VoiceCommandKind::FindNearby, "加油站");
-        row("nearest to me", "离我最近的医院在哪里", VoiceCommandKind::FindNearby, "医院");
-        row("nearby has", "附近有没有厕所", VoiceCommandKind::FindNearby, "厕所");
-        row("where is", "停车场在哪", VoiceCommandKind::FindNearby, "停车场");
-        row("navigate nearest", "导航到最近的加油站", VoiceCommandKind::NavigateToNearby, "加油站");
-        row("go nearby", "去附近的医院", VoiceCommandKind::NavigateToNearby, "医院");
-        row("locate me", "定位我的位置", VoiceCommandKind::SetStartToMyLocation);
-        row("locate bare", "定位", VoiceCommandKind::SetStartToMyLocation);
-        row("from here", "从这里出发", VoiceCommandKind::SetStartToMyLocation);
-        row("my location as start", "把我的位置设为起点", VoiceCommandKind::SetStartToMyLocation);
-        row("start at", "起点设为黄鹤楼", VoiceCommandKind::SetStart, "黄鹤楼");
-        row("from place", "从公司出发", VoiceCommandKind::SetStart, "公司");
-        row("place as start", "把武汉站设为起点", VoiceCommandKind::SetStart, "武汉站");
-        row("end at", "把终点设为武汉大学", VoiceCommandKind::SetDestination, "武汉大学");
-        row("destination is", "目的地是光谷广场", VoiceCommandKind::SetDestination, "光谷广场");
-        row("where am i", "我在哪", VoiceCommandKind::WhereAmI);
-        row("where am i now", "我现在在哪里", VoiceCommandKind::WhereAmI);
-        row("save here", "把这里收藏为家", VoiceCommandKind::SaveFavorite, "家");
-        row("save current", "收藏当前位置", VoiceCommandKind::SaveFavorite);
-        row("clear route", "清除路线", VoiceCommandKind::ClearRoute);
-        row("overview", "路线总览", VoiceCommandKind::RouteOverview);
-        row("driving mode", "切换到行车模式", VoiceCommandKind::DrivingMode);
-        row("general mode", "一般模式", VoiceCommandKind::GeneralMode);
-        row("dark", "夜间模式", VoiceCommandKind::DarkTheme);
-        row("light", "切换浅色主题", VoiceCommandKind::LightTheme);
-        row("traditional nearby", "定位最近的停車場", VoiceCommandKind::FindNearby, "停车场");
-        // 回归：原有指令不被新规则吞掉。
-        row("start still", "出发", VoiceCommandKind::StartNavigation);
-        row("cancel navigation still stop", "取消导航", VoiceCommandKind::StopNavigation);
-        row("navigate favorite still", "导航到公司", VoiceCommandKind::NavigateTo, "公司");
+        QFile file(QStringLiteral(P1_VOICE_RESOURCES "/command-examples.json"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto examples = QJsonDocument::fromJson(file.readAll()).object()["examples"].toArray();
+        QVERIFY(examples.size() >= 60);
+        for (const auto& value : examples) {
+            const auto e = value.toObject();
+            QTest::newRow(qPrintable(e["name"].toString())) << e["text"].toString() << e["intent"].toString() << e["argument"].toString();
+        }
     }
     void parsesCommands() {
         QFETCH(QString, heard);
-        QFETCH(int, kind);
+        QFETCH(QString, intent);
         QFETCH(QString, argument);
         const VoiceCommand c = parseVoiceCommand(heard);
-        QCOMPARE(int(c.kind), kind);
+        QCOMPARE(voiceIntentId(c.kind), intent);
         QCOMPARE(c.argument, argument);
+    }
+
+    // 发给安卓用的规则文件与程序中的规则一致。规则改动后，用 P1_UPDATE_VOICE_RULES=1 重新生成。
+    void rulesFileIsCurrent() {
+        QFile file(QStringLiteral(P1_VOICE_RESOURCES "/command-rules.json"));
+        if (qEnvironmentVariableIsSet("P1_UPDATE_VOICE_RULES")) {
+            QVERIFY(file.open(QIODevice::WriteOnly) && file.write(voiceRulesJson()) > 0);
+            file.close();
+        }
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), voiceRulesJson());
+        int client = 0;
+        for (const auto& intent : QJsonDocument::fromJson(voiceRulesJson()).object()["intents"].toArray()) client += intent.toObject()["runsOnClient"].toBool();
+        QCOMPARE(client, 13);
+    }
+
+    void answers() {
+        for (const char* yes : {"确定", "确定。", "是 的", "好的", "可以", "对"}) QVERIFY2(parseVoiceAnswer(QString::fromUtf8(yes)) == VoiceAnswer::Yes, yes);
+        for (const char* no : {"取消", "不要", "算了", "不 用 了", "不是。"}) QVERIFY2(parseVoiceAnswer(QString::fromUtf8(no)) == VoiceAnswer::No, no);
+        for (const char* other : {"取消导航", "确定不了", "是不是", "导航到公司", ""}) QVERIFY2(parseVoiceAnswer(QString::fromUtf8(other)) == VoiceAnswer::None, other);
     }
 
     void formatsGuidance() {

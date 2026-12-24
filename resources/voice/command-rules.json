@@ -1,0 +1,403 @@
+{
+    "here": {
+        "anyOf": [
+            "我的位置",
+            "当前位置",
+            "这里",
+            "这儿",
+            "我这",
+            "我现在的位置",
+            "现在的位置",
+            "本地"
+        ],
+        "maxLength": 7
+    },
+    "intents": [
+        {
+            "id": "startNavigation",
+            "name": "开始导航",
+            "runsOnClient": false
+        },
+        {
+            "id": "stopNavigation",
+            "name": "停止导航",
+            "runsOnClient": true
+        },
+        {
+            "id": "pauseNavigation",
+            "name": "暂停导航",
+            "runsOnClient": true
+        },
+        {
+            "id": "resumeNavigation",
+            "name": "继续导航",
+            "runsOnClient": true
+        },
+        {
+            "id": "reroute",
+            "name": "重新规划路线",
+            "runsOnClient": false
+        },
+        {
+            "id": "askRemaining",
+            "name": "查询剩余距离",
+            "runsOnClient": true
+        },
+        {
+            "id": "zoomIn",
+            "name": "放大地图",
+            "runsOnClient": true
+        },
+        {
+            "id": "zoomOut",
+            "name": "缩小地图",
+            "runsOnClient": true
+        },
+        {
+            "id": "navigateTo",
+            "name": "导航到目的地",
+            "runsOnClient": false
+        },
+        {
+            "id": "voiceGuidanceOn",
+            "name": "打开语音播报",
+            "runsOnClient": true
+        },
+        {
+            "id": "voiceGuidanceOff",
+            "name": "关闭语音播报",
+            "runsOnClient": true
+        },
+        {
+            "id": "findNearby",
+            "name": "查找最近的地点",
+            "runsOnClient": false
+        },
+        {
+            "id": "navigateToNearby",
+            "name": "导航到最近的地点",
+            "runsOnClient": false
+        },
+        {
+            "id": "setStart",
+            "name": "设置起点",
+            "runsOnClient": false
+        },
+        {
+            "id": "setDestination",
+            "name": "设置终点",
+            "runsOnClient": false
+        },
+        {
+            "id": "setStartToMyLocation",
+            "name": "定位并设为起点",
+            "runsOnClient": true
+        },
+        {
+            "id": "whereAmI",
+            "name": "查询当前位置",
+            "runsOnClient": false
+        },
+        {
+            "id": "saveFavorite",
+            "name": "收藏当前位置",
+            "runsOnClient": true
+        },
+        {
+            "id": "clearRoute",
+            "name": "清除路线",
+            "runsOnClient": false
+        },
+        {
+            "id": "routeOverview",
+            "name": "路线总览",
+            "runsOnClient": true
+        },
+        {
+            "id": "drivingMode",
+            "name": "切换行车模式",
+            "runsOnClient": false
+        },
+        {
+            "id": "generalMode",
+            "name": "切换一般模式",
+            "runsOnClient": false
+        },
+        {
+            "id": "darkTheme",
+            "name": "切换深色主题",
+            "runsOnClient": true
+        },
+        {
+            "id": "lightTheme",
+            "name": "切换浅色主题",
+            "runsOnClient": true
+        }
+    ],
+    "no": [
+        "取消",
+        "不",
+        "不是",
+        "不要",
+        "不用",
+        "不用了",
+        "不行",
+        "算了",
+        "别"
+    ],
+    "normalize": {
+        "remove": "[\\s，。！？、,.!?；;：:“”\"']",
+        "removeOnePrefix": [
+            "请帮我",
+            "帮我",
+            "请你",
+            "请",
+            "麻烦",
+            "我要",
+            "我想"
+        ],
+        "traditionalToSimplified": "導导開开啟启繼继續续規规劃划縮缩語语關关閉闭還还遠远線线圖图暫暂單单結结東东這这裡里際际幾几點点達达報报從从啓启說说車车場场離离設设終终覽览間间淺浅處处園园館馆醫医樂乐層层區区後后邊边聽听嗎吗麼么漢汉學学"
+    },
+    "rules": [
+        {
+            "anyOf": [
+                "关闭语音",
+                "关掉语音",
+                "关闭播报",
+                "静音",
+                "别说话"
+            ],
+            "intent": "voiceGuidanceOff"
+        },
+        {
+            "anyOf": [
+                "打开语音",
+                "开启语音",
+                "打开播报",
+                "开启播报"
+            ],
+            "intent": "voiceGuidanceOn"
+        },
+        {
+            "anyOf": [
+                "重新规划",
+                "重新计算",
+                "重新导航",
+                "换条路",
+                "换一条路",
+                "重算"
+            ],
+            "intent": "reroute"
+        },
+        {
+            "anyOf": [
+                "我在哪",
+                "我现在在哪",
+                "这是哪",
+                "现在在哪",
+                "当前在哪",
+                "我在什么地方"
+            ],
+            "intent": "whereAmI"
+        },
+        {
+            "anyOf": [
+                "定位我的位置",
+                "定位当前位置",
+                "定位我",
+                "定位起点",
+                "定位一下我",
+                "以我的位置为起点",
+                "我的位置作为起点"
+            ],
+            "equals": [
+                "定位"
+            ],
+            "intent": "setStartToMyLocation",
+            "pattern": "^(?=(?:(?!设为起点).){0,7}设为起点)(?:(?!设为起点).)*(?:我的位置|当前位置|这里|这儿|我这|我现在的位置|现在的位置|本地)(?:(?!设为起点).)*设为起点"
+        },
+        {
+            "hasArgument": true,
+            "intent": "setStart",
+            "intentWhenHere": "setStartToMyLocation",
+            "pattern": "^(?:把)?(?:起点|出发点|出发地)(?:设为|设置为|设置成|设成|改为|改成|定为|是|为|在)(.+)$|^设置?起点(?:为)?(.+)$|^从(.+?)出发$|^把(.+?)(?:设为|设置为|设成|作为|当作)起点$"
+        },
+        {
+            "hasArgument": true,
+            "intent": "setDestination",
+            "pattern": "^(?:把)?(?:终点|目的地)(?:设为|设置为|设置成|设成|改为|改成|定为|是|为|在)(.+)$|^设置?(?:终点|目的地)(?:为)?(.+)$|^把(.+?)(?:设为|设置为|设成|作为|当作)(?:终点|目的地)$"
+        },
+        {
+            "hasArgument": true,
+            "intent": "saveFavorite",
+            "intentWhenHere": "saveFavorite",
+            "pattern": "^(?:把)?(?:这里|这儿|这个地方|这个位置|当前位置|现在的位置|我的位置)?(?:收藏|保存)(?:为|成|叫做|叫|到)?(.*)$"
+        },
+        {
+            "anyOf": [
+                "清除路线",
+                "清空路线",
+                "删除路线",
+                "取消路线",
+                "清除起终点",
+                "清空起终点",
+                "清除起点和终点",
+                "重置路线"
+            ],
+            "intent": "clearRoute"
+        },
+        {
+            "anyOf": [
+                "路线总览",
+                "全程总览",
+                "查看路线",
+                "显示路线",
+                "看全程",
+                "全程概览",
+                "路线全览",
+                "全览",
+                "查看全程"
+            ],
+            "intent": "routeOverview"
+        },
+        {
+            "anyOf": [
+                "行车模式",
+                "驾车模式",
+                "开车模式",
+                "汽车模式",
+                "机动车模式"
+            ],
+            "intent": "drivingMode"
+        },
+        {
+            "anyOf": [
+                "一般模式",
+                "普通模式",
+                "步行模式",
+                "所有道路"
+            ],
+            "intent": "generalMode"
+        },
+        {
+            "anyOf": [
+                "深色模式",
+                "夜间模式",
+                "暗色模式",
+                "深色主题",
+                "黑色主题",
+                "夜间主题"
+            ],
+            "intent": "darkTheme"
+        },
+        {
+            "anyOf": [
+                "浅色模式",
+                "白天模式",
+                "日间模式",
+                "浅色主题",
+                "亮色模式",
+                "白色主题"
+            ],
+            "intent": "lightTheme"
+        },
+        {
+            "hasArgument": true,
+            "intent": "findNearby",
+            "pattern": "^(?:这)?附近(?:有没有|有什么|有哪些|有)(.+?)(?:吗|么)?$"
+        },
+        {
+            "hasArgument": true,
+            "intent": "navigateToNearby",
+            "pattern": "^(?:导航到|导航去|带我去|带我到|开车去|开到|前往|去|到)(?:定位到?|找找|找到|找|查找|搜索|搜|查询|查|看看|显示)?(?:一下)?(?:离我|离这里|离当前位置)?(?:最近|最近的地方|附近|就近|周边)(?:的)?(?:一个|一家|一处)?(.+?)(?:在哪里|在哪儿|在哪|是哪个|是哪家)?$"
+        },
+        {
+            "hasArgument": true,
+            "intent": "findNearby",
+            "pattern": "^(?:定位到?|找找|找到|找|查找|搜索|搜|查询|查|看看|显示)?(?:一下)?(?:离我|离这里|离当前位置)?(?:最近|最近的地方|附近|就近|周边)(?:的)?(?:一个|一家|一处)?(.+?)(?:在哪里|在哪儿|在哪|是哪个|是哪家)?$"
+        },
+        {
+            "anyOf": [
+                "暂停"
+            ],
+            "intent": "pauseNavigation"
+        },
+        {
+            "anyOf": [
+                "继续导航",
+                "恢复导航",
+                "继续"
+            ],
+            "intent": "resumeNavigation"
+        },
+        {
+            "anyOf": [
+                "停止导航",
+                "结束导航",
+                "退出导航",
+                "取消导航",
+                "停止",
+                "结束"
+            ],
+            "intent": "stopNavigation"
+        },
+        {
+            "anyOf": [
+                "开始导航",
+                "出发",
+                "启动导航",
+                "开始"
+            ],
+            "intent": "startNavigation"
+        },
+        {
+            "anyOf": [
+                "还有多远",
+                "多远",
+                "还有多久",
+                "多久",
+                "剩余",
+                "几点到",
+                "什么时候到",
+                "到达时间"
+            ],
+            "intent": "askRemaining"
+        },
+        {
+            "anyOf": [
+                "放大"
+            ],
+            "intent": "zoomIn"
+        },
+        {
+            "anyOf": [
+                "缩小"
+            ],
+            "intent": "zoomOut"
+        },
+        {
+            "hasArgument": true,
+            "intent": "navigateTo",
+            "pattern": "^(?:导航|带我|开车)?(?:到|去|前往)(.+)$"
+        },
+        {
+            "hasArgument": true,
+            "intent": "findNearby",
+            "pattern": "^(.+?)(?:在哪里|在哪儿|在哪)$"
+        }
+    ],
+    "version": 1,
+    "yes": [
+        "确认",
+        "确定",
+        "是",
+        "是的",
+        "好",
+        "好的",
+        "可以",
+        "行",
+        "对",
+        "对的",
+        "没错"
+    ]
+}

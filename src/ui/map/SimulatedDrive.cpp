@@ -1,13 +1,14 @@
 #include "ui/map/SimulatedDrive.h"
 
+#include "app/MapDataSource.h"
 #include "app/NavigationWorkflow.h"
-#include "app/guidance/RouteGuidance.h"
 #include "navigation/SimulatedGpsLocationSource.h"
 
 #include <QDateTime>
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace p1::ui {
 
@@ -18,27 +19,30 @@ SimulatedDrive::SimulatedDrive(app::NavigationWorkflow* flow, QObject* parent)
         const int elapsed = clock_.isValid() ? int(clock_.restart()) : kTickMs;
         tick(qBound(0, elapsed, 1000));
     });
-    connect(flow_, &app::NavigationWorkflow::changed, this, &SimulatedDrive::onFlowChanged);
-    connect(flow_, &app::NavigationWorkflow::navigationMatchUpdated, this, &SimulatedDrive::onMatchUpdated);
-    connect(flow_, &app::NavigationWorkflow::navigationPositionUpdated, this, &SimulatedDrive::onMatchUpdated);
-    connect(flow_, &app::NavigationWorkflow::navigationRerouteRequested, this, [this] {
-        // Once per off-route episode: a rejected attempt is retried by the workflow without a new prompt.
-        if (!active_ || arrived_ || !liveIsOurs() || offRouteSaid_) return;
-        offRouteSaid_ = true;
-        say({{QStringLiteral("您已偏离路线，正在重新规划"), true}});
-    });
 }
 
 SimulatedDrive::~SimulatedDrive() {
     timer_.stop();
-    if (active_ && liveIsOurs()) flow_->stopNavigation();
     active_ = false;
+    dropRun();
 }
 
-bool SimulatedDrive::liveIsOurs() const {
-    if (!flow_) return false;
-    const auto& live = flow_->liveNavigation();
-    return live.active && live.sessionId == liveSession_;
+const std::optional<contracts::NavigationSnapshot>& SimulatedDrive::snapshot() const {
+    static const std::optional<contracts::NavigationSnapshot> none;
+    return run_ ? run_->snapshot() : none;
+}
+
+const app::guidance::RouteGuidance& SimulatedDrive::guidance() const {
+    static const app::guidance::RouteGuidance none;
+    return run_ ? run_->guidance() : none;
+}
+
+void SimulatedDrive::dropRun() {
+    if (!run_) return;
+    auto* run = std::exchange(run_, nullptr);
+    disconnect(run, nullptr, this, nullptr);
+    run->stop();
+    run->deleteLater();  // this may be called from one of its signals
 }
 
 bool SimulatedDrive::start() { return begin(nullptr); }
@@ -56,17 +60,14 @@ bool SimulatedDrive::begin(contracts::LocationSource* external) {
     stop();
     error_.clear();
     if (!flow_) return false;
-    const auto route = flow_->state().route;
-    if (flow_->busy() || !flow_->state().network || route.size() < 2) {
+    if (flow_->busy() || !flow_->map() || flow_->state().route.size() < 2) {
         error_ = QStringLiteral("请先加载地图并计算路线");
         return false;
     }
-    route_ = route;
-    if (!truth_.setRoute(route_) || !display_.setRoute(route_)) {
+    if (!truth_.setRoute(flow_->state().route)) {
         error_ = QStringLiteral("路线无效，无法模拟导航");
         return false;
     }
-    display_.start();
     contracts::LocationSource* input = external;
     if (!external) {
         truth_.setSpeedMultiplier(multiplier_);
@@ -76,24 +77,41 @@ bool SimulatedDrive::begin(contracts::LocationSource* external) {
             this, navigation::GpsDriftModel::kDefaultSeed + ++runs_);
         input = source_;
     }
-    if (!flow_->startNavigation(input)) {
-        error_ = QStringLiteral("无法开始连续导航（地图匹配）：") + flow_->status();
+    using app::NavigationRun;
+    auto* run = run_ = flow_->map()->createNavigation(flow_).release();
+    run->setParent(this);
+    connect(run, &NavigationRun::positionMatched, this, &SimulatedDrive::onMatched);
+    connect(run, &NavigationRun::changed, this, &SimulatedDrive::changed);
+    connect(run, &NavigationRun::routeReplaced, this, &SimulatedDrive::adoptRoute);
+    connect(run, &NavigationRun::reachedDestination, this, &SimulatedDrive::onArrived);
+    connect(run, &NavigationRun::announcement, this, [this](const QString& text, bool urgent) {
+        spoken_.append(text);
+        if (voiceEnabled_) emit announcement(text, urgent);
+    });
+    connect(run, &NavigationRun::interrupted, this, [this](const QString& reason) {
+        error_ = reason;
+        stop();
+    });
+    connect(run, &NavigationRun::failed, this, [this](const QString& reason) {
+        stop();
+        error_ = reason;
+        emit failed(reason);
+    });
+    spoken_.clear();
+    settledOnRoute_ = 0;
+    arrived_ = paused_ = dragging_ = false;
+    reroutes_ = 0;
+    published_ = 0;
+    run->holdArrival(!external);
+    if (!run->start(input) || run != run_) {
+        if (run == run_) error_ = run->error();
+        dropRun();
         delete source_;
         source_ = nullptr;
         truth_.stop();
-        display_.stop();
         return false;
     }
-    liveSession_ = flow_->liveNavigation().sessionId;
     active_ = true;
-    spoken_.clear();
-    offRouteSaid_ = false;
-    resetGuidance(false);
-    settledOnRoute_ = 0;
-    say(announcer_.update(0.0));  // “开始导航，全程 X …” right away; later prompts follow the matched position
-    arrived_ = paused_ = dragging_ = haveMatch_ = false;
-    reroutes_ = 0;
-    published_ = 0;
     if (external) {
         external_ = external;
         sourceStatus_ = external->status();
@@ -129,9 +147,9 @@ void SimulatedDrive::stop() {
     const bool wasShown = active_ || source_ || external_;
     timer_.stop();
     clock_.invalidate();
-    const bool ours = active_ && liveIsOurs();
-    active_ = false;  // the workflow's "stopped" update must not re-enter onFlowChanged()
-    if (ours) flow_->stopNavigation();
+    active_ = false;
+    const bool unreachable = run_ && !run_->arrived() && !run_->activity().linkProblem.isEmpty();
+    dropRun();
     if (source_) {
         source_->stop();
         source_->deleteLater();
@@ -144,17 +162,12 @@ void SimulatedDrive::stop() {
     sourceStatus_.reset();
     sourceError_.clear();
     fixToRouteM_.reset();
-    externalSpeedMps_.reset();
     fixes_.clear();
-    snapshot_.reset();
-    matched_.reset();
-    matchedDistanceM_.reset();
     free_.reset();
-    arrived_ = paused_ = dragging_ = haveMatch_ = false;
-    announcer_.clear();
+    arrived_ = paused_ = dragging_ = false;
     truth_.stop();
-    display_.stop();
     if (wasShown) emit changed();
+    if (unreachable) emit notice(QStringLiteral("导航已停止。暂时联系不上服务器，恢复后会通知它；最迟 5 分钟后它也会自行结束"));
 }
 
 void SimulatedDrive::setPaused(bool paused) {
@@ -162,7 +175,7 @@ void SimulatedDrive::setPaused(bool paused) {
     paused_ = paused;
     if (paused) truth_.pause();
     else truth_.resume();
-    if (snapshot_) snapshot_->paused = paused_;
+    run_->setPaused(paused_);
     emit changed();
 }
 
@@ -246,53 +259,18 @@ void SimulatedDrive::onExternalFix(const contracts::PositionSample& sample) {
     ++published_;
     fixes_.append(fix);
     if (fixes_.size() > kFixHistory) fixes_.remove(0, fixes_.size() - kFixHistory);
-    externalSpeedMps_ = sample.speedMps;
-    const auto hit = display_.nearestOnRoute({fix.longitudeDeg, fix.latitudeDeg});
+    const auto hit = truth_.nearestOnRoute({fix.longitudeDeg, fix.latitudeDeg});
     fixToRouteM_ = hit ? std::optional<double>(hit->distanceM) : std::nullopt;
     emit changed();
 }
 
-void SimulatedDrive::onMatchUpdated() {
-    if (!flow_ || !active_ || arrived_ || !liveIsOurs()) return;
-    const auto& live = flow_->liveNavigation();
-    // The newest matched position, also when its fix was superseded by a newer one while
-    // FMM was running (see LiveNavigationState::displayMatch).
-    const auto& match = live.displayMatch;
-    if (!match || !match->matched || match->matched->crs != contracts::CoordinateSystem::WGS84) return;
-    if (haveMatch_ && match->locationSeq <= lastMatchSeq_) return;
-    haveMatch_ = true;
-    lastMatchSeq_ = match->locationSeq;
-    const QPointF matched(match->matched->longitudeDeg, match->matched->latitudeDeg);
-    matched_ = matched;
-    matchedDistanceM_ = match->distanceToRouteM;
-    if (matchedDistanceM_ && !live.offRoute) offRouteSaid_ = false;  // back on the route
-    // Progress, guidance and remaining distance at the matched position. The
-    // end of the route is reserved for the arrival rule below.
-    if (const auto hit = display_.nearestOnRoute(matched))
-        display_.seekTo(std::min(hit->travelledM, std::max(0.0, display_.totalM() - 0.05)));
-    snapshot_ = display_.snapshot();
-    if (snapshot_ && snapshot_->currentPosition) {
-        auto& position = *snapshot_->currentPosition;
-        position.coordinate = *match->matched;
-        if (external_) position.speedMps = externalSpeedMps_;
-        else position.speedMps = (!free_ && !dragging_ && !paused_) ? truth_.snapshot()->currentPosition->speedMps
-                                                                    : std::optional<double>(0.0);
-        position.horizontalAccuracyM = fixes_.isEmpty() ? std::nullopt
-                                                        : std::optional<double>(fixes_.back().horizontalAccuracyM);
-        snapshot_->paused = paused_;
-        snapshot_->source = external_ ? contracts::SourceKind::Real : contracts::SourceKind::Mock;
-    }
-    const double along = display_.travelledM();
-    if (snapshot_) {
-        snapshot_->guidance = announcer_.instruction(along);
-        snapshot_->guidanceIndex = snapshot_->guidance->index;
-    }
-    say(announcer_.update(along));
-    if (!active_) return;
+void SimulatedDrive::onMatched() {
+    if (!run_ || external_) return;
     // Released off the route but the matching keeps the vehicle on it (no deviation will be
     // declared): rejoin the route instead of waiting for a reroute that never comes.
-    if (free_ && !dragging_ && !external_) {
-        const bool onRoute = matchedDistanceM_ && !live.offRoute && !live.rerouting;
+    if (free_ && !dragging_) {
+        const auto activity = run_->activity();
+        const bool onRoute = run_->distanceToRouteM() && !activity.offRoute && !activity.rerouting;
         settledOnRoute_ = onRoute ? settledOnRoute_ + 1 : 0;
         if (settledOnRoute_ >= kSettleOnRouteFixes) {
             if (const auto hit = truth_.nearestOnRoute(*free_)) {
@@ -305,92 +283,33 @@ void SimulatedDrive::onMatchUpdated() {
         }
     }
     // Real mode: the matched position alone (no simulated truth to reach the end).
-    if (!free_ && (external_ || truth_.arrived()) && display_.remainingM() <= kArrivalM + 0.05) {
-        arrive();
-        return;
-    }
-    emit changed();
+    run_->holdArrival(free_ || !truth_.arrived());
 }
 
-void SimulatedDrive::arrive() {
+void SimulatedDrive::onArrived() {
     arrived_ = true;
     timer_.stop();
-    display_.seekTo(display_.totalM());
-    const auto matched = snapshot_ && snapshot_->currentPosition ? snapshot_->currentPosition->coordinate
-                                                                 : contracts::GeoCoordinate{};
-    snapshot_ = display_.snapshot();
-    if (snapshot_ && snapshot_->currentPosition) {
-        if (matched_) snapshot_->currentPosition->coordinate = matched;
-        snapshot_->currentPosition->speedMps = 0.0;
-        snapshot_->source = external_ ? contracts::SourceKind::Real : contracts::SourceKind::Mock;
-    }
-    if (snapshot_) snapshot_->guidance = announcer_.instruction(announcer_.plan().totalM);
-    say(announcer_.arrived());
-    if (liveIsOurs()) flow_->stopNavigation();
     if (source_) source_->stop();
     if (external_) external_->stop();
-    emit changed();
 }
 
-void SimulatedDrive::resetGuidance(bool rerouted) {
-    const auto network = flow_->state().network;
-    const auto mode = flow_->state().routeMode;
-    announcer_.reset(app::guidance::buildRouteGuidance(network.get(), route_, mode),
-                     mode == app::RouteMode::Driving, rerouted);
-}
-
-void SimulatedDrive::say(const QVector<app::guidance::Announcement>& items) {
-    for (const auto& item : items) {
-        spoken_.append(item.text);
-        if (voiceEnabled_) emit announcement(item.text, item.urgent);
-    }
-}
-
-void SimulatedDrive::onFlowChanged() {
-    if (!flow_ || !active_ || arrived_) return;
-    if (!liveIsOurs()) {
-        // Stopped elsewhere (algorithm page, new plan, endpoint change).
-        error_ = QStringLiteral("连续导航已停止：") + flow_->status();
-        stop();
-        return;
-    }
-    const auto& route = flow_->state().route;
-    if (route.size() >= 2 && route != route_) adoptRoute(route);
-}
-
-void SimulatedDrive::adoptRoute(const QVector<QPointF>& route) {
+void SimulatedDrive::adoptRoute() {
     const auto truth = truePosition();
-    route_ = route;
     ++reroutes_;
-    if (external_) {
-        if (!display_.setRoute(route_)) {
-            error_ = QStringLiteral("重算路线无效");
-            stop();
-            return;
-        }
-        display_.start();
-        resetGuidance(true);
-        offRouteSaid_ = false;
-        emit changed();
-        return;
-    }
-    if (!truth_.setRoute(route_) || !display_.setRoute(route_)) {
+    if (!truth_.setRoute(run_->route())) {
         error_ = QStringLiteral("重算路线无效");
         stop();
         return;
     }
+    if (external_) return;
     truth_.setSpeedMultiplier(multiplier_);
     truth_.start();
-    display_.start();
     if (paused_) truth_.pause();
-    resetGuidance(true);
-    offRouteSaid_ = false;
     if (dragging_) reroutedDuringDrag_ = true;
     else if (truth) {
         if (const auto hit = truth_.nearestOnRoute(*truth)) truth_.seekTo(hit->travelledM);
         free_.reset();
     }
-    emit changed();
 }
 
 void SimulatedDrive::beginDrag() {
@@ -428,8 +347,9 @@ void SimulatedDrive::endDrag() {
 QString SimulatedDrive::phase() const {
     if (!active_) return QStringLiteral("路线已就绪 · 模拟 GPS + 地图匹配");
     if (arrived_) return QStringLiteral("已到达目的地");
-    if (!flow_) return {};
-    const auto& live = flow_->liveNavigation();
+    if (!run_) return {};
+    const auto live = run_->activity();
+    if (!live.linkProblem.isEmpty()) return live.linkProblem;
     if (external_) {
         using contracts::LocationStatus;
         const auto status = sourceStatus_.value_or(LocationStatus::Idle);
@@ -448,15 +368,12 @@ QString SimulatedDrive::phase() const {
     if (live.preparing) return QStringLiteral("准备匹配路网…");
     if (live.rerouting) return QStringLiteral("偏航确认，正在重新规划");
     if (live.wrongWay) return QStringLiteral("行驶方向与路线相反");
-    if (matchedDistanceM_ && *matchedDistanceM_ > 15.0)
-        return QStringLiteral("匹配位置偏离路线 %1 m").arg(*matchedDistanceM_, 0, 'f', 0);
-    using algorithms::FmmStatus;
-    const bool matchFailed = live.matchStatus && *live.matchStatus != FmmStatus::Matched &&
-        *live.matchStatus != FmmStatus::WaitingForPoints;
-    if (matchFailed && (!snapshot_ || free_))
-        return QStringLiteral("地图匹配未成功：") + flow_->status();
+    if (const auto distance = run_->distanceToRouteM(); distance && *distance > 15.0)
+        return QStringLiteral("匹配位置偏离路线 %1 m").arg(*distance, 0, 'f', 0);
+    if (!live.matchProblem.isEmpty() && (!snapshot() || free_))
+        return QStringLiteral("地图匹配未成功：") + live.matchProblem;
     if (free_) return QStringLiteral("已离开路线，等待偏航重算");
-    if (!snapshot_) return QStringLiteral("等待首次地图匹配");
+    if (!snapshot()) return QStringLiteral("等待首次地图匹配");
     if (external_) {
         const auto accuracy = fixes_.isEmpty() ? 0.0 : fixes_.back().horizontalAccuracyM;
         return accuracy > 0 ? QStringLiteral("导航中 · 真实定位 · 精度约 %1 m").arg(accuracy, 0, 'f', 0)
