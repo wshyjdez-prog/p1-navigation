@@ -15,7 +15,9 @@
 #include "app/voice/VoiceService.h"
 #endif
 #include "ui/common/Components.h"
+#include "ui/common/NavBar.h"
 #include "ui/common/Theme.h"
+#include "ui/map/MapOverlays.h"
 #include "ui/map/MapPage.h"
 #include "ui/map/SimulatedDrive.h"
 #include <QCheckBox>
@@ -31,8 +33,10 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QProgressBar>
+#include <QRegularExpression>
 #include <QShortcut>
 #include <QSignalBlocker>
+#include <QScopeGuard>
 #include <QScreen>
 #include <QSpinBox>
 #include <QStackedWidget>
@@ -58,82 +62,62 @@ MainWindow::MainWindow(Theme& theme, QWidget* parent, const QString& importCache
     auto* canvas = new QWidget;
     canvas->setObjectName("canvas");
     setCentralWidget(canvas);
-    shell_ = new QHBoxLayout(canvas);
-    shell_->setContentsMargins(24,24,24,24); shell_->setSpacing(24);
-    sidebar_ = new QFrame;
-    sidebar_->setObjectName("sidebar"); sidebar_->setFixedWidth(192);
-    auto* sidebarLayout = new QVBoxLayout(sidebar_);
-    sidebarLayout->setContentsMargins(12,24,12,20); sidebarLayout->setSpacing(12);
-    logo_ = label("P1 导航", "sectionTitle");
-    logo_->setAlignment(Qt::AlignCenter);
-    sidebarLayout->addWidget(logo_);
-    navigation_ = new QVBoxLayout;
-    navigation_->setSpacing(8);
-    sidebarLayout->addLayout(navigation_);
-    addNavigation("import","数据导入","upload",true);
-    addNavigation("map","地图导航","map",true);
-#ifdef P1_VOICE_AVAILABLE
-    addNavigation("voice","语音助手","mic",true);
-#else
-    addNavigation("voice","语音助手","mic",false);
-#endif
-    addNavigation("algorithms","算法实验","code",false);
-    addNavigation("history","收藏历史","clock",false);
-    addNavigation("offline","离线地图","folder",false);
-    sidebarLayout->addStretch();
-    toolsLabel_ = label("公共工具", "caption");
-    sidebarLayout->addWidget(toolsLabel_);
-    addNavigation("components","组件预览","grid",true);
-    // Move the remaining navigation buttons to the bottom without making another registry.
-    sidebarLayout->addWidget(buttons_["components"]);
-    addNavigation("settings","设置与帮助","settings",true);
-    sidebarLayout->addWidget(buttons_["settings"]);
-    sidebarFoot_ = label("LINUX DESKTOP\n本地 · 离线优先", "caption");
-    sidebarFoot_->setAlignment(Qt::AlignCenter);
-    sidebarLayout->addWidget(sidebarFoot_);
-    shell_->addWidget(sidebar_);
-
+    auto* shell = new QVBoxLayout(canvas);
+    shell->setContentsMargins(0,0,0,0); shell->setSpacing(0);
     auto* workspace = new QWidget;
-    auto* work = new QVBoxLayout(workspace);
-    work->setContentsMargins(0,0,0,0); work->setSpacing(24);
+    content_ = new QVBoxLayout(workspace);
+    content_->setSpacing(18);
     header_=new QWidget;header_->setObjectName("workspaceHeader");
-    auto* header = new QHBoxLayout(header_);header->setContentsMargins(0,0,0,0);
+    auto* header = new QHBoxLayout(header_);header->setContentsMargins(0,0,0,0);header->setSpacing(12);
+    back_ = new IconButton("back",QStringLiteral("返回设置"),IconButton::Tone::Panel);
+    back_->setObjectName("pageBack");
+    connect(back_,&QPushButton::clicked,this,[this]{setCurrentPage("settings");});
+    header->addWidget(back_);
     auto* headings = new QVBoxLayout;
-    headings->setSpacing(8);
+    headings->setSpacing(4);
     title_ = label({},"pageTitle"); title_->setObjectName("pageTitle");
     description_ = label({},"secondary");
     headings->addWidget(title_); headings->addWidget(description_);
     header->addLayout(headings,1);
-    auto* phase = badge("第 4 次作业 · 完整版");
-    header->addWidget(phase,0,Qt::AlignTop);
-    themeButton_ = button("深色主题");
+    themeButton_ = new IconButton("moon",QStringLiteral("切换浅色或深色主题"),IconButton::Tone::Panel);
     themeButton_->setObjectName("themeButton");
     themeButton_->setCheckable(true);
-    themeButton_->setAccessibleName("切换浅色或深色主题");
-    header->addWidget(themeButton_,0,Qt::AlignTop);
+    header->addWidget(themeButton_);
     connect(themeButton_, &QPushButton::clicked, &theme_, &Theme::setDark);
-    work->addWidget(header_);
+    content_->addWidget(header_);
     pages_ = new QStackedWidget;
     pages_->setObjectName("pageStack");
-    work->addWidget(pages_,1);
-    status_=new QWidget;status_->setObjectName("workspaceStatus");
-    auto* status = new QHBoxLayout(status_);status->setContentsMargins(0,0,0,0);
-    status->addWidget(label(userData_->available() ? "●  本地数据已连接" : "●  本地数据不可用（仅本次会话）", "caption"));
-    notice_ = label({}, "caption");
-    notice_->setObjectName("workspaceNotice");
-    notice_->setWordWrap(false);
-    status->addSpacing(24);
-    status->addWidget(notice_);
-    status->addStretch();
+    content_->addWidget(pages_,1);
+    shell->addWidget(workspace,1);
+    bar_ = new NavBar;
+    shell->addWidget(bar_);
+    addNavigation("map","地图","map",true,true);
+    addNavigation("favorites","收藏","star",false,true);
+    addNavigation("history","历史","history",false,true);
+    addNavigation("offline","离线地图","download",false,true);
+    addNavigation("settings","设置","sliders",true,true);
+    addNavigation("import","数据导入","upload",true,false);
 #ifdef P1_VOICE_AVAILABLE
-    auto* serviceStatus = label("真实路网 / A* / HMM  ·  本地中文语音 TTS/ASR", "caption");
+    addNavigation("voice","语音设置","mic",true,false);
 #else
-    auto* serviceStatus = label("真实路网 / A* / HMM  ·  本次构建未包含语音模块", "caption");
+    addNavigation("voice","语音设置","mic",false,false);
 #endif
-    serviceStatus->setWordWrap(false);
-    status->addWidget(serviceStatus);
-    work->addWidget(status_);
-    shell_->addWidget(workspace,1);
+    addNavigation("algorithms","算法实验","code",false,false);
+    addNavigation("components","组件预览","grid",true,false);
+    connect(bar_->place(),&QPushButton::clicked,this,[this]{
+        setCurrentPage("map");
+        QMetaObject::invokeMethod(map_,"popupDatasets",Q_ARG(QPoint,bar_->place()->mapToGlobal(QPoint(12,-6))));});
+    connect(bar_->assistant(),&QPushButton::clicked,this,[this]{setCurrentPage("map");toggleMapVoiceControl();refreshNavigation();});
+#ifndef P1_VOICE_AVAILABLE
+    bar_->assistant()->hide();
+#endif
+    toast_ = new Toast(canvas);
+    toast_->setObjectName("workspaceToast");
+    toast_->setAttribute(Qt::WA_TransparentForMouseEvents);
+    toast_->hide();
+    notice_ = toast_->label();
+    notice_->setObjectName("workspaceNotice");
+    canvas->installEventFilter(this);
 
     trace("shell");
     registerPage(ImportFactory::pageId(),ImportFactory::pageTitle(),ImportFactory::pageDescription(),ImportFactory::createImportPage(theme,nullptr,importCacheDirectory));
@@ -142,13 +126,12 @@ MainWindow::MainWindow(Theme& theme, QWidget* parent, const QString& importCache
     workflow->setObjectName("navigationWorkflow");
     workflow_ = workflow;
     // 默认路线模式（偏好，地图菜单改动后随时保存）；在地图页创建前设置，菜单勾选与之一致。
-    workflow->setRouteMode(userData_->preference(UserDataService::kScopeNavigation, UserDataService::kRouteMode)
-                               == QLatin1String("driving") ? RouteMode::Driving : RouteMode::General);
+    workflow->setRouteMode(routeModeFromKey(userData_->preference(UserDataService::kScopeNavigation, UserDataService::kRouteMode)));
     workflow->setRouteAlgorithm(routeAlgorithmFromKey(userData_->preference(UserDataService::kScopeNavigation, UserDataService::kRouteAlgorithm)));
     connect(workflow,&NavigationWorkflow::mapPickRequested,this,[this]{setCurrentPage("map");});
     trace("workflow");
     auto* map=createMapPage(theme,workflow,importCacheDirectory);
-    registerPage("map","地图导航","拖动浏览地图，右键设置起终点。",map);
+    registerPage("map","地图","搜索目的地、规划路线并导航。",map);
     connect(map,SIGNAL(pageRequested(QString)),this,SLOT(openPage(QString)));
     trace("mapPage");
     connect(map,SIGNAL(toggleMapOnlyRequested()),this,SLOT(toggleMapOnly()));
@@ -158,6 +141,8 @@ MainWindow::MainWindow(Theme& theme, QWidget* parent, const QString& importCache
         QMetaObject::invokeMethod(map,"setGpuRendering",Q_ARG(bool,false));
     connect(map,SIGNAL(gpuRenderingChanged(bool)),this,SLOT(saveMapGpu(bool)));
     connect(map,SIGNAL(framePublished()),this,SIGNAL(mapFramePublished()));
+    connect(map,SIGNAL(navigatingChanged(bool)),this,SLOT(mapNavigatingChanged(bool)));
+    connect(map,SIGNAL(endpointNamed(bool,QPointF,QString)),this,SLOT(mapEndpointNamed(bool,QPointF,QString)));
     wireUserSystem(map);
 #ifdef P1_VOICE_AVAILABLE
     // 1 号：LinuxVoiceAdapter。语音服务按需启动；4 号导航控制器就绪后经 bridge->attach() 接入引导与语音控制。
@@ -165,7 +150,7 @@ MainWindow::MainWindow(Theme& theme, QWidget* parent, const QString& importCache
     voice->setObjectName("voiceService");
     auto* voiceBridge = new VoiceNavigationBridge(voice, this);
     voiceBridge->setObjectName("voiceNavigationBridge");
-    registerPage("voice","语音助手","本地离线中文播报与语音指令，回调经 FFI 返回导航核心。",createVoicePage(theme,voice,voiceBridge));
+    registerPage("voice","语音设置","本地离线中文播报与语音指令，回调经 FFI 返回导航核心。",createVoicePage(theme,voice,voiceBridge));
     // 语音服务已启用时播报规划结果（不因规划而强制加载语音模型）。
     connect(workflow,&NavigationWorkflow::completed,voiceBridge,[voice,voiceBridge](const QString& kind,bool ok){
         if(kind==QStringLiteral("路线规划") && voice->running())
@@ -188,7 +173,7 @@ MainWindow::MainWindow(Theme& theme, QWidget* parent, const QString& importCache
     QMetaObject::invokeMethod(map,"setVoiceControlAvailable",Q_ARG(bool,true),Q_ARG(QString,QString()));
     auto mapVoiceStatus=[map](const QString& text){QMetaObject::invokeMethod(map,"showVoiceStatus",Q_ARG(QString,text));};
     connect(map,SIGNAL(voiceControlRequested()),this,SLOT(toggleMapVoiceControl()));
-    connect(voice,&VoiceService::listeningChanged,map,[map](bool on){QMetaObject::invokeMethod(map,"setVoiceListening",Q_ARG(bool,on));});
+    connect(voice,&VoiceService::listeningChanged,map,[this,map](bool on){QMetaObject::invokeMethod(map,"setVoiceListening",Q_ARG(bool,on));bar_->assistant()->setChecked(on);});
     connect(voice,&VoiceService::listenStarted,map,[mapVoiceStatus]{mapVoiceStatus(QStringLiteral("正在聆听…请说出指令，如“开始导航”“导航到公司”"));});
     connect(voice,&VoiceService::listenPartial,map,[mapVoiceStatus](std::uint64_t,const QString& t){mapVoiceStatus(QStringLiteral("听到：%1 …").arg(t));});
     connect(voiceBridge,&VoiceNavigationBridge::commandRecognized,map,[mapVoiceStatus](const VoiceCommand& c){
@@ -210,9 +195,7 @@ MainWindow::MainWindow(Theme& theme, QWidget* parent, const QString& importCache
     connect(voiceBridge,&VoiceNavigationBridge::commandRecognized,this,[this,navVoice](const VoiceCommand& c){
         if(c.kind!=VoiceCommandKind::VoiceGuidanceOn&&c.kind!=VoiceCommandKind::VoiceGuidanceOff) return;
         const bool on=c.kind==VoiceCommandKind::VoiceGuidanceOn;
-        if(navVoice) {const QSignalBlocker block(navVoice);navVoice->setChecked(on);navVoice->setText(on?QStringLiteral("播报：开"):QStringLiteral("播报：关"));}
-        if(auto* drive=findChild<ui::SimulatedDrive*>("simulatedDrive")) drive->setVoiceEnabled(on);
-        userData_->setBoolPreference(UserDataService::kScopeNavigation,UserDataService::kVoiceGuidance,on);
+        if(navVoice) navVoice->setChecked(on);  // 按钮的 toggled 更新播报开关并保存偏好
     });
     if(navVoice) connect(navVoice,&QPushButton::toggled,this,[this,voiceBridge](bool on){
         voiceBridge->setGuidanceEnabled(on);
@@ -227,22 +210,28 @@ MainWindow::MainWindow(Theme& theme, QWidget* parent, const QString& importCache
     connect(qobject_cast<ImportPage*>(registry_["import"].widget), &ImportPage::importFinished, this,
         [this](const ImportResult& result) { if(result.ok) openDataset(result,{},{},true); });
     connectDatasetRemoval();
-    userPage_ = new UserPage(theme,userData_);
-    registerPage("history","收藏历史","收藏地点与最近路线，保存在本机 SQLite，重启后仍在。",userPage_);
-    connect(userPage_,&UserPage::navigateToRequested,this,[this](QPointF geo,const QString& name){navigateTo(geo,name);});
-    connect(userPage_,&UserPage::setStartRequested,this,[this](QPointF geo,const QString& name){
-        workflow_->setEndpoint(true,geo);startName_=std::make_pair(geo,name);setCurrentPage("map");
+    favorites_ = new FavoritesPage(theme,userData_);
+    registerPage("favorites","收藏","常去的地点。选中后可以直接导航，也可以设为起点。",favorites_);
+    connect(favorites_,&FavoritesPage::navigateToRequested,this,[this](QPointF geo,const QString& name){navigateTo(geo,name);});
+    connect(favorites_,&FavoritesPage::setStartRequested,this,[this](QPointF geo,const QString& name){
+        workflow_->setEndpoint(true,geo);nameEndpoint(true,geo,name);setCurrentPage("map");
         notify(QStringLiteral("起点：%1").arg(name));});
-    connect(userPage_,&UserPage::routeAgainRequested,this,[this](QPointF start,QPointF end,const QString& startName,const QString& endName){
+    connect(map,SIGNAL(favoriteRequested(QPointF,QString)),favorites_,SLOT(requestAddFavorite(QPointF,QString)));
+    auto shareFavorites=[this]{
+        QVariantList places;for(const auto& f:userData_->favorites()) places.append(QPointF(f.lon,f.lat));
+        QMetaObject::invokeMethod(map_,"setFavorites",Q_ARG(QVariantList,places));};
+    connect(userData_,&UserDataService::favoritesChanged,this,shareFavorites);shareFavorites();
+    auto* history = new HistoryPage(theme,userData_);
+    registerPage("history","历史","规划过的路线。选中后可以按原来的起终点再次导航。",history);
+    connect(history,&HistoryPage::routeAgainRequested,this,[this](QPointF start,QPointF end,const QString& startName,const QString& endName){
         navigateTo(end,endName,start,startName);});
-    connect(map,SIGNAL(favoriteRequested(QPointF,QString)),userPage_,SLOT(requestAddFavorite(QPointF,QString)));
     trace("userPage");
     auto* offlinePage=new OfflinePage(theme,userData_->available()?userData_->adapter():nullptr);
     registerPage("offline","离线地图","从地图服务器下载和更新地图；下载后不联网也能看图、搜索、规划和导航。",offlinePage);
     connectOfflineMaps(offlinePage);
     trace("offlinePage");
     registerLazyPage("components","组件预览","检查公共控件与交互状态。此页为独立演示，不导入业务数据。",[this]{return makeGallery();});
-    registerPage("settings","设置与帮助",userData_->available()?"让工作台适合你。偏好保存在本机，重启后保留。":"让工作台适合你。本地数据不可用，偏好仅在本次会话中保留。",makeSettings());
+    registerPage("settings","设置",userData_->available()?"偏好保存在本机，重启后保留。":"本地数据不可用，偏好仅在本次会话中保留。",makeSettings());
     trace("galleryAndSettings");
     connect(&theme_, &Theme::changed, this, &MainWindow::refreshNavigation);
     auto* help = new QShortcut(QKeySequence::HelpContents,this);
@@ -253,7 +242,9 @@ MainWindow::MainWindow(Theme& theme, QWidget* parent, const QString& importCache
     connect(settingsShortcut,&QShortcut::activated,this,[this]{setCurrentPage("settings");});
     auto* mapShortcut=new QShortcut(QKeySequence("Ctrl+M"),this);
     connect(mapShortcut,&QShortcut::activated,this,&MainWindow::toggleMapOnly);
-    setCurrentPage("import");
+    auto* searchShortcut=new QShortcut(QKeySequence::Find,this);
+    connect(searchShortcut,&QShortcut::activated,this,[this]{setCurrentPage("map");QMetaObject::invokeMethod(map_,"focusSearch");});
+    setCurrentPage("map");
     refreshNavigation();
     trace("finish");
 }
@@ -264,18 +255,21 @@ MainWindow::~MainWindow() {
     workflow_->stopNavigation();
 }
 
-QPushButton* MainWindow::addNavigation(const QString& id, const QString& text, const QString& icon, bool enabled) {
-    auto* result = button(text);
+QPushButton* MainWindow::addNavigation(const QString& id, const QString& text, const QString& icon, bool enabled, bool primary) {
+    QPushButton* result;
+    if (primary) {
+        auto* entry = new NavButton(icon,text);
+        bar_->add(entry); primary_.append(id); result = entry;
+    } else {
+        auto* entry = new CutButton(text,this);  // makeSettings() 放进“数据与工具”
+        entry->setIconName(icon); entry->hide(); result = entry;
+    }
     result->setObjectName("nav_" + id);
-    result->setProperty("nav",true);
-    result->setProperty("fullText",text);
-    result->setProperty("iconName",icon);
     result->setAccessibleName(text);
-    result->setIconSize(QSize(20,20));
     result->setCheckable(true); result->setEnabled(enabled);
-    result->setToolTip(enabled ? text : text + "：后续作业接入");
+    result->setToolTip(enabled ? QString() : text + "：本次构建未包含");
     connect(result,&QPushButton::clicked,this,[this,id]{setCurrentPage(id);});
-    buttons_.insert(id,result); navigation_->addWidget(result);
+    buttons_.insert(id,result);
     return result;
 }
 
@@ -298,9 +292,10 @@ bool MainWindow::registerPage(const QString& id, const QString& title, const QSt
     }
     if (pages_->indexOf(page) < 0) pages_->addWidget(page);
     registry_.insert(id,Page{title,description,page});
+    if (id == "map") map_ = page;  // 旧页面随后销毁，不能再向它发消息
     lazy_.remove(id);  // 外部注册取代尚未创建的延迟页面
     buttons_[id]->setEnabled(true);
-    buttons_[id]->setToolTip(title);
+    buttons_[id]->setToolTip({});
     if (currentId_ == id) setCurrentPage(id);
     return true;
 }
@@ -310,7 +305,7 @@ bool MainWindow::registerLazyPage(const QString& id, const QString& title, const
     if (QThread::currentThread() != thread() || !factory || !buttons_.contains(id) || registry_.contains(id)) return false;
     lazy_.insert(id, LazyPage{title, description, std::move(factory)});
     buttons_[id]->setEnabled(true);
-    buttons_[id]->setToolTip(title);
+    buttons_[id]->setToolTip({});
     return true;
 }
 
@@ -323,8 +318,12 @@ bool MainWindow::setCurrentPage(const QString& id) {
     if (found == registry_.cend()) return false;
     currentId_ = id;
     pages_->setCurrentWidget(found->widget);
+    if (id == "map") found->widget->setFocus();  // 方向键、加减号直接操作地图
     title_->setText(found->title); description_->setText(found->description);
-    for (auto it=buttons_.begin();it!=buttons_.end();++it) it.value()->setChecked(it.key()==id);
+    // 从设置进入的页面仍属于“设置”，页面上有返回按钮。
+    const QString entry = primary_.contains(id) ? id : QStringLiteral("settings");
+    for (auto it=buttons_.begin();it!=buttons_.end();++it) it.value()->setChecked(it.key()==entry);
+    back_->setVisible(entry != id);
     applyMapLayout();
     return true;
 }
@@ -338,38 +337,71 @@ void MainWindow::toggleMapOnly() {
     mapOnly_=!mapOnly_;applyMapLayout();
 }
 void MainWindow::applyMapLayout() {
-    const bool onlyMap=currentId_=="map"&&mapOnly_;
-    setProperty("mapOnly",onlyMap);
-    sidebar_->setVisible(!onlyMap);header_->setVisible(!onlyMap);status_->setVisible(!onlyMap);
-    const int margin=onlyMap?0:(compact_?16:24);
-    shell_->setContentsMargins(margin,margin,margin,margin);shell_->setSpacing(margin);
+    const bool onMap=currentId_=="map",bare=onMap&&mapOnly_;
+    setProperty("mapOnly",bare);
+    header_->setVisible(!onMap);
+    bar_->setVisible(!bare&&!(onMap&&navigating_));
+    const int margin=onMap?0:(compact_?16:27);
+    content_->setContentsMargins(margin,margin?margin-6:0,margin,margin);
+    if(map_) QMetaObject::invokeMethod(map_,"setBare",Q_ARG(bool,bare));
+    placeNotice();
+}
+
+void MainWindow::mapNavigatingChanged(bool navigating) {
+    navigating_=navigating;applyMapLayout();
+}
+
+void MainWindow::mapEndpointNamed(bool start,QPointF geo,const QString& name) {
+    (start?startName_:endName_)=std::make_pair(geo,name);
+}
+
+void MainWindow::nameEndpoint(bool start,QPointF geo,const QString& name) {
+    mapEndpointNamed(start,geo,name);
+    QMetaObject::invokeMethod(map_,"setEndpointName",Q_ARG(bool,start),Q_ARG(QPointF,geo),Q_ARG(QString,name));
 }
 
 void MainWindow::refreshNavigation() {
-    for (auto* b : buttons_) {
-        b->setIcon(theme_.icon(b->property("iconName").toString()));
-        b->setText(compact_ ? QString() : b->property("fullText").toString());
-    }
-    logo_->setText(compact_ ? "P1" : "P1 导航");
-    toolsLabel_->setVisible(!compact_);
-    sidebarFoot_->setVisible(!compact_);
     themeButton_->setChecked(theme_.isDark());
-    themeButton_->setText(theme_.isDark() ? "浅色主题" : "深色主题");
-    themeButton_->setIcon(theme_.icon("sun"));
+    themeButton_->setIconName(theme_.isDark()?"sun":"moon");
+    themeButton_->setToolTip(theme_.isDark()?QStringLiteral("切换为浅色主题"):QStringLiteral("切换为深色主题"));
+    const auto map=workflow_?workflow_->map():nullptr;
+    static const QRegularExpression fileType(QStringLiteral("(\\.(osm|osmx|pbf|gz|bz2|xml|sqlite))+$"),QRegularExpression::CaseInsensitiveOption);
+    bar_->place()->setText(map?QString(map->info().name).remove(fileType):QStringLiteral("未打开地图"));
+    bar_->place()->setDetail(!map?QStringLiteral("点这里选择"):map->localData()?QStringLiteral("离线"):QStringLiteral("在线"));
+    bar_->place()->setToolTip(map?QStringLiteral("当前地图：%1。点一下切换地图").arg(map->info().name):QStringLiteral("选择已导入的地图"));
+    bar_->place()->setAccessibleName(bar_->place()->toolTip());
+#ifdef P1_VOICE_AVAILABLE
+    const auto* voice=findChild<VoiceService*>("voiceService");
+    bar_->assistant()->setChecked(voice&&voice->listening());
+#endif
 }
 
 void MainWindow::resizeEvent(QResizeEvent* event) {
     QMainWindow::resizeEvent(event);
     compact_ = width() < 1280;
-    sidebar_->setFixedWidth(compact_ ? 72 : 192);
+    bar_->setCompact(compact_);
     applyMapLayout();
-    refreshNavigation();
+}
+
+bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == centralWidget() && event->type() == QEvent::Resize) placeNotice();
+    return QMainWindow::eventFilter(watched, event);
+}
+
+void MainWindow::placeNotice() {
+    // 地图导航时上缘留给车道提示，这时只显示地图自己的提示。
+    const bool shown=!notice_->text().isEmpty()&&!(currentId_=="map"&&navigating_);
+    toast_->setVisible(shown);
+    if(!shown) return;
+    const auto size=toast_->sizeFor(std::min(620,centralWidget()->width()-80));
+    toast_->place({(centralWidget()->width()-size.width())/2,21,size.width(),size.height()});
+    toast_->raise();
 }
 
 QWidget* MainWindow::makeGallery() {
     auto* content = new QWidget;
     auto* layout = new QVBoxLayout(content);
-    layout->setContentsMargins(6,0,6,12); layout->setSpacing(24);
+    layout->setContentsMargins(0,0,8,12); layout->setSpacing(18);
     auto* notice = badge("i  组件演示 · 所有数值由你手动调整");
     layout->addWidget(notice);
     auto* card = new Card(theme_);
@@ -452,20 +484,20 @@ QWidget* MainWindow::makeGallery() {
 
 void MainWindow::notify(const QString& message) {
     if(!notice_) return;
-    notice_->setText(message);
-    QTimer::singleShot(8000,notice_,[n=QPointer<QLabel>(notice_),message]{if(n&&n->text()==message)n->clear();});
+    toast_->setMessage("info",message);placeNotice();
+    QTimer::singleShot(8000,this,[this,message]{if(notice_->text()==message){notice_->clear();placeNotice();}});
 }
 
 void MainWindow::wireUserSystem(QWidget* map) {
     // 端点变化：同步“收藏当前起终点”按钮；改到别处的端点名称失效；路线模式与路径规划算法变化即保存。
     connect(workflow_,&NavigationWorkflow::changed,this,[this]{
-        if(userPage_) userPage_->setCurrentEndpoints(workflow_->startPoint(),workflow_->endPoint());
+        if(favorites_) favorites_->setCurrentEndpoints(workflow_->startPoint(),workflow_->endPoint());
+        if(shownMap_.lock()!=workflow_->map()||!workflow_->map()) {shownMap_=workflow_->map();refreshNavigation();}
         auto stale=[](const std::optional<std::pair<QPointF,QString>>& named,const std::optional<QPointF>& now){
             return named&&(!now||QLineF(named->first,*now).length()>1e-7);};
         if(stale(startName_,workflow_->startPoint())) startName_.reset();
         if(stale(endName_,workflow_->endPoint())) endName_.reset();
-        userData_->setPreference(UserDataService::kScopeNavigation,UserDataService::kRouteMode,
-            workflow_->routeMode()==RouteMode::Driving?QStringLiteral("driving"):QStringLiteral("general"));
+        userData_->setPreference(UserDataService::kScopeNavigation,UserDataService::kRouteMode,routeModeKey(workflow_->routeMode()));
         userData_->setPreference(UserDataService::kScopeNavigation,UserDataService::kRouteAlgorithm,routeAlgorithmKey(workflow_->routeAlgorithm()));
         // 记住最近使用的标准 OSM 地图（启动恢复用），只在数据集切换时写一次。
         if(workflow_->datasetRevision()!=lastSavedDataset_&&workflow_->activeDataset()&&workflow_->state().network) {
@@ -494,7 +526,7 @@ void MainWindow::recordRouteHistory() {
     RouteHistoryRecord r;
     r.start=*start;r.end=*end;
     r.distanceM=workflow_->lastResult().distanceM;
-    r.mode=workflow_->routeMode()==RouteMode::Driving?QStringLiteral("driving"):QStringLiteral("general");
+    r.mode=routeModeKey(workflow_->lastResult().routeMode);
     auto nameFor=[this](const std::optional<std::pair<QPointF,QString>>& named,QPointF geo){
         if(named&&!named->second.isEmpty()) return named->second;
         const auto f=userData_->favoriteNear(geo);return f?f->name:QString();};
@@ -503,12 +535,12 @@ void MainWindow::recordRouteHistory() {
 }
 
 bool MainWindow::navigateTo(QPointF destination,const QString& name,std::optional<QPointF> start,const QString& startName) {
-    if(start) {workflow_->setEndpoint(true,*start);startName_=std::make_pair(*start,startName);}
-    workflow_->setEndpoint(false,destination);endName_=std::make_pair(destination,name);
+    if(start) {workflow_->setEndpoint(true,*start);nameEndpoint(true,*start,startName);}
+    workflow_->setEndpoint(false,destination);nameEndpoint(false,destination,name);
     setCurrentPage("map");
     bool hasMap=false;QMetaObject::invokeMethod(map_,"hasMap",Q_RETURN_ARG(bool,hasMap));
-    if(!hasMap) {notify(QStringLiteral("请先在“数据导入”“离线地图”或地图菜单中打开地图，再导航到 %1").arg(name));return false;}
-    if(!workflow_->startPoint()) {notify(QStringLiteral("终点：%1。请在地图上右键设置起点").arg(name));return false;}
+    if(!hasMap) {notify(QStringLiteral("请先打开地图，再导航到 %1").arg(name));return false;}
+    if(!workflow_->startPoint()) return false;  // 目的地卡片已经显示，点“开始规划”时用当前位置作起点
     bool ok=false;QMetaObject::invokeMethod(map_,"navigateNow",Q_RETURN_ARG(bool,ok));
     if(ok) notify(QStringLiteral("正在规划到 %1 的路线").arg(name));
     return ok;
@@ -518,7 +550,7 @@ void MainWindow::voiceLocationFound(QPointF geo,bool startSet,bool approximate) 
 #ifdef P1_VOICE_AVAILABLE
     if(!std::exchange(voiceLocatePending_,false)) return;
     if(!startSet) {voiceReply(QStringLiteral("已定位到你的位置；导航中不修改起点"));return;}
-    startName_=std::make_pair(geo,QStringLiteral("我的位置"));
+    nameEndpoint(true,geo,QStringLiteral("我的位置"));
     QString text=QStringLiteral("已将你的位置设为起点");
     if(approximate) text+=QStringLiteral("，系统定位不可用，使用的是城市级网络定位，误差可能有几公里");
     bool planned=false;
@@ -655,16 +687,15 @@ bool MainWindow::restoreLastMap() {
     QPointF center;bool haveCenter=false;
     const auto parts=userData_->preference(UserDataService::kScopeApp,"startup.lastCenter").split(',');
     if(parts.size()==2) {bool a=false,b=false;center=QPointF(parts[0].toDouble(&a),parts[1].toDouble(&b));haveCenter=a&&b;}
-    restoring_=true;
-    notify(QStringLiteral("正在恢复上次地图…"));
+    restoring_=true;QMetaObject::invokeMethod(map_,"setRestoring",Q_ARG(bool,true));
     auto* watcher=new QFutureWatcher<std::optional<ImportResult>>(this);
     connect(watcher,&QFutureWatcherBase::finished,this,[this,watcher,center,haveCenter]{
         const auto entry=watcher->result();watcher->deleteLater();restoring_=false;
+        const auto finish=qScopeGuard([this]{QMetaObject::invokeMethod(map_,"setRestoring",Q_ARG(bool,false));});
         if(!entry) {notify(QStringLiteral("上次地图无法打开，请重新选择"));emit restoreFinished(false,QStringLiteral("summary failed"));return;}
         QVector<QPointF> candidates;if(haveCenter) candidates.append(center);
         workflow_->loadNearRoads(*entry,candidates,1.0);
         setCurrentPage("map");
-        notify(QStringLiteral("已恢复上次地图：%1").arg(entry->fileName));
         emit restoreFinished(true,entry->fileName);
     });
     watcher->setFuture(QtConcurrent::run([path]()->std::optional<ImportResult>{
@@ -676,11 +707,11 @@ bool MainWindow::restoreLastMap() {
 QWidget* MainWindow::makeSettings() {
     auto* content = new QWidget;
     auto* layout = new QVBoxLayout(content);
-    layout->setContentsMargins(6,0,6,12); layout->setSpacing(24);
+    layout->setContentsMargins(0,0,8,12); layout->setSpacing(18);
     const bool persistent = userData_->available();
     auto* appearance = new Card(theme_);
     appearance->body()->addWidget(label("外观与启动", "sectionTitle"));
-    appearance->body()->addWidget(label("使用淡紫色工作台，或切换至适合低光环境的深色主题。", "secondary"));
+    appearance->body()->addWidget(label("浅色适合白天，深色适合夜间行车。底部导航栏在两种主题下相同。", "secondary"));
     auto* form = new QFormLayout;
     form->setSpacing(16);
     auto* mode = new QComboBox;
@@ -710,8 +741,8 @@ QWidget* MainWindow::makeSettings() {
     navForm->setSpacing(16);
     auto* routeMode = new QComboBox;
     routeMode->setObjectName("routeModeCombo"); routeMode->setAccessibleName("默认路线模式");
-    routeMode->addItems({"一般模式（所有道路）","行车模式（仅机动车道）"});
-    routeMode->setCurrentIndex(workflow_&&workflow_->routeMode()==RouteMode::Driving?1:0);
+    for(const auto mode:kRouteModes) routeMode->addItem(mode==RouteMode::General?QStringLiteral("一般模式（所有道路）"):routeModeName(mode),routeModeKey(mode));
+    routeMode->setCurrentIndex(std::max(0,routeMode->findData(routeModeKey(workflow_?workflow_->routeMode():RouteMode::General))));
     navForm->addRow("路线模式",routeMode);
     auto* guidance = new QCheckBox("导航时语音播报转向与提示");
     guidance->setObjectName("voiceGuidanceCheck");
@@ -728,13 +759,14 @@ QWidget* MainWindow::makeSettings() {
         where->setObjectName("userDatabasePath");where->setTextInteractionFlags(Qt::TextSelectableByMouse);
         navigation->body()->addWidget(where);
     }
-    connect(routeMode,&QComboBox::currentIndexChanged,this,[this](int index){
-        if(workflow_) workflow_->setRouteMode(index==1?RouteMode::Driving:RouteMode::General);
-        userData_->setPreference(UserDataService::kScopeNavigation,UserDataService::kRouteMode,index==1?QStringLiteral("driving"):QStringLiteral("general"));
+    connect(routeMode,&QComboBox::currentIndexChanged,this,[this,routeMode](int index){
+        const auto key=routeMode->itemData(index).toString();
+        if(workflow_) workflow_->setRouteMode(routeModeFromKey(key));
+        userData_->setPreference(UserDataService::kScopeNavigation,UserDataService::kRouteMode,key);
     });
     connect(userData_,&UserDataService::preferenceChanged,routeMode,[routeMode](const QString& scope,const QString& key,const QString& value){
         if(scope!=QLatin1String(UserDataService::kScopeNavigation)||key!=QLatin1String(UserDataService::kRouteMode)) return;
-        const QSignalBlocker block(routeMode);routeMode->setCurrentIndex(value==QLatin1String("driving")?1:0);
+        const QSignalBlocker block(routeMode);routeMode->setCurrentIndex(std::max(0,routeMode->findData(value)));
     });
     connect(guidance,&QCheckBox::toggled,this,[this](bool on){
         // 与地图页“播报”按钮同步（按钮的 toggled 会更新语音桥接并保存偏好）。
@@ -748,9 +780,19 @@ QWidget* MainWindow::makeSettings() {
     connect(keep,&QComboBox::currentIndexChanged,this,[this,keep](int){userData_->setHistoryLimit(keep->currentData().toInt());});
     layout->addWidget(navigation);
 
+    auto* tools = new Card(theme_);
+    tools->body()->addWidget(label("数据与工具", "sectionTitle"));
+    tools->body()->addWidget(label("导入地图文件、检查语音服务，或在算法页比较路径规划与地图匹配。", "secondary"));
+    auto* entries = new QHBoxLayout;
+    entries->setSpacing(12);
+    for (const char* id : {"import","voice","algorithms","components"}) { entries->addWidget(buttons_[id]); buttons_[id]->show(); }
+    entries->addStretch();
+    tools->body()->addLayout(entries);
+    layout->insertWidget(0,tools);
+
     auto* help = new Card(theme_);
-    help->body()->addWidget(label("从这里开始", "sectionTitle"));
-    help->body()->addWidget(label("Ctrl+1  返回数据导入\nCtrl+M  地图仅显示/恢复工作台\nCtrl+,  打开设置\nTab / Shift+Tab  移动焦点\nF1  查看帮助\nEsc  关闭对话框", "secondary"));
+    help->body()->addWidget(label("快捷键", "sectionTitle"));
+    help->body()->addWidget(label("Ctrl+F  搜索目的地\nCtrl+M  只显示地图 / 恢复界面\nCtrl+Enter  规划路线\nCtrl+1  数据导入\nCtrl+,  设置\nF1  帮助\nEsc  返回上一步或关闭对话框", "secondary"));
     auto* helpButton = button("关于当前版本");
     connect(helpButton,&QPushButton::clicked,this,&MainWindow::showHelp);
     help->body()->addWidget(helpButton);
@@ -765,11 +807,12 @@ void MainWindow::showHelp() {
     auto* layout = new QVBoxLayout(dialog);
     layout->setContentsMargins(24,24,24,24); layout->setSpacing(24);
     layout->addWidget(label(QStringLiteral("P1 导航 · %1").arg(QCoreApplication::applicationVersion()), "sectionTitle"));
-    layout->addWidget(label("1. 数据导入：导入 OSMX、PBF、OSM XML 或 gzip/bzip2 压缩的 OSM 数据；下次启动自动恢复上次地图。\n"
-        "2. 地图导航：右键设置起点/终点或“收藏此地点”，点“导航”规划路线并开始导航（菜单可选路线模式与路径规划算法）；底部选择模拟定位或真实 GeoClue2 定位，可暂停/倍速/拖离路线测试偏航重算。\n"
-        "3. 语音助手：本地中文播报与识别。可说“开始导航”“暂停”“继续”“还有多远”“重新规划”“导航到 + 收藏名称”“放大/缩小”“关闭语音播报”。\n"
-        "4. 收藏历史：收藏地点与最近路线保存在本机，可一键再次导航。\n"
-        "5. 离线地图：填写地图服务器地址后下载或更新地图；下载后点“打开地图”，不联网也能搜索、规划和导航。\n\n"
+    layout->addWidget(label("1. 打开地图：在“离线地图”下载，或在“设置 → 数据导入”导入 OSMX、PBF、OSM XML 文件；下次启动自动恢复上次的地图。\n"
+        "2. 选择目的地：在左上角搜索，或在地图上右键“设为终点”。目的地卡片可以收藏、调整落点。\n"
+        "3. 规划路线：点“开始规划”。没有设置起点时从当前位置出发；也可以右键地图设起点。路线方案里可以比较时间最短、少红绿灯、路程最短和一般路线。\n"
+        "4. 导航：选择模拟定位或真实定位后点“开始导航”。下方行程条可以暂停、倍速、开关播报、查看全程和结束导航。\n"
+        "5. 语音：点“语音助手”后说话，例如“导航到公司”“重新规划”“还有多远”“放大”。\n"
+        "6. 图层按钮里有 3D 城市、清晰度、GPS 点、路线模式、路径规划算法和轨迹匹配。\n\n"
         "完整说明见安装目录 share/doc/p1-navigation/user-manual.md。", "secondary"));
     auto* close = button("知道了",true);
     connect(close,&QPushButton::clicked,dialog,&QDialog::accept);

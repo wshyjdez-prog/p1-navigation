@@ -27,7 +27,7 @@ struct RouteHistoryRecord {
     QPointF start, end;  // x=经度, y=纬度（WGS84）
     QString startName, endName;
     double distanceM = 0;
-    QString mode;        // "general" | "driving"
+    QString mode;        // routeModeKey()
     qint64 occurredAtMs = 0;
     QString label;
 };
@@ -42,7 +42,7 @@ public:
     static constexpr const char* kRestoreLastMap = "startup.restoreMap"; // "1" / "0"
     static constexpr const char* kLastDataset = "startup.lastDataset";   // 导入缓存路径
     static constexpr const char* kMapServer = "offline.server";          // 上次连接成功的地图服务器地址（不含令牌）
-    static constexpr const char* kRouteMode = "route.mode";              // "general" / "driving"
+    static constexpr const char* kRouteMode = "route.mode";              // routeModeKey()
     static constexpr const char* kRouteAlgorithm = "route.algorithm";    // "ch" / "bidirectional" / "astar"
     static constexpr const char* kMapGpu = "map.gpu";                    // "1" / "0"；未保存时有 GPU 即开启
     static constexpr const char* kVoiceGuidance = "voice.guidance";      // "1" / "0"

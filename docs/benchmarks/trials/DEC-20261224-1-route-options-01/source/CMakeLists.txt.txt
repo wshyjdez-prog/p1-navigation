@@ -1,0 +1,4 @@
+# DEC-20261224-1-route-options-01 的试验程序，只在 -DP1_BUILD_TRIALS=ON 时构建，不进入正式程序。
+add_executable(p1-route-options-trial bench.cpp Trial.h TurnNetwork.cpp OptionA.cpp OptionC.cpp)
+target_link_libraries(p1-route-options-trial PRIVATE p1_navigation_core p1_algorithms_g4 Threads::Threads)
+target_compile_options(p1-route-options-trial PRIVATE -Wall -Wextra)

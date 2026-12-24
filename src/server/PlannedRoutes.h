@@ -1,7 +1,7 @@
 #pragma once
 // 最近规划好的路线（含路网），凭 routeId 开始导航时直接使用，不必重新计算。
 // 只在内存中保留 10 分钟；数量或路网总量超出上限时先丢弃最早的。线程安全。
-#include "app/NavigationWorkflow.h"
+#include "app/RoutePlanning.h"
 #include "app/guidance/RouteGuidance.h"
 #include "protocol/Protocol.h"
 
@@ -42,14 +42,16 @@ public:
 
     QString add(std::shared_ptr<const PlannedRoute> route, qint64* expiresAtMs);
     std::shared_ptr<const PlannedRoute> find(const QString& id);  // 过期或不存在时为空
+    // 为同样的起终点规划过、且没有扩大过范围的路网：换一种路线模式时结果相同，不必再读一次。
+    std::optional<app::RoutePlanRequest::Known> roadsBetween(const QString& datasetId, const QString& revision, QPointF start, QPointF end);
     void prune();                                                 // 释放过期的路线
 
 private:
-    struct Item { QString id; qint64 expiresAtMs; qint64 edges; std::shared_ptr<const PlannedRoute> route; };
+    struct Item { QString id; qint64 expiresAtMs; std::shared_ptr<const PlannedRoute> route; };
+    qint64 edgesLocked() const;  // 几条路线共用的路网只算一次
     void pruneLocked(qint64 now);
     std::mutex mutex_;
     std::deque<Item> items_;
-    qint64 edges_ = 0;
 };
 
 }  // namespace p1::server

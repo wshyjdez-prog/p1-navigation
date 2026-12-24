@@ -9,6 +9,7 @@
 #include "server/NavigationSessions.h"
 #include "server/OnlineMaps.h"
 #include "server/PlannedRoutes.h"
+#include "ui/map/MapVectorTile.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -218,6 +219,7 @@ constexpr int kAnyOtherRevision = 1 << 30;  // 与任何路线版本都不同：
 enum Lane : std::size_t { QuickLane, TileLane, RouteLane, NavigationLane, WaitingLane };
 
 bool startsWith(const std::string& text, const std::string& prefix) { return text.compare(0, prefix.size(), prefix) == 0; }
+bool isVectorTile(const std::string& path) { return path.size() > 4 && path.compare(path.size() - 4, 4, ".mvt") == 0; }
 
 // 路径片段：不解码，含 % 的编号自然找不到。
 std::vector<std::string> segments(const std::string& path) {
@@ -283,7 +285,7 @@ HttpResponse MapServer::Impl::handle(const HttpRequest& request) {
         method = "POST";
         run = [&] { return placesByBody(request, QString::fromStdString(parts[1])); };
     } else if (is(5, "tiles")) {
-        route = "/tiles/{dataset}/{z}/{x}/{y}.png";
+        route = "/tiles/{dataset}/{z}/{x}/{y}" + std::string(isVectorTile(request.path) ? ".mvt" : ".png");
         run = [&] { return tile(request); };
     } else if (is(1, "routes")) {
         route = "/routes";
@@ -326,10 +328,11 @@ HttpResponse MapServer::Impl::tile(const HttpRequest& request) {
         return std::stoi(text);
     };
     std::string last = parts[3];
-    if (last.size() < 5 || last.substr(last.size() - 4) != ".png") return error(ErrorCode::NotFound, QStringLiteral("接口不存在"), request.requestId);
+    const bool vector = isVectorTile(last);
+    if (!vector && (last.size() < 5 || last.substr(last.size() - 4) != ".png")) return error(ErrorCode::NotFound, QStringLiteral("接口不存在"), request.requestId);
     last.resize(last.size() - 4);
     ui::TileId id{number(parts[1]), number(parts[2]), number(last), false, true};
-    if (id.z < ui::kMinTileZoom || id.z > ui::kMaxTileZoom || id.x < 0 || id.y < 0 || id.x >= (1 << id.z) || id.y >= (1 << id.z))
+    if (id.z < ui::kMinTileZoom || id.z > (vector ? ui::kMaxVectorZoom : ui::kMaxTileZoom) || id.x < 0 || id.y < 0 || id.x >= (1 << id.z) || id.y >= (1 << id.z))
         return invalid(QStringLiteral("瓦片层级或行列号不合法"));
     const QUrlQuery query(QString::fromStdString(request.query));
     const auto value = [&](const char* key, const char* fallback) {
@@ -347,12 +350,15 @@ HttpResponse MapServer::Impl::tile(const HttpRequest& request) {
 
     const auto map = maps.find(QString::fromStdString(parts[0]));
     if (!map) return error(ErrorCode::DatasetNotFound, QStringLiteral("没有这个地图"), request.requestId);
-    if (!revision.isEmpty() && revision != map->revision()) return error(ErrorCode::DatasetChanged, QStringLiteral("地图已更新，请重新获取列表"), request.requestId);
+    if (!revision.isEmpty() && revision != (vector ? OnlineMap::vectorRevisionOf(map->info()) : map->revision())) return error(ErrorCode::DatasetChanged, QStringLiteral("地图已更新，请重新获取列表"), request.requestId);
     if (map->state() == OnlineMap::State::Failed) return error(ErrorCode::Internal, QStringLiteral("这张地图的底图暂时不可用"), request.requestId);
     if (map->state() != OnlineMap::State::Ready) return error(ErrorCode::MapPreparing, QStringLiteral("服务器正在准备这张地图，请稍候"), request.requestId);
+    if (vector && id.z == ui::kBuildingTileZoom && map->buildings() != OnlineMap::State::Ready)
+        return map->buildings() == OnlineMap::State::Failed ? error(ErrorCode::Internal, QStringLiteral("这张地图的 3D 建筑暂时不可用"), request.requestId)
+                                                            : error(ErrorCode::MapPreparing, QStringLiteral("服务器正在准备这张地图的 3D 建筑，请稍候"), request.requestId);
 
     HttpResponse r;
-    r.contentType = "image/png";
+    r.contentType = vector ? "application/vnd.mapbox-vector-tile" : "image/png";
     r.headers.emplace_back("Cache-Control", revision.isEmpty() ? "private, max-age=300" : "private, max-age=31536000, immutable");
     auto& tiles = map->tiles(size);
     if (!tiles.covers(id)) {
@@ -360,10 +366,15 @@ HttpResponse MapServer::Impl::tile(const HttpRequest& request) {
         missing.headers = r.headers;
         return missing;
     }
-    const std::string etag = "\"" + (map->revision() + QStringLiteral("-%1-%2-%3-%4-%5-%6").arg(theme, names).arg(size).arg(id.z).arg(id.x).arg(id.y)).toStdString() + "\"";
+    const QString content = vector ? OnlineMap::vectorRevisionOf(map->info()) : map->revision() + QStringLiteral("-%1-%2-%3").arg(theme, names).arg(size);
+    const std::string etag = "\"" + (content + QStringLiteral("-%1-%2-%3").arg(id.z).arg(id.x).arg(id.y)).toStdString() + "\"";
     r.headers.emplace_back("ETag", etag);
     if (etagMatches(request.header("if-none-match"), etag)) {
         r.status = 304;
+        return r;
+    }
+    if (vector) {
+        r.body = map->vectorTile(id.z, id.x, id.y, request.cancelled).toStdString();
         return r;
     }
     r.body = tiles.png(id, request.cancelled).toStdString();
@@ -422,6 +433,16 @@ HttpResponse MapServer::Impl::places(const HttpRequest& request, const QString& 
     return json(protocol::poisBody(pois, truncated));
 }
 
+namespace {
+// 这张地图能规划的路线模式。
+QStringList routeModes(const contracts::OfflinePackageInfo& map) {
+    QStringList modes;
+    for (const auto mode : app::kRouteModes)
+        if (mode != app::RouteMode::FewerSignals || map.features.contains(QLatin1String("trafficSignals"))) modes.append(app::routeModeKey(mode));
+    return modes;
+}
+}  // namespace
+
 std::shared_ptr<PlannedRoute> MapServer::Impl::plan(const protocol::RouteQuery& query, const std::shared_ptr<std::atomic_bool>& cancelled) {
     const auto map = maps.find(query.datasetId);
     if (!map) throw ApiProblem(ErrorCode::DatasetNotFound, QStringLiteral("没有这个地图"));
@@ -430,8 +451,10 @@ std::shared_ptr<PlannedRoute> MapServer::Impl::plan(const protocol::RouteQuery& 
     app::RoutePlanRequest request;
     request.start = query.origin;
     request.end = query.destination;
-    request.mode = query.driving ? app::RouteMode::Driving : app::RouteMode::General;
-    // 每次都是新取的路网，没有可用的预处理结果；三种算法的路线长度相同，直接用 A*。
+    request.mode = app::routeModeFromKey(query.mode);
+    if (!routeModes(map->info()).contains(query.mode)) throw ApiProblem(ErrorCode::InvalidRequest, QStringLiteral("这张地图没有红绿灯数据，不能规划少红绿灯的路线"));
+    request.known = sessions.routes().roadsBetween(map->info().id, map->revision(), query.origin, query.destination);
+    // 没有可用的预处理结果；三种算法的结果相同，直接用 A*。
     request.algorithm = app::RouteAlgorithm::AStar;
     auto planned = std::make_shared<PlannedRoute>();
     try {
@@ -565,7 +588,8 @@ HttpResponse MapServer::Impl::datasets(const HttpRequest& request) {
     const auto snapshot = catalog.datasets();
     const QVector<int> sizes(OnlineMap::kTileSizes.begin(), OnlineMap::kTileSizes.end());
     for (const auto& entry : *snapshot)
-        list.append({entry.info, protocol::TileInfo{ui::kMinTileZoom, ui::kMaxTileZoom, sizes, {QStringLiteral("light"), QStringLiteral("dark")}, OnlineMap::revisionOf(entry.info)}});
+        list.append({entry.info, protocol::TileInfo{ui::kMinTileZoom, ui::kMaxTileZoom, sizes, {QStringLiteral("light"), QStringLiteral("dark")}, OnlineMap::revisionOf(entry.info)},
+                     protocol::VectorTileInfo{0, ui::kMaxVectorZoom, OnlineMap::vectorRevisionOf(entry.info), QString::fromUtf8(ui::kBuildingAttribution)}, routeModes(entry.info)});
     const QByteArray body = protocol::datasetsBody(list);
     const std::string etag = "\"" + digest(body).toHex().left(32).toStdString() + "\"";
     HttpResponse r;
@@ -682,7 +706,7 @@ bool MapServer::mapsReady() {
     const auto snapshot = impl_->catalog.datasets();
     for (const auto& entry : *snapshot) {
         const auto map = impl_->maps.find(entry.info.id);
-        if (map && map->state() == OnlineMap::State::Preparing) return false;
+        if (map && (map->state() == OnlineMap::State::Preparing || map->buildings() == OnlineMap::State::Preparing)) return false;
     }
     return true;
 }

@@ -273,6 +273,94 @@ int main() {
         }
         require(opened > 0, "relaxed case not covered");
     });
+    // Time based profiles: made-up speeds and lights, checked against a plain
+    // search over the turn graph that knows nothing about the model.
+    const auto withCosts = [](Input in, unsigned seed) {
+        in.driving_costs = [seed](const model::GraphData& g) {
+            EdgeCosts costs;
+            for (std::size_t e = 0; e < g.edges.size(); ++e) {
+                const auto mix = (g.edges[e].id.value * 2654435761u) ^ seed;
+                costs.seconds.push_back(g.edges[e].length_m / double(5 + mix % 20));
+                costs.enters_signal.push_back(mix / 32 % 3 == 0);
+            }
+            return costs;
+        };
+        return in;
+    };
+    // Least seconds + light * signals without reversing on the spot (but at dead ends).
+    const auto leastTime = [](const Input& in, const RoadModel& m, std::uint32_t from, std::uint32_t to, double light) {
+        const auto& edges = m.graph().edges;
+        const auto costs = in.driving_costs(m.graph());
+        const auto car = [&](std::size_t e) { for (const auto& x : in.edges) if (x.id == edges[e].id) return x.car; return false; };
+        std::vector<double> best(edges.size(), std::numeric_limits<double>::infinity());
+        const auto cost = [&](std::size_t e) { return costs.seconds[e] + light * costs.enters_signal[e]; };
+        for (std::size_t e = 0; e < edges.size(); ++e) if (car(e) && edges[e].from.value == from + 1) best[e] = cost(e);
+        for (bool again = true; again;) {
+            again = false;
+            for (std::size_t a = 0; a < edges.size(); ++a) {
+                if (!std::isfinite(best[a])) continue;
+                const auto v = std::uint32_t(edges[a].to.value - 1);
+                if (std::find(in.blocked_nodes.begin(), in.blocked_nodes.end(), v) != in.blocked_nodes.end()) continue;
+                const auto follow = [&](std::size_t b, bool back) {
+                    return car(b) && edges[b].from == edges[a].to && (edges[b].to == edges[a].from) == back &&
+                        std::none_of(in.bans.begin(), in.bans.end(), [&](const TurnBan& x) { return x.from == edges[a].id && x.to == edges[b].id; });
+                };
+                bool onward = false;
+                for (int back = 0; back < 2 && !onward; ++back)
+                    for (std::size_t b = 0; b < edges.size(); ++b)
+                        if (follow(b, back)) { onward = true; if (best[a] + cost(b) < best[b] - 1e-12) { best[b] = best[a] + cost(b); again = true; } }
+            }
+        }
+        double result = from == to ? 0 : std::numeric_limits<double>::infinity();
+        for (std::size_t e = 0; e < edges.size(); ++e) if (edges[e].to.value == to + 1) result = std::min(result, best[e]);
+        return result;
+    };
+    test("fastest and fewer signals are optimal within the time limit", [&] {
+        std::mt19937 rng(20261224);
+        int fewer = 0, limited = 0, differs = 0, tested = 0;
+        for (int round = 0; round < 8; ++round) {
+            auto in = withCosts(grid(5, 5, 150), rng());
+            if (round % 2) for (const auto& a : in.edges) for (const auto& b : in.edges) if (a.to == b.from && rng() % 6 == 0) in.bans.push_back({a.id, b.id});
+            if (round % 4 == 3) in.blocked_nodes = {std::uint32_t(rng() % 25)};
+            const auto m = build(in), prepared = build(in);
+            require(prepared->prepare(Algorithm::ContractionHierarchy, Profile::FewerSignals), "not prepared");
+            require(prepared->prepared(Algorithm::ContractionHierarchy, Profile::Fastest), "the fastest route is needed for the limit");
+            for (int i = 0; i < 30; ++i) {
+                const std::uint32_t a = rng() % 25, b = rng() % 25;
+                const double least = leastTime(in, *m, a, b, 0), weighted = leastTime(in, *m, a, b, kSignalSeconds);
+                if (a == b || !std::isfinite(least)) continue;
+                ++tested;
+                const auto fast = m->route(a, b, Profile::Fastest), few = m->route(a, b, Profile::FewerSignals);
+                const auto shortest = m->route(a, b, Profile::Driving);
+                require(fast.status == RouteStatus::Success && std::abs(fast.travel_seconds - least) < 1e-6 * (1 + least), "not the fastest");
+                require(std::abs(fast.total_cost_m - least) < 1e-6 * (1 + least), "cost is not the time");
+                require(few.status == RouteStatus::Success && few.travel_seconds <= least * kFewerSignalsStretch * (1 + 1e-6), "over the time limit");
+                require(few.signal_junctions <= fast.signal_junctions, "more signals than the fastest");
+                const double cost = few.travel_seconds + kSignalSeconds * few.signal_junctions;
+                if (std::abs(cost - weighted) > 1e-6 * (1 + weighted)) { ++limited; require(cost > weighted, "impossible cost"); }
+                require(shortest.travel_seconds >= least * (1 - 1e-9) && shortest.signal_junctions >= 0, "shortest route not described");
+                fewer += few.signal_junctions < fast.signal_junctions;
+                differs += fast.edges != shortest.edges;
+                for (const auto profile : {Profile::Fastest, Profile::FewerSignals}) {
+                    const auto& want = profile == Profile::Fastest ? fast : few;
+                    const auto got = prepared->route(a, b, profile, {}, {}, Algorithm::ContractionHierarchy);
+                    require(got.status == want.status && std::abs(got.total_cost_m - want.total_cost_m) < 1e-6 * (1 + want.total_cost_m), "CH differs from A*");
+                    require(profile != Profile::Fastest || got.algorithm == std::string("CH"), "CH was not used");
+                }
+            }
+        }
+        require(tested > 150 && fewer > 20 && limited > 5 && differs > 20, "case not covered");
+    });
+    test("time based profiles need driving costs", [&] {
+        const auto m = build(grid(3, 3, 200));
+        require(m->route(0, 8, Profile::Fastest).status == RouteStatus::Failed && !m->route(0, 8, Profile::Fastest).message.empty(), "answered without times");
+        require(!m->prepare(Algorithm::ContractionHierarchy, Profile::Fastest), "prepared without times");
+        const auto p = m->route(0, 8, Profile::Driving);
+        require(p.status == RouteStatus::Success && p.travel_seconds < 0 && p.signal_junctions < 0, "invented a time");
+        auto wrong = grid(3, 3, 200);
+        wrong.driving_costs = [](const model::GraphData&) { return EdgeCosts{{1}, {0}}; };
+        require(build(wrong)->route(0, 8, Profile::Fastest).status == RouteStatus::Failed, "accepted costs of another network");
+    });
     // Every kernel answer must equal the A* answer of an identical model.
     for (const auto algorithm : {Algorithm::ContractionHierarchy, Algorithm::BidirectionalAStar}) {
     const std::string name = algorithmName(algorithm);
@@ -291,11 +379,13 @@ int main() {
                     for (const auto& b : in.edges)
                         if (a.to == b.from && rng() % 4 == 0) in.bans.push_back({a.id, b.id});
             if (round % 4 > 1) in.blocked_nodes = {std::uint32_t(rng() % 36), std::uint32_t(rng() % 36)};
+            in = withCosts(in, rng());
             const auto plain = build(in), fast = build(in);
-            for (const auto profile : {Profile::Driving, Profile::General})
+            for (const auto profile : {Profile::Driving, Profile::General, Profile::Fastest, Profile::FewerSignals})
                 require(!fast->prepared(algorithm, profile) && fast->prepare(algorithm, profile) && fast->prepared(algorithm, profile), "not prepared");
-            for (int i = 0; i < 120; ++i) {
-                const auto profile = i % 4 > 1 ? Profile::General : Profile::Driving;
+            for (int i = 0; i < 180; ++i) {
+                const Profile order[] = {Profile::Driving, Profile::Driving, Profile::General, Profile::General, Profile::Fastest, Profile::FewerSignals};
+                const auto profile = order[i % 6];
                 const std::uint32_t a = rng() % 36, b = rng() % 36;
                 std::optional<model::EdgeId> arriving;
                 if (i % 2) for (const auto& e : in.edges) if (e.to == a && (!arriving || rng() % 2)) arriving = e.id;

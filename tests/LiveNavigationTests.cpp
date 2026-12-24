@@ -124,7 +124,7 @@ struct Scenario {
         options.fixGapMs = 5000;
     }
 
-    bool load(const QByteArray& fixture = osmFixture(), double destinationLon = 114.306) {
+    bool load(const QByteArray& fixture = osmFixture(), double destinationLon = 114.306, app::RouteMode mode = app::RouteMode::Driving) {
         const auto path = dir.filePath("roads.osm");
         if (!writeFile(path, fixture)) return false;
         const auto entry = data::OsmImportParser(dir.filePath("cache")).parse(path, {}, {}, {});
@@ -132,7 +132,7 @@ struct Scenario {
         QSignalSpy done(&flow, &app::NavigationWorkflow::completed);
         flow.load(entry, 30.596, 114.303, 1.5);
         if (!await([&]{ return done.count() == 1; }) || !done.last()[1].toBool()) return false;
-        flow.setRouteMode(app::RouteMode::Driving);
+        flow.setRouteMode(mode);
         flow.plan({114.300, routeLat}, {destinationLon, routeLat});
         return await([&]{ return done.count() == 2; }) && done.last()[1].toBool();
     }
@@ -1343,6 +1343,50 @@ private slots:
         QVERIFY2(route.size() >= 2 && route[1].x() < route[0].x(), "the new route continues west, the way the vehicle is heading");
         QVERIFY(std::abs(route.first().x() - 114.3029) < 0.0001);  // starts where the vehicle is
         QCOMPARE(s.flow.liveNavigation().routeRevision, std::uint64_t(2));
+    }
+
+    // 重算沿用所选的路线模式：偏到平行路后，“路程最短”走近路，“时间最短”走绕远但限速高的路。
+    void rerouteKeepsTheRouteMode() {
+        QByteArray xml("<osm version='0.6'>");
+        const auto node = [&](int id, double lat, double lon) { xml += QString("<node id='%1' lat='%2' lon='%3'/>").arg(id).arg(lat, 0, 'f', 7).arg(lon, 0, 'f', 7).toUtf8(); };
+        for (int i = 0; i < 7; ++i) { node(1 + i, routeLat, 114.300 + i * 0.001); node(11 + i, parallelLat, 114.300 + i * 0.001); }
+        const double south = 2 * parallelLat - routeLat > parallelLat ? parallelLat + 0.001 : parallelLat - 0.001;  // 平行路的另一侧
+        node(21, south, 114.302); node(22, south, 114.3065); node(23, routeLat, 114.3065);
+        const QByteArray slow = "<tag k='highway' v='residential'/></way>";
+        xml += "<way id='100'><nd ref='1'/><nd ref='2'/><nd ref='3'/><nd ref='4'/><nd ref='5'/><nd ref='6'/><nd ref='7'/>" + slow;
+        xml += "<way id='101'><nd ref='11'/><nd ref='12'/><nd ref='13'/><nd ref='14'/><nd ref='15'/><nd ref='16'/><nd ref='17'/>" + slow;
+        xml += "<way id='103'><nd ref='1'/><nd ref='11'/>" + slow + "<way id='104'><nd ref='7'/><nd ref='17'/>" + slow;
+        xml += "<way id='105'><nd ref='13'/><nd ref='21'/><nd ref='22'/><nd ref='23'/><nd ref='7'/><tag k='highway' v='primary'/><tag k='maxspeed' v='100'/></way></osm>";
+        for (const auto mode : {app::RouteMode::Driving, app::RouteMode::Fastest}) {
+            Scenario s;
+            QVERIFY2(s.load(xml, 114.306, mode), qPrintable(s.flow.status()));
+            QCOMPARE(s.flow.state().routeMode, mode);
+            QVERIFY(s.flow.state().travelSeconds > 0);
+            s.options.windowSize = 3;
+            QVERIFY2(s.start(), qPrintable(s.flow.status()));
+            QSignalSpy results(&s.flow, &app::NavigationWorkflow::navigationRerouteFinished);
+            s.push(1, routeLat, 114.3005);
+            QVERIFY(s.waiting());
+            QVERIFY2(s.match(2, routeLat, 114.3015), qPrintable(s.flow.status()));
+            // 与 rerouteStartsOnCurrentEdge 相同：在平行路上向西行驶。
+            s.push(10, parallelLat, 114.3034);
+            QVERIFY(s.waiting());
+            const auto accepted = [&] { return !results.isEmpty() && qvariant_cast<contracts::RoutePlanResult>(results.last()[0]).route.has_value(); };
+            int second = 11;
+            for (const double lon : {114.3033, 114.3032, 114.3031, 114.3029}) {
+                const auto sent = s.seq;
+                s.push(second++, parallelLat, lon);
+                QVERIFY2(await([&] { const auto& match = s.flow.liveNavigation().match;
+                    return accepted() || (match && match->locationSeq == sent); }), qPrintable(s.flow.status()));
+                if (accepted()) break;
+            }
+            QVERIFY2(await(accepted), qPrintable(s.flow.status()));
+            double east = 0;
+            for (const auto& point : s.flow.state().route) east = std::max(east, point.x());
+            QCOMPARE(east > 114.3062, mode == app::RouteMode::Fastest);
+            QCOMPARE(s.flow.state().routeMode, mode);
+            QVERIFY(s.flow.state().travelSeconds < 0);  // 原来的数字属于旧路线
+        }
     }
 
     void reroutePublishesCurrentMatchBeforeRequest() {

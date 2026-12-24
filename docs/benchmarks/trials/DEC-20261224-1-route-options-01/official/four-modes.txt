@@ -1,0 +1,4 @@
+武汉
+20 pairs: first route median 83 P95 133 ms; three more on the same roads median 4 P95 21 ms
+新加坡
+20 pairs: first route median 452 P95 617 ms; three more on the same roads median 13 P95 38 ms

@@ -41,13 +41,38 @@ private slots:
         QVERIFY(window_->height() <= qMax(720,available.height()));
     }
 
+    // 启动即地图；底部导航栏只有五个主要页面，工具类页面从“设置”进入并可返回。
+    void bottomBarSwitchesPagesAndToolsReturnToSettings() {
+        QCOMPARE(window_->currentPageId(),QString("map"));
+        QVERIFY(!window_->findChild<QWidget*>("workspaceHeader")->isVisible());
+        for (const char* id : {"map","favorites","history","offline","settings"}) {
+            auto* button = window_->findChild<QPushButton*>(QString("nav_%1").arg(id));
+            QVERIFY2(button && button->isVisible() && button->isEnabled(),id);
+            QTest::mouseClick(button,Qt::LeftButton);
+            QCOMPARE(window_->currentPageId(),QString(id));
+            QVERIFY(button->isChecked());
+            QVERIFY(!window_->findChild<QWidget*>("pageBack")->isVisible());
+        }
+        auto* tool = window_->findChild<QPushButton*>("nav_import");
+        QVERIFY(tool && tool->isVisible());
+        QTest::mouseClick(tool,Qt::LeftButton);
+        QCOMPARE(window_->currentPageId(),QString("import"));
+        QVERIFY(window_->findChild<QPushButton*>("nav_settings")->isChecked());
+        auto* back = window_->findChild<QAbstractButton*>("pageBack");
+        QVERIFY(back && back->isVisible());
+        QTest::mouseClick(back,Qt::LeftButton);
+        QCOMPARE(window_->currentPageId(),QString("settings"));
+        QTest::keyClick(window_,Qt::Key_F,Qt::ControlModifier);
+        QCOMPARE(window_->currentPageId(),QString("map"));
+    }
+
     void themeAndNavigationPreserveForm() {
         QVERIFY(window_->setCurrentPage("components"));
         auto* input = window_->findChild<QLineEdit*>("demoName");
         input->setText("校园数据");
         auto* progress = window_->findChild<QSpinBox*>("demoProgressValue");
         progress->setValue(63);
-        QTest::mouseClick(window_->findChild<QPushButton*>("themeButton"),Qt::LeftButton);
+        QTest::mouseClick(window_->findChild<QAbstractButton*>("themeButton"),Qt::LeftButton);
         QVERIFY(theme_->isDark());
         QCOMPARE(window_->findChild<QComboBox*>("themeCombo")->currentIndex(),1);
         QCOMPARE(window_->currentPageId(),QString("components"));
@@ -82,13 +107,19 @@ private slots:
         QVERIFY(canvas);
         QTRY_VERIFY_WITH_TIMEOUT(canvas->property("hasFrame").toBool(), 5000);
         QVERIFY(!window_->findChild<QLabel*>("mapRenderStats"));
-        QVERIFY(window_->property("mapOnly").toBool());
+        // 地图页没有页头；“只显示地图”连底部导航栏和浮动面板一起收起。
+        auto* bar = window_->findChild<QWidget*>("navigationBar");
+        QVERIFY(bar);
+        QVERIFY(!window_->property("mapOnly").toBool());
         QVERIFY(!window_->findChild<QWidget*>("workspaceHeader")->isVisible());
-        QVERIFY(!window_->findChild<QWidget*>("workspaceStatus")->isVisible());
+        QVERIFY(bar->isVisible());
+        window_->toggleMapOnly();
+        QVERIFY(window_->property("mapOnly").toBool());
+        QVERIFY(!bar->isVisible());
+        QVERIFY(!window_->findChild<QWidget*>("brandChip")->isVisible());
         window_->toggleMapOnly();
         QVERIFY(!window_->property("mapOnly").toBool());
-        QVERIFY(window_->findChild<QWidget*>("workspaceHeader")->isVisible());
-        window_->toggleMapOnly();
+        QVERIFY(bar->isVisible());
         const QString captures = qEnvironmentVariable("P1_UI_CAPTURE_DIR");
         if (!captures.isEmpty()) {
             QVERIFY(QDir().mkpath(captures));
@@ -116,15 +147,16 @@ private slots:
 
     void pageReplacementTransfersOwnership() {
         auto* stack = window_->findChild<QStackedWidget*>("pageStack");
+        QVERIFY(window_->setCurrentPage("import"));
         QPointer<QWidget> oldPage = stack->currentWidget();
         auto* replacement = new QWidget;
         QVERIFY(window_->registerPage("import","已接入页面","测试模块替换",replacement));
         QCOMPARE(stack->currentWidget(),replacement);
-        // 启动即创建：导入、地图、收藏历史、离线数据、设置（+ 语音）；算法与组件预览首次打开时才创建。
+        // 启动即创建：导入、地图、收藏、历史、离线地图、设置（+ 语音）；算法与组件预览首次打开时才创建。
 #ifdef P1_VOICE_AVAILABLE
-        QCOMPARE(stack->count(),6);
+        QCOMPARE(stack->count(),7);
 #else
-        QCOMPARE(stack->count(),5);
+        QCOMPARE(stack->count(),6);
 #endif
         QVERIFY(!window_->findChild<QWidget*>("algorithmsPage"));
         QVERIFY(window_->setCurrentPage("algorithms"));
@@ -143,6 +175,7 @@ private slots:
     void modulePagesRetainStateAcrossNavigationAndReplacement() {
         auto* algorithms = new QLineEdit;
         algorithms->setText("待提交的起终点输入");
+        QVERIFY(window_->setCurrentPage("import"));
         QVERIFY(window_->registerPage("algorithms","算法实验","测试工厂页面",algorithms));
         QCOMPARE(window_->currentPageId(),QString("import"));
         QVERIFY(window_->setCurrentPage("algorithms"));
@@ -163,6 +196,7 @@ private slots:
 
     void registrationRejectsSharedPagesAndOwnershipCycles() {
         auto* stack = window_->findChild<QStackedWidget*>("pageStack");
+        QVERIFY(window_->setCurrentPage("import"));
         auto* importPage = stack->currentWidget();
         const int count = stack->count();
         QVERIFY(!window_->registerPage("map","错误复用","",importPage));
@@ -179,11 +213,12 @@ private slots:
 
     void samePageRegistrationRefreshesMetadataWithoutDeletingPage() {
         auto* stack = window_->findChild<QStackedWidget*>("pageStack");
+        QVERIFY(window_->setCurrentPage("import"));
         QPointer<QWidget> page = stack->currentWidget();
         const int count = stack->count();
         QVERIFY(window_->registerPage("import","更新后的标题","更新后的说明",page));
         QCOMPARE(window_->findChild<QLabel*>("pageTitle")->text(),QString("更新后的标题"));
-        QCOMPARE(window_->findChild<QPushButton*>("nav_import")->toolTip(),QString("更新后的标题"));
+        QVERIFY(window_->findChild<QPushButton*>("nav_import")->isEnabled());
         QCOMPARE(stack->count(),count);
         QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);
         QVERIFY(page);
@@ -191,6 +226,7 @@ private slots:
     }
 
     void compactLayoutAndKeyboardDialog() {
+        QVERIFY(window_->setCurrentPage("import"));
         window_->resize(1024,720);
         QTRY_VERIFY(window_->isCompact());
         QCOMPARE(window_->size(),QSize(1024,720));
@@ -198,7 +234,12 @@ private slots:
         QVERIFY(choose->isVisible());
         const QRect viewport(QPoint(0,0),window_->size());
         QVERIFY(viewport.contains(QRect(choose->mapTo(window_,QPoint(0,0)),choose->size())));
-        QVERIFY(window_->findChild<QPushButton*>("nav_import")->text().isEmpty());
+        // 最小窗口下底部导航栏仍完整显示，文字不收起。
+        for (const char* id : {"map","favorites","history","offline","settings"}) {
+            auto* button = window_->findChild<QPushButton*>(QString("nav_%1").arg(id));
+            QVERIFY(!button->text().isEmpty());
+            QVERIFY2(viewport.contains(QRect(button->mapTo(window_,QPoint(0,0)),button->size())),id);
+        }
         QCOMPARE(window_->findChild<QPushButton*>("nav_import")->accessibleName(),QString("数据导入"));
         window_->setCurrentPage("components");
         QTest::mouseClick(window_->findChild<QPushButton*>("demoDialogButton"),Qt::LeftButton);

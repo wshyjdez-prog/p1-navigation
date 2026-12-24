@@ -1,0 +1,43 @@
+// 组合 A：时间、时间 + 每个信号路口固定代价，各做一次收缩。
+#include "Trial.h"
+
+namespace trial {
+namespace {
+using route_cpp17::ContractionHierarchy;
+
+class OptionA final : public Options {
+public:
+    OptionA(const TurnNetwork& n, const AParameters& p, const Cancel& cancel) : n_(n) {
+        const auto contract = [&](double perSignal) {
+            auto ch = route_cpp17::preprocess_ch(n.graph([&](std::uint32_t e) { return n.costs.seconds[e] + perSignal * n.costs.entersSignal[e]; }),
+                                                 [&](const route_cpp17::CHProgressEvent&) { if (cancel) cancel(); });
+            ch.arcs.shrink_to_fit();
+            return ch;
+        };
+        time_ = contract(0);
+        signals_ = contract(p.signalSeconds);
+    }
+    Route fastest(int a, int b) const override { return run(time_, a, b); }
+    Route fewerSignals(int a, int b) const override { return run(signals_, a, b); }
+
+private:
+    Route run(const ContractionHierarchy& ch, int a, int b) const {
+        const auto path = ch.query(a, b);
+        Route r;
+        r.reached = path.reachable();
+        for (const auto e : path.edges)
+            if (e >= 0) r.edges.push_back(std::uint32_t(e));
+        r.seconds = n_.seconds(r.edges);
+        r.lights = n_.lights(r.edges);
+        return r;
+    }
+    const TurnNetwork& n_;
+    ContractionHierarchy time_, signals_;
+};
+}  // namespace
+
+std::unique_ptr<Options> prepareA(const TurnNetwork& network, const AParameters& p, const Cancel& cancel) {
+    return std::make_unique<OptionA>(network, p, cancel);
+}
+
+}  // namespace trial

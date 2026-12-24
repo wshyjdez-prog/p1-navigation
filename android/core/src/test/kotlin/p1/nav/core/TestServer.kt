@@ -57,21 +57,25 @@ object TestCity {
 
     private fun osm() = buildString {
         append("<osm version=\"0.6\">")
-        for (r in 0 until N) for (c in 0 until N) cross(r, c).let { append("<node id=\"${1 + r * N + c}\" lat=\"${"%.7f".format(it.latitude)}\" lon=\"${"%.7f".format(it.longitude)}\"/>") }
+        for (r in 0 until N) for (c in 0 until N) cross(r, c).let { append("<node id=\"${1 + r * N + c}\" lat=\"${"%.7f".format(it.latitude)}\" lon=\"${"%.7f".format(it.longitude)}\">${if (r in 2..7) "<tag k=\"highway\" v=\"traffic_signals\"/>" else ""}</node>") }
         for (i in 0 until 20) append(
             "<node id=\"${9000 + i}\" lat=\"${30.5905 + i * 0.0004}\" lon=\"${114.3012 + i * 0.0003}\"><tag k=\"amenity\" v=\"${if (i % 2 == 0) "fuel" else "parking"}\"/>" +
                 "<tag k=\"name\" v=\"测试${if (i % 2 == 0) "加油站" else "停车场"}$i\"/></node>",
         )
+        listOf(30.5902 to 114.3002, 30.5902 to 114.3006, 30.5906 to 114.3006, 30.5906 to 114.3002).forEachIndexed { i, (lat, lon) -> append("<node id=\"${9200 + i}\" lat=\"$lat\" lon=\"$lon\"/>") }
         append("<node id=\"9100\" lat=\"30.6400\" lon=\"114.3000\"/><node id=\"9101\" lat=\"30.6400\" lon=\"114.3010\"/>")
         fun way(id: Int, nodes: List<Int>, name: String, kind: String) {
             append("<way id=\"$id\">")
             nodes.forEach { append("<nd ref=\"$it\"/>") }
-            append("<tag k=\"highway\" v=\"$kind\"/><tag k=\"name\" v=\"$name\"/></way>")
+            append("<tag k=\"highway\" v=\"$kind\"/><tag k=\"name\" v=\"$name\"/>")
+            if (kind == "secondary") append("<tag k=\"lanes\" v=\"6\"/><tag k=\"turn:lanes:forward\" v=\"left|through|through;right\"/><tag k=\"turn:lanes:backward\" v=\"left|through|through;right\"/>")
+            append("</way>")
         }
         val kinds = listOf("residential", "secondary", "tertiary")
         for (r in 0 until N) way(100 + r, (0 until N).map { 1 + r * N + it }, "东西${r}路", kinds[r % 3])
         for (c in 0 until N) way(200 + c, (0 until N).map { 1 + it * N + c }, "南北${c}街", kinds[(c + 1) % 3])
         way(300, listOf(9100, 9101), "孤立路", "residential") // 与主路网不相连，用于“没有路线”
+        append("<way id=\"400\"><nd ref=\"9200\"/><nd ref=\"9201\"/><nd ref=\"9202\"/><nd ref=\"9203\"/><nd ref=\"9200\"/><tag k=\"building\" v=\"yes\"/><tag k=\"name\" v=\"测试大楼\"/><tag k=\"height\" v=\"60\"/></way>")
         append("</osm>")
     }
 }

@@ -1,5 +1,6 @@
 #include "RoutePlanning.h"
 
+#include "DrivingCosts.h"
 #include "NavigationRuntime.h"
 #include "contracts/ImportedDataset.h"
 #include "data/osmx/OsmxTypes.h"
@@ -11,9 +12,6 @@ namespace p1::app {
 namespace {
 void check(const std::shared_ptr<std::atomic_bool>& c) {
     if(c && c->load()) throw std::runtime_error("已取消");
-}
-algorithms::roadmodel::Profile profileOf(RouteMode mode) {
-    return mode==RouteMode::Driving?algorithms::roadmodel::Profile::Driving:algorithms::roadmodel::Profile::General;
 }
 }
 
@@ -39,7 +37,8 @@ WorkflowResult planRoute(const ImportResult& entry,const std::shared_ptr<const R
         // be on the map: otherwise the route would depend on what was viewed before,
         // and the server and this program could answer differently.
         // 3 km (chosen by member 1 on 2026-12-24) is enough to find the bridge or main
-        // road most routes need; NAVIT-20261224-1-planning-area-02 has the figures.
+        // road most routes need, by distance and by time (NAVIT-20261224-1-planning-area-02,
+        // DEC-20261224-1-route-options-01), so all route modes use the same area.
         // Long routes that only fit the limits with 1 km keep the full-detail network.
         for(const double margin:{3000.,1000.}) {
             area=around(margin);
@@ -53,7 +52,7 @@ WorkflowResult planRoute(const ImportResult& entry,const std::shared_ptr<const R
             catch(const std::exception& e) { if(c&&c->load()) throw; detailedLimit=QString::fromUtf8(e.what()); n.reset(); }
         }
     }
-    const bool driving=mode==RouteMode::Driving;
+    const bool driving=isDriving(mode);
     auto attempt=[&](const RoadNetwork& net){return planOnSnapshot(net,net.graph(),mode,start,end,c,algorithm);};
     algorithms::RoutePath path;
     if(n) path=attempt(*n); else path.status=algorithms::RouteStatus::Unreachable;
@@ -108,6 +107,8 @@ WorkflowResult planRoute(const ImportResult& entry,const std::shared_ptr<const R
     r.route=geographicRoute(*n,path.geometry);
     r.routeGeometry=std::make_shared<const std::vector<algorithms::model::MetricPoint>>(std::move(path.geometry));
     r.origin=start;r.destination=end;
+    r.travelSeconds=path.travel_seconds;
+    if(driving&&hasTrafficSignals(entry,whole?whole->roads.get():nullptr)) r.signalJunctions=path.signal_junctions;
     r.routeMode=mode;r.tiered=tiered;r.expandedToM=expandedTo;
     r.message=QString("%1 · %5 路线 %2 m · %3 条边；两端 500 m 内吸附，遵循单行线/通行限制%4").arg(routeModeName(mode)).arg(r.distanceM,0,'f',1).arg(r.count)
         .arg(driving?"，不含人行道/步道/台阶等非机动车道路（参照 Navit 车辆配置），并遵守数据中标注的转向限制":"",QString::fromUtf8(path.algorithm));
@@ -115,10 +116,10 @@ WorkflowResult planRoute(const ImportResult& entry,const std::shared_ptr<const R
     r.notice=QString::fromStdString(path.message);
     if(!r.notice.isEmpty()) r.message+=QString("；注意：%1").arg(r.notice);
     if(algorithm!=RouteAlgorithm::AStar&&path.algorithm==std::string("A*"))
-        r.message+=n->model->prepared(algorithm,profileOf(mode))
+        r.message+=n->model->prepared(algorithm,routeProfile(mode))
             ?QString("；%1 无法回答本次查询，由 A* 计算").arg(routeAlgorithmName(algorithm))
             :QString("；%1 尚未准备好，本次由 A* 计算").arg(routeAlgorithmName(algorithm));
-    if(tiered) r.message+=QString("；远距离：按 Navit route_depth 方式分级加载（两端 3 km 全部道路、15 km 内三级路以上、走廊内主干道），中段只走主干道，可能不是严格最短");
+    if(tiered) r.message+=QString("；远距离：按 Navit route_depth 方式分级加载（两端 3 km 全部道路、15 km 内三级路以上、走廊内主干道），中段只走主干道，可能不是最优路线");
     else if(expandedTo>0) r.message+=QString("；路线需绕出原区域，规划区域已自动扩大到起终点外 %1 km").arg(expandedTo/1000);
     return r;
 }

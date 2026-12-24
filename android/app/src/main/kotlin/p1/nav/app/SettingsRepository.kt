@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import p1.nav.core.Favorite
+import p1.nav.core.RouteModes
 import p1.nav.core.Settings
 import p1.nav.core.SettingsStore
 import java.security.KeyStore
@@ -64,7 +65,9 @@ class SettingsRepository(context: Context, private val vault: TokenVault) : Sett
             datasetId = saved.getString("dataset", null),
             dark = saved.getBoolean("dark", default.dark),
             guidance = saved.getBoolean("guidance", default.guidance),
-            driving = saved.getBoolean("driving", default.driving),
+            // 1.0.0 只保存了是否行车。
+            routeMode = saved.getString("routeMode", null)?.takeIf { it in RouteModes.titles }
+                ?: if (saved.getBoolean("driving", true)) default.routeMode else RouteModes.GENERAL,
             simulate = saved.getBoolean("simulate", default.simulate),
             favorites = saved.getString("favorites", null)?.let { runCatching { Json.decodeFromString(favorites, it) }.getOrNull() }.orEmpty(),
         )
@@ -81,7 +84,7 @@ class SettingsRepository(context: Context, private val vault: TokenVault) : Sett
             putString("dataset", new.datasetId)
             putBoolean("dark", new.dark)
             putBoolean("guidance", new.guidance)
-            putBoolean("driving", new.driving)
+            putString("routeMode", new.routeMode)
             putBoolean("simulate", new.simulate)
             putString("favorites", Json.encodeToString(favorites, new.favorites))
         }.apply()

@@ -8,6 +8,7 @@
 namespace p1::ui {
 // A name with the geometry of its road, for placing it on the screen.
 struct SceneLabel { AreaLabel label; QVector<QPointF> path; };
+constexpr int kMostSceneLabels=1500; // in one view; dense cities have thousands
 
 // Names of the tilted map. They are placed on the screen instead of in the
 // tiles, so they stay upright and equally large however the map is turned.

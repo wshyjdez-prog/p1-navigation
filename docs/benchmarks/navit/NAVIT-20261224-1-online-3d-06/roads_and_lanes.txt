@@ -1,0 +1,2 @@
+QINFO  : OnlineNavigationTests::realRoadsAndLanes(hubei) hubei 路线 30 条，道路 398 段（有名称 302 ，有车道方向 0 ），不同 0
+QINFO  : OnlineNavigationTests::realRoadsAndLanes(singapore) singapore 路线 30 条，道路 2303 段（有名称 2060 ，有车道方向 1193 ），不同 0

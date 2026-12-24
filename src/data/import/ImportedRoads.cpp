@@ -16,6 +16,10 @@ bool validBounds(const OsmxBounds& b) {
 }
 bool fullDetailSize(const OsmxBounds& b) { return b.maxLat-b.minLat <= 0.3 && b.maxLon-b.minLon <= 0.5; }
 }
+bool isTrafficSignal(const OsmxDataset& roads, quint32 node) {
+    return roads.nodeAt(node).tagCount && detail::isTrafficSignal([&](const char* key, const char* value) {
+        return roads.nodeTag(node, QString::fromLatin1(key)) == QLatin1String(value); });
+}
 std::shared_ptr<const OsmxDataset> ImportedDataset::roads(const OsmxBounds& b,
         const std::shared_ptr<std::atomic_bool>& cancelled, bool allowEmpty) const {
     if (!validBounds(b) || !fullDetailSize(b))
@@ -30,6 +34,10 @@ std::shared_ptr<const OsmxDataset> ImportedDataset::roadsLayered(const QVector<R
             throw std::invalid_argument("分级路网的某一层无效：全量道路层不能超过 0.3°×0.5°");
     // Long-route tiers: class filtering keeps density down, so the size cap is higher.
     return load(layers, cancelled, false, 1000000, 2000000, 400000);
+}
+bool ImportedDataset::hasTrafficSignals() const {
+    detail::Db db(path_, true);
+    return detail::hasTable(db, "traffic_signals");
 }
 std::optional<QPointF> ImportedDataset::roadCenter(const std::shared_ptr<std::atomic_bool>& cancelled) const {
     auto check = [&] { if (cancelled && cancelled->load()) throw std::runtime_error("已取消"); };
@@ -145,13 +153,18 @@ std::shared_ptr<const OsmxDataset> ImportedDataset::load(const QVector<RoadLayer
     if(d.ways.isEmpty() && !allowEmpty) throw std::runtime_error("区域内没有道路，请调整中心或半径");
     // Driving rules around the loaded nodes: access tags on nodes and via-node
     // turn restrictions. Caches written before 2026-12-22 lack both tables;
-    // they stay usable and simply carry no such rules until re-imported.
+    // they stay usable and simply carry no such rules until re-imported. The
+    // same holds for traffic lights in caches written before 2026-12-24.
     if(!d.nodes.isEmpty() && detail::hasTable(db,"turn_restrictions") && detail::hasTable(db,"node_access")) {
         double minLat=90,maxLat=-90,minLon=180,maxLon=-180;
         for(const auto& n:d.nodes) { minLat=std::min(minLat,n.lat);maxLat=std::max(maxLat,n.lat);
             minLon=std::min(minLon,n.lon);maxLon=std::max(maxLon,n.lon); }
         auto box=[&](detail::Statement& s) { s.real(1,minLat);s.real(2,maxLat);s.real(3,minLon);s.real(4,maxLon); };
-        detail::Statement access(db,"SELECT id,tags FROM node_access WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?");
+        // Both tables keep every tag of the node, so UNION leaves one row per node.
+        QByteArray tagged="SELECT id,tags FROM node_access WHERE lat BETWEEN ?1 AND ?2 AND lon BETWEEN ?3 AND ?4";
+        if(detail::hasTable(db,"traffic_signals"))
+            tagged+=" UNION SELECT id,tags FROM traffic_signals WHERE lat BETWEEN ?1 AND ?2 AND lon BETWEEN ?3 AND ?4";
+        detail::Statement access(db,tagged.constData());
         box(access);
         while(access.row()) { check();
             const auto it=nodes.constFind(access.integer(0)); if(it==nodes.cend()) continue;

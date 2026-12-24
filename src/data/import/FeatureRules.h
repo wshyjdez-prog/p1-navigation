@@ -90,6 +90,12 @@ template <typename Lookup> std::optional<MapRail> classifyRail(const Lookup& tag
     return rail;
 }
 
+// A traffic light that stops cars: at a junction, or at a signalled pedestrian crossing.
+// is(key, value): whether the node carries that tag.
+template <typename Is> bool isTrafficSignal(const Is& is) {
+    return is("highway", "traffic_signals") || (is("highway", "crossing") && (is("crossing", "traffic_signals") || is("crossing:signals", "yes")));
+}
+
 // POI rule: the first matching key is the category, its value the kind.
 // railway/aeroway only count for passenger-facing objects, not tracks/runways.
 struct PoiClass { QString category, kind; };

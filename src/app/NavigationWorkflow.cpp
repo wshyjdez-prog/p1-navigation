@@ -3,6 +3,7 @@
 #include "MatchingAssetCache.h"
 #endif
 #include "BatchMatching.h"
+#include "DrivingCosts.h"
 #include "MapDataSource.h"
 #include "NavigationRuntime.h"
 #include "RoutePlanning.h"
@@ -52,7 +53,7 @@ QString rss() {
 quint32 snap(const RoadNetwork& n,QPointF geo,bool driving,bool origin) {
     if(!std::isfinite(geo.x())||!std::isfinite(geo.y())||std::abs(geo.x())>180||std::abs(geo.y())>90)
         throw RoutePlanError(RoutePlanFailure::InvalidPoints,"起终点必须是有效 WGS84 经纬度");
-    const auto hit=n.model->snap({geo.y(),geo.x()},driving?algorithms::roadmodel::Profile::Driving:algorithms::roadmodel::Profile::General,origin,500);
+    const auto hit=n.model->snap({geo.y(),geo.x()},routeProfile(driving?RouteMode::Driving:RouteMode::General),origin,500);
     if(!hit) throw RoutePlanError(RoutePlanFailure::NoRoadNearby,driving?"行车模式：选点 500 m 内没有机动车可通行道路，请靠近车行道重选"
         :origin?"选点 500 m 内没有可出发的路网节点，请靠近道路重选":"选点 500 m 内没有可到达的路网节点，请靠近道路重选");
     return *hit;
@@ -387,17 +388,13 @@ MatchingNetwork prepareMatchingNetwork(const RoadNetwork& network, const algorit
     return result;
 }
 
-algorithms::roadmodel::Profile roadProfile(RouteMode mode) {
-    return mode==RouteMode::Driving?algorithms::roadmodel::Profile::Driving:algorithms::roadmodel::Profile::General;
-}
-
 // Live reroute on a network snapshot: same RoadModel (R*-tree snap +
 // Boost.Graph CSR A*) as plan(); `graph` is the matching graph of the mode.
 algorithms::RoutePath planOnSnapshot(const RoadNetwork& network, const algorithms::model::GraphData& graph,
     RouteMode mode, QPointF start, QPointF end, const algorithms::Cancellation& token, RouteAlgorithm algorithm) {
     check(token);
-    const bool driving = mode == RouteMode::Driving;
-    const auto profile = roadProfile(mode);
+    const bool driving = isDriving(mode);
+    const auto profile = routeProfile(mode);
     if (driving && (graph.edges.empty() || network.model->edge_count(profile) == 0))
         throw RoutePlanError(RoutePlanFailure::NoRoadNearby,"行车模式：当前工作区域没有机动车可通行道路");
     const auto a = snap(network, start, driving, true);
@@ -409,8 +406,8 @@ algorithms::RoutePath planFromNode(const RoadNetwork& network, const algorithms:
     RouteMode mode, quint32 startNode, QPointF end, const algorithms::Cancellation& token,
     std::optional<algorithms::model::EdgeId> arriving, RouteAlgorithm algorithm) {
     check(token);
-    const bool driving = mode == RouteMode::Driving;
-    const auto profile = roadProfile(mode);
+    const bool driving = isDriving(mode);
+    const auto profile = routeProfile(mode);
     if (driving && (graph.edges.empty() || network.model->edge_count(profile) == 0))
         throw RoutePlanError(RoutePlanFailure::NoRoadNearby,"行车模式：当前工作区域没有机动车可通行道路");
     const auto b = snap(network, end, driving, false);
@@ -462,6 +459,11 @@ std::shared_ptr<const RoadNetwork> NavigationWorkflow::buildNetwork(std::shared_
     // Junction rules for driving: turn restrictions and nodes closed to cars.
     auto rules=drivingRules(*n->roads,carWay);
     in.bans=std::move(rules.bans);in.blocked_nodes=std::move(rules.blockedNodes);
+    // Only when a car route is planned; looking at the map does not need it.
+    in.driving_costs=[roads=n->roads](const algorithms::model::GraphData& graph) {
+        auto costs=drivingCosts(*roads,graph);
+        return algorithms::roadmodel::EdgeCosts{std::move(costs.seconds),std::move(costs.entersSignal)};
+    };
     n->model=algorithms::roadmodel::build(std::move(in),cancel);
     return n;
 }
@@ -481,8 +483,16 @@ algorithms::model::GraphData NavigationWorkflow::drivingGraph(const RoadNetwork&
 }
 void NavigationWorkflow::setRouteMode(RouteMode mode) {
     if(mode==routeMode_) return;
-    routeMode_=mode;status_=QString("已切换为%1").arg(routeModeName(mode));prepareRouteKernel();emit changed();
+    routeMode_=mode;status_=QString("已切换为%1").arg(routeModeName(mode));
+    if(const auto used=usableMode();used!=mode) status_+=QString("；这张地图不支持，规划时使用%1").arg(routeModeName(used));
+    prepareRouteKernel();emit changed();
 }
+std::shared_ptr<const RoadNetwork> NavigationWorkflow::networkForOtherModes() const {
+    const auto n=state_.network;
+    const bool sameArea=n&&planned_.network.lock()==n&&startPoint_==planned_.start&&endPoint_==planned_.end&&!state_.tiered&&state_.expandedToM==0;
+    return sameArea?n:nullptr;
+}
+RouteMode NavigationWorkflow::usableMode() const { return map_?map_->info().usable(routeMode_):routeMode_; }
 void NavigationWorkflow::setRouteAlgorithm(RouteAlgorithm algorithm) {
     if(algorithm==routeAlgorithm_) return;
     routeAlgorithm_=algorithm;prepareRouteKernel();
@@ -493,22 +503,22 @@ void NavigationWorkflow::setRouteAlgorithm(RouteAlgorithm algorithm) {
     emit changed();
 }
 bool NavigationWorkflow::routeKernelReady() const {
-    return state_.network&&state_.network->model->prepared(routeAlgorithm_,roadProfile(routeMode_));
+    return state_.network&&state_.network->model->prepared(routeAlgorithm_,routeProfile(usableMode()));
 }
 void NavigationWorkflow::prepareRouteKernel() {
     const auto n=state_.network;
-    if(kernelNetwork_.lock()==n&&kernelMode_==routeMode_&&kernelAlgorithm_==routeAlgorithm_) return; // running or done
+    if(kernelNetwork_.lock()==n&&kernelMode_==usableMode()&&kernelAlgorithm_==routeAlgorithm_) return; // running or done
     if(kernelToken_) kernelToken_->store(true);
     // A* needs nothing, and a network this workflow prepared nothing for has nothing to
     // free. Server sessions share networks, and prepare() must not run twice at a time.
     const bool nothingToDo=!n||(routeAlgorithm_==RouteAlgorithm::AStar&&(kernelNetwork_.lock()!=n||kernelAlgorithm_==RouteAlgorithm::AStar));
-    kernelToken_.reset();kernelNetwork_=n;kernelMode_=routeMode_;kernelAlgorithm_=routeAlgorithm_;
+    kernelToken_.reset();kernelNetwork_=n;kernelMode_=usableMode();kernelAlgorithm_=routeAlgorithm_;
     if(nothingToDo) return;
     kernelToken_=std::make_shared<std::atomic_bool>(false);
     // The task owns the network, so a network that is replaced meanwhile stays
     // valid. A* has nothing to prepare, but this frees the kernels in memory.
-    kernelPool_.start([this,n,token=kernelToken_,algorithm=routeAlgorithm_,mode=routeMode_]{
-        const bool ok=n->model->prepare(algorithm,roadProfile(mode),token);
+    kernelPool_.start([this,n,token=kernelToken_,algorithm=routeAlgorithm_,mode=kernelMode_]{
+        const bool ok=n->model->prepare(algorithm,routeProfile(mode),token);
         // The destructor waits for this task, so `this` is alive here.
         if(algorithm!=RouteAlgorithm::AStar) QMetaObject::invokeMethod(this,[this,token,ok]{
             if(token->load()) return;
@@ -541,7 +551,7 @@ void NavigationWorkflow::setEndpoint(bool start,QPointF geo) {
     (start?startPoint_:endPoint_)=geo;
     state_.route.clear();state_.routeGeometry.reset();state_.destination.reset();state_.distanceM=0;
     emit endpointSelected(start,geo);
-    status_=startPoint_&&endPoint_?"起终点已选好，可计算路线":"请右键地图设置另一个端点";
+    status_=startPoint_&&endPoint_?"起终点已选好，可以开始规划":startPoint_?"起点已设好，请搜索或右键选择目的地":"目的地已选好";
     emit changed();
 }
 void NavigationWorkflow::clearEndpoints() {
@@ -567,7 +577,7 @@ void NavigationWorkflow::run(const QString& kind,std::function<WorkflowResult(st
             .arg(r.elapsedMs,0,'f',1).arg(r.algorithmMs,0,'f',1).arg(r.count).arg(rss());
         if(!r.ok && state_.network) status_ += "（保留上次成功结果）";
         if(r.ok) { if(kind=="加载路网") { state_=r; pickMode_=0; data::OsmxStore::shared().publish(r.network->roads);
-                activeDataset_=pendingDataset_;map_=std::make_shared<LocalMapSource>(*activeDataset_,r.network);++datasetRevision_;startPoint_.reset();endPoint_.reset();
+                activeDataset_=pendingDataset_;map_=std::make_shared<LocalMapSource>(*activeDataset_,r.network,r.trafficSignals);++datasetRevision_;startPoint_.reset();endPoint_.reset();
             }
             else if(kind=="路线规划") publishRoute(r);
             else { state_.observations=r.observations; state_.matched=r.matched; state_.liveTrail=false;
@@ -583,7 +593,7 @@ void NavigationWorkflow::run(const QString& kind,std::function<WorkflowResult(st
     }));
 }
 void NavigationWorkflow::publishRoute(const WorkflowResult& r) {
-    state_.route=r.route;state_.distanceM=r.distanceM;state_.count=r.count;state_.notice=r.notice;state_.routeHandle=r.routeHandle;
+    state_.route=r.route;state_.distanceM=r.distanceM;state_.travelSeconds=r.travelSeconds;state_.signalJunctions=r.signalJunctions;state_.count=r.count;state_.notice=r.notice;state_.routeHandle=r.routeHandle;state_.guidance=r.guidance;
     state_.routeGeometry=r.routeGeometry;state_.destination=r.destination;state_.routeMode=r.routeMode;state_.tiered=r.tiered;state_.expandedToM=r.expandedToM;
     if(r.network) state_.network=r.network;
     if(r.loadedArea.valid) state_.loadedArea=r.loadedArea;
@@ -633,6 +643,7 @@ WorkflowResult loadRoads(const ImportResult& entry,const QVector<QPointF>& candi
         if(!ds) throw std::runtime_error("区域内没有道路，请调整中心或半径");
     }
     r.network=build(ds); r.ok=true; r.count=int(ds->edges().size());
+    r.trafficSignals=hasTrafficSignals(entry,ds.get());
     r.message=QString("真实路网：%1 · %2 节点 / %3 道路 / %4 有向边；规划限当前工作区域%5")
         .arg(ds->info().sourceFileName).arg(ds->nodeCount()).arg(ds->wayCount()).arg(ds->edges().size()).arg(note); return r;
 }
@@ -683,10 +694,11 @@ bool NavigationWorkflow::unloadDataset(const QString& cachePath) {
 void NavigationWorkflow::plan(QPointF start,QPointF end) {
     stopNavigation();
     startPoint_=start;endPoint_=end;
-    RoutePlanRequest request{start,end,routeMode_,routeAlgorithm_,{}};
+    const auto mode=usableMode();
+    RoutePlanRequest request{start,end,mode,routeAlgorithm_,{}};
     // Planning the same pair again keeps its (possibly enlarged or tiered)
     // network, so a kernel prepared for that network is really used.
-    if(const auto n=state_.network;n&&planned_.network.lock()==n&&planned_.start==start&&planned_.end==end&&planned_.mode==routeMode_)
+    if(const auto n=state_.network;n&&planned_.network.lock()==n&&planned_.start==start&&planned_.end==end&&planned_.mode==mode)
         request.known=RoutePlanRequest::Known{n,state_.loadedArea,state_.tiered,state_.expandedToM};
     run("路线规划",[map=map_,request](auto c) {
         if(!map) throw std::runtime_error("请先加载路网");

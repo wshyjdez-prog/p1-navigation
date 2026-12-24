@@ -96,7 +96,7 @@ cmake --install build-release --prefix "$HOME/p1-navigation"
 
 ## 服务端与离线地图（1 号，进行中）
 
-本项目正在改造成“服务端 + 客户端”，分阶段进行，见 [服务端方案](docs/server-plan.md)。已实现阶段 1 至 4：`p1-map-server` 提供城市地图下载、在线底图、地点搜索、路径规划、在线导航和文字指令；桌面程序的“离线地图”页可以下载后离线使用，也可以直接在线打开。使用与部署见 [部署说明](docs/server-deployment.md)，接口见 [接口文档](docs/server-api.md)。安卓客户端（`android/`）代码已写完，尚未在真手机上验证，见[使用与测试](docs/android-client.md)和[方案与进展](docs/android-plan.md)。
+本项目正在改造成“服务端 + 客户端”，分阶段进行，见 [服务端方案](docs/server-plan.md)。已实现阶段 1 至 4：`p1-map-server` 提供城市地图下载、在线底图、地点搜索、路径规划、在线导航和文字指令；桌面程序的“离线地图”页可以下载后离线使用，也可以直接在线打开。在线地图也有 3D 城市图层、3D 导航、当前道路名和车道，桌面端和安卓都可用（已发布的 1.0.0 不含）。使用与部署见 [部署说明](docs/server-deployment.md)，接口见 [接口文档](docs/server-api.md)。安卓客户端（`android/`）代码已写完，尚未在真手机上验证，见[使用与测试](docs/android-client.md)和[方案与进展](docs/android-plan.md)。
 
 ## 统一开发环境
 
@@ -114,7 +114,7 @@ cmake --install build-release --prefix "$HOME/p1-navigation"
 
 ## 提示词框架
 
-UI 设计与实现统一遵循 [design.md](design.md)：包含 Clay 风格明暗配色、字体、留白、组件样式、地图工作台及第一次作业数据导入页面规范。涉及 UI 时先读此文档；当前公共主题与应用外壳已按规范编写，业务导入已接入，地图和导航仍待接入。
+UI 设计与实现统一遵循 [design.md](design.md)：2.0 版按演示视频重写，包含颜色、字体、切角面板、底部导航栏、分阶段的地图与导航界面、底图规则。涉及 UI 时先读此文档；当前公共主题与应用外壳已按规范编写，业务导入已接入，地图和导航仍待接入。
 
 新对话可以使用 [prompts/README.md](prompts/README.md)：按“通用开场 + 本人职责 + 本次流程”组合，覆盖五人模块开发、算法方案对比、跨组联调、排错与验收。
 

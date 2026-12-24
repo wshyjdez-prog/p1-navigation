@@ -239,7 +239,8 @@ private slots:
         QTemporaryDir dir; const auto source=dir.filePath("rules.osm");
         write(source,"<osm version=\"0.6\"><node id=\"1\" lat=\"30.500\" lon=\"114.300\"/>"
             "<node id=\"2\" lat=\"30.501\" lon=\"114.300\"><tag k=\"barrier\" v=\"gate\"/><tag k=\"access\" v=\"private\"/></node>"
-            "<node id=\"3\" lat=\"30.502\" lon=\"114.300\"/><node id=\"4\" lat=\"30.501\" lon=\"114.301\"/>"
+            "<node id=\"3\" lat=\"30.502\" lon=\"114.300\"><tag k=\"highway\" v=\"traffic_signals\"/><tag k=\"access\" v=\"yes\"/></node>"
+            "<node id=\"4\" lat=\"30.501\" lon=\"114.301\"><tag k=\"highway\" v=\"crossing\"/><tag k=\"crossing\" v=\"traffic_signals\"/></node>"
             "<way id=\"10\"><nd ref=\"1\"/><nd ref=\"2\"/><tag k=\"highway\" v=\"primary\"/></way>"
             "<way id=\"11\"><nd ref=\"2\"/><nd ref=\"3\"/><tag k=\"highway\" v=\"primary\"/></way>"
             "<way id=\"12\"><nd ref=\"2\"/><nd ref=\"4\"/><tag k=\"highway\" v=\"primary\"/></way>"
@@ -256,6 +257,13 @@ private slots:
         QCOMPARE(members[1].ref,qint64(2)); QCOMPARE(roads->stringAt(members[1].role),QString("via"));
         QCOMPARE(roads->nodeTag(*roads->nodeIndex(2),u"access").value_or(QString()),QString("private"));
         QVERIFY(!roads->nodeTag(*roads->nodeIndex(1),u"access"));
+        // Traffic lights, one of them on a node that also has an access tag.
+        QCOMPARE(roads->nodeTag(*roads->nodeIndex(3),u"highway").value_or(QString()),QString("traffic_signals"));
+        QCOMPARE(roads->nodeTag(*roads->nodeIndex(3),u"access").value_or(QString()),QString("yes"));
+        QCOMPARE(roads->nodeTag(*roads->nodeIndex(4),u"crossing").value_or(QString()),QString("traffic_signals"));
+        QCOMPARE(roads->nodeAt(*roads->nodeIndex(3)).tagCount,quint32(2));
+        { p1::data::detail::Db db(r.cachePath); db.exec("DROP TABLE traffic_signals;"); }
+        QVERIFY(!p1::data::ImportedDataset(r.cachePath).roads(area)->nodeTag(*roads->nodeIndex(4),u"crossing"));
         { p1::data::detail::Db db(r.cachePath); db.exec("DROP TABLE turn_restrictions; DROP TABLE node_access; DROP TABLE railways;"); }
         int rails=0; p1::data::visitMapRails(r,{},[&](const auto&){++rails;},{}); QCOMPARE(rails,0); // imported by an older version
         const auto old=p1::data::ImportedDataset(r.cachePath).roads(area);

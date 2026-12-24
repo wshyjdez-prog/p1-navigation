@@ -20,6 +20,10 @@ data class Bounds(val minLatitude: Double, val minLongitude: Double, val maxLati
 @Serializable
 data class TileInfo(val minZoom: Int, val maxZoom: Int, val sizes: List<Int> = listOf(256), val themes: List<String> = listOf("light"), val revision: String)
 
+/** 3D 建筑和地名的矢量瓦片。 */
+@Serializable
+data class VectorTiles(val minZoom: Int, val maxZoom: Int, val revision: String, val attribution: String = "")
+
 @Serializable
 data class Dataset(
     val id: String,
@@ -30,7 +34,28 @@ data class Dataset(
     val center: GeoPoint? = null,
     val attribution: String = "© OpenStreetMap contributors",
     val tiles: TileInfo,
+    /** 没有时服务端还不支持 3D（1.0.0）。 */
+    val vectorTiles: VectorTiles? = null,
+    /** 可以规划的路线模式。1.0.0 的服务端没有这一项，只支持这两种。 */
+    val routeModes: List<String> = listOf(RouteModes.GENERAL, RouteModes.SHORTEST),
 )
+
+/** 路线模式在接口中的写法。除 [GENERAL] 外只走机动车道路。 */
+object RouteModes {
+    const val GENERAL = "general"
+    const val SHORTEST = "driving"
+    const val FASTEST = "fastest"
+    const val FEWER_SIGNALS = "fewerSignals"
+
+    /** 界面上的顺序与名称，与桌面端相同。 */
+    val titles = linkedMapOf(FASTEST to "时间最短", FEWER_SIGNALS to "少红绿灯", SHORTEST to "路程最短", GENERAL to "一般路线")
+
+    /** 地图不支持 [wanted] 时改用最接近的一种。 */
+    fun usable(wanted: String, dataset: Dataset?): String {
+        val known = dataset?.routeModes ?: return wanted
+        return if (wanted in known) wanted else if (wanted == GENERAL) GENERAL else if (FASTEST in known) FASTEST else SHORTEST
+    }
+}
 
 @Serializable
 internal data class DatasetList(val datasets: List<Dataset>)
@@ -65,6 +90,14 @@ data class Maneuver(
     val distanceFromStartMeters: Double,
 )
 
+/** 沿路线从 [fromMeters] 到 [toMeters] 的限速。 */
+@Serializable
+data class SpeedLimit(val fromMeters: Double, val toMeters: Double, val limitKmh: Int)
+
+/** 沿路线从 [fromMeters] 到 [toMeters] 走的路。[turnLanes] 从左到右，每条车道是用分号隔开的方向；没有标注时为空。 */
+@Serializable
+data class RoadSpan(val fromMeters: Double, val toMeters: Double, val name: String = "", val lanes: Int? = null, val turnLanes: List<String> = emptyList())
+
 @Serializable
 data class RouteWarning(val code: String, val message: String)
 
@@ -74,7 +107,14 @@ data class Route(
     val mode: String,
     val distanceMeters: Double,
     val polyline: List<GeoPoint>,
+    /** 按限速估算，不含停车等待；一般路线没有。 */
+    val estimatedSeconds: Double? = null,
+    /** 经过的信号路口数；不知道时为 null。 */
+    val signalJunctions: Int? = null,
     val maneuvers: List<Maneuver> = emptyList(),
+    val speedLimits: List<SpeedLimit> = emptyList(),
+    /** 1.0.0 的服务端没有这一项。 */
+    val roads: List<RoadSpan> = emptyList(),
     val warnings: List<RouteWarning> = emptyList(),
     val routeId: String? = null,
     val expiresAtMs: Long? = null,

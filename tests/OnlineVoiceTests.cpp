@@ -49,7 +49,7 @@ class OnlineVoiceTests : public QObject, private test::ServerFixture {
     Q_OBJECT
     // 开始一次在线导航并走几步，返回会话编号。
     QString navigate(QPointF a, QPointF b, int steps = 5) {
-        const auto created = QJsonDocument::fromJson(send(port_, "POST", "/navigation/sessions", protocol::navigationStartBody({{}, {}, protocol::RouteQuery{"city", a, b, true}})).body).object();
+        const auto created = QJsonDocument::fromJson(send(port_, "POST", "/navigation/sessions", protocol::navigationStartBody({{}, {}, protocol::RouteQuery{"city", a, b, "driving"}})).body).object();
         const QString id = created["sessionId"].toString();
         const QByteArray base = "/navigation/sessions/" + id.toUtf8();
         for (int i = 1; i <= steps; ++i) {
@@ -129,7 +129,7 @@ private slots:
         const auto online = openRemote(id, kToken);
         QVERIFY(online);
         const data::ImportedDataset set(published + "/" + id + "/data/map.sqlite");
-        const app::LocalMapSource local(set.summary(), app::NavigationWorkflow::buildNetwork(set.roads({centre.y() - 0.01, centre.x() - 0.01, centre.y() + 0.01, centre.x() + 0.01, true})));
+        const app::LocalMapSource local(set.summary(), app::NavigationWorkflow::buildNetwork(set.roads({centre.y() - 0.01, centre.x() - 0.01, centre.y() + 0.01, centre.x() + 0.01, true})), set.hasTrafficSignals());
         QRandomGenerator random(4);
         const auto near = [&] { return QPointF(std::round((centre.x() + (random.generateDouble() - .5) * .1) * 1e7) / 1e7, std::round((centre.y() + (random.generateDouble() - .5) * .08) * 1e7) / 1e7); };
         QVector<double> locals, onlines;
@@ -519,7 +519,7 @@ private slots:
 private:
     static std::shared_ptr<app::LocalMapSource> openLocal(const QString& file) {
         const data::ImportedDataset set(file);
-        return std::make_shared<app::LocalMapSource>(set.summary(), app::NavigationWorkflow::buildNetwork(set.roads({30.590, 114.300, 30.600, 114.310, true})));
+        return std::make_shared<app::LocalMapSource>(set.summary(), app::NavigationWorkflow::buildNetwork(set.roads({30.590, 114.300, 30.600, 114.310, true})), set.hasTrafficSignals());
     }
 };
 

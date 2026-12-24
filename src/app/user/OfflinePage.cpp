@@ -48,7 +48,7 @@ bool isMap(const OfflinePackageInfo& p) { return p.format == QLatin1String(proto
 QString missingFeatures(const OfflinePackageInfo& p) {
     if (!isMap(p) || p.features.isEmpty()) return {};
     static const std::pair<const char*, QString> known[] = {
-        {"turnRestrictions", QStringLiteral("转向限制")}, {"nodeAccess", QStringLiteral("门禁")},
+        {"turnRestrictions", QStringLiteral("转向限制")}, {"nodeAccess", QStringLiteral("门禁")}, {"trafficSignals", QStringLiteral("红绿灯")},
         {"railways", QStringLiteral("铁路")}, {"buildingHeights", QStringLiteral("建筑高度")}};
     QStringList missing;
     for (const auto& [feature, name] : known) if (!p.features.contains(QLatin1String(feature))) missing.append(name);

@@ -30,6 +30,7 @@ struct RoadNetwork {
     QPointF project(QPointF geo) const;
     QPointF unproject(QPointF metric) const;
 };
+namespace guidance { struct RouteGuidance; }
 struct WorkflowResult {
     std::shared_ptr<const RoadNetwork> network;
     data::OsmxBounds loadedArea;
@@ -42,8 +43,12 @@ struct WorkflowResult {
     QString algorithm;      // of the route: "CH", "双向 A*" or "A*"
     QString notice;         // of the route: passes a gate marked as private or closed
     QString routeHandle;    // of the route: names it on the map server, empty for local maps
+    std::shared_ptr<const guidance::RouteGuidance> guidance; // of the route: from the map server, empty for local maps
     bool ok=false;
     double elapsedMs=0, distanceM=0, algorithmMs=0;
+    double travelSeconds=-1; // estimated from speed limits, without stops; -1 = not known (general mode, after a reroute)
+    int signalJunctions=-1;  // on the route; -1 = not known
+    bool trafficSignals=false; // when a map was loaded: it contains traffic lights
     int count=0;
     bool tiered=false;      // long route on the tiered network
     double expandedToM=0;   // metres the area had to grow beyond the endpoints
@@ -142,7 +147,7 @@ public:
     int navigationTaskCount() const;
     // Applies to the next plan(); matching keeps the full network.
     void setRouteMode(RouteMode mode);
-    RouteMode routeMode() const { return routeMode_; }
+    RouteMode routeMode() const { return routeMode_; } // what was chosen; a map without the data for it plans another one
     // Applies to the next plan() and the next reroute, in both route modes. CH
     // and bidirectional A* are prepared in the background for every network.
     void setRouteAlgorithm(RouteAlgorithm algorithm);
@@ -233,6 +238,12 @@ private:
     QVector<QPointF> trackPoints_;
     quint64 datasetRevision_=0;
     RouteMode routeMode_=RouteMode::General;
+    RouteMode usableMode() const;
+public:
+    // The network the shown route was planned on, when planning the same endpoints in
+    // another mode would load exactly the same roads. Null otherwise.
+    std::shared_ptr<const RoadNetwork> networkForOtherModes() const;
+private:
     RouteAlgorithm routeAlgorithm_=RouteAlgorithm::ContractionHierarchy;
     std::unique_ptr<Live> live_;
 };

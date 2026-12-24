@@ -184,6 +184,8 @@ void AreaLabelWriter::add(const AreaLabel& l) {
     auto& b=d_->bounds;b.integer(1,d_->id);b.real(2,l.anchor.x());b.real(3,l.anchor.x());b.real(4,l.anchor.y());b.real(5,l.anchor.y());b.insert();
 }
 
+bool labelRanksBefore(const AreaLabel& a,const AreaLabel& b) {return a.road!=b.road?a.road:a.clearance!=b.clearance?a.clearance>b.clearance:a.id<b.id;}
+
 QVector<AreaLabel> queryAreaLabels(data::detail::Db& db,QRectF r,int z) {
     data::detail::Statement s(db,"SELECT l.id,l.kind,l.z,l.weight,l.name,l.x,l.y,l.road FROM label_bounds b JOIN map_labels l ON l.id=b.id "
         "WHERE b.minx<=? AND b.maxx>=? AND b.miny<=? AND b.maxy>=? AND l.z<=?");

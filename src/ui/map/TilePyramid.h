@@ -38,6 +38,7 @@ public:
     void setSource(SourceFactory open);
     // Back to "no map": cancels running work; request() does nothing until setDataset().
     void clearDataset();
+    QString cacheRoot() const {return root_;}
     // Disk cache directory of a dataset (tiles and geometry index). Depends on the
     // dataset file's modification time, so ask before the file is deleted.
     QString cacheDirectory(const app::ImportResult&) const;

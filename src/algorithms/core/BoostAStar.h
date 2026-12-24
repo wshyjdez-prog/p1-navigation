@@ -22,8 +22,10 @@ struct RoutePath {
     std::vector<model::NodeId> nodes;
     std::vector<model::EdgeId> edges;
     std::vector<model::MetricPoint> geometry;
-    double total_cost_m{};     // Objective minimized by Boost A*.
+    double total_cost_m{};     // Objective minimized: metres, or seconds for the road model's time based profiles.
     double total_distance_m{}; // Sum of supplied edge.length_m, not cost_m.
+    double travel_seconds{-1}; // Road model, car profiles with driving costs; -1 = not known.
+    int signal_junctions{-1};  // Signalled junctions entered; as above.
     double elapsed_ms{};       // Validation + conversion + search + recovery.
     const char* algorithm{"A*"}; // What produced this result.
     model::ValidationResult validation;

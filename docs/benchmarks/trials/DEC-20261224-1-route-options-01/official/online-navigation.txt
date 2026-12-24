@@ -1,0 +1,9 @@
+PASS   : OnlineNavigationTests::initTestCase()
+QINFO  : OnlineNavigationTests::realRoads(hubei) hubei 4 条路线 1620 步逐步相同，重算 4 次；服务端内存 71 MB，用时 4.014 秒
+QINFO  : OnlineNavigationTests::realRoads(hubei) hubei 8 个会话并发：创建（含规划）中位 218.048 最慢 306.933 ms；上传到取得匹配位置中位 1.48204 P95 4.02155 最慢 78.463 ms，样本 3240 ；服务端内存最高 291 MB，结束后 169 MB，峰值 290 MB
+PASS   : OnlineNavigationTests::realRoads(hubei)
+QINFO  : OnlineNavigationTests::realRoads(singapore) singapore 4 条路线 1276 步逐步相同，重算 4 次；服务端内存 214 MB，用时 9.946 秒
+QINFO  : OnlineNavigationTests::realRoads(singapore) singapore 8 个会话并发：创建（含规划）中位 1272.69 最慢 1825.72 ms；上传到取得匹配位置中位 1.08712 P95 2.24674 最慢 144.177 ms，样本 2552 ；服务端内存最高 655 MB，结束后 482 MB，峰值 654 MB
+PASS   : OnlineNavigationTests::realRoads(singapore)
+PASS   : OnlineNavigationTests::cleanupTestCase()
+Totals: 4 passed, 0 failed, 0 skipped, 0 blacklisted, 30645ms

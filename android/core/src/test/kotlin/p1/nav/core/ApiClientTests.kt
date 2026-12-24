@@ -107,6 +107,18 @@ class ServerTest {
             waitFor("底图准备好", 20_000) { api.tiles.newCall(Request.Builder().url(url).build()).execute().use { r -> if (r.code == 200) png = r.body.bytes(); r.code != 503 } }
             assertEquals("PNG", String(png!!, 1, 3))
             assertTrue("size=512" in url && "theme=dark" in url)
+            // 3D 建筑和地名，以及不带文字的底图。
+            val vector = city.vectorTiles!!
+            assertTrue(vector.minZoom == 0 && vector.maxZoom == 16 && vector.attribution.isNotEmpty())
+            var building = ByteArray(0)
+            val vectorUrl = api.vectorTemplate(city)!!.replace("{z}", "16").replace("{x}", "53575").replace("{y}", "26914")
+            waitFor("3D 建筑准备好", 20_000) { api.tiles.newCall(Request.Builder().url(vectorUrl).build()).execute().use { r -> if (r.code == 200) building = r.body.bytes(); r.code != 503 } }
+            assertTrue(String(building).let { "buildings" in it && "min_height" in it && "测试大楼" in it })
+            assertNull(api.vectorTemplate(city.copy(vectorTiles = null)))
+            fun picture(x: Int, y: Int, names: Boolean) = api.tiles.newCall(
+                Request.Builder().url(api.tileTemplate(city, dark = true, names).replace("{z}", "16").replace("{x}", "$x").replace("{y}", "$y")).build(),
+            ).execute().use { r -> assertEquals(200, r.code); r.body.bytes() }
+            assertTrue((53575..53577).any { x -> (26912..26914).any { y -> !picture(x, y, true).contentEquals(picture(x, y, false)) } })
             assertEquals("UNAUTHORIZED", failure { server.client(token = null).datasets() }.code)
             assertTrue("令牌" in failure { server.client(token = "wrong-token-0123456789-0123456789-abc").datasets() }.message)
 
@@ -123,10 +135,27 @@ class ServerTest {
             assertEquals(route.distanceMeters, Track(route.polyline).length, 5.0)
             assertNotNull(route.routeId)
             assertEquals("arrive", route.maneuvers.last().type)
+            // 各段道路首尾相接，覆盖整条路线。
+            assertEquals(0.0, route.roads.first().fromMeters, 0.01)
+            assertEquals(route.distanceMeters, route.roads.last().toMeters, 1.0)
+            for ((a, b) in route.roads.zipWithNext()) assertEquals(a.toMeters, b.fromMeters, 0.01)
+            val lanes = api.route(query.copy(destination = TestCity.cross(10, 12))).roads // 从没有标注的街转到有车道标注的路
+            assertTrue(lanes.joinToString(), lanes.any { it.lanes == 6 && it.turnLanes == listOf("left", "through", "through;right") } && lanes.any { it.lanes == null && it.turnLanes.isEmpty() })
             assertEquals("NO_ROUTE", failure { api.route(query.copy(destination = GeoPoint(30.6400, 114.3005))) }.code)
             assertEquals("NO_ROAD_NEARBY", failure { api.route(query.copy(destination = GeoPoint(31.5, 115.5))) }.code)
             assertEquals("DATASET_NOT_FOUND", failure { api.route(query.copy(datasetId = "nowhere")) }.code)
             assertEquals("INVALID_REQUEST", failure { api.route(query.copy(mode = "flying")) }.code)
+
+            // 四种路线模式。
+            assertEquals(RouteModes.titles.keys, city.routeModes.toSet())
+            val fastest = api.route(query.copy(mode = RouteModes.FASTEST))
+            val fewer = api.route(query.copy(mode = RouteModes.FEWER_SIGNALS))
+            assertEquals(RouteModes.FEWER_SIGNALS, fewer.mode)
+            val (least, shortest, calm) = listOf(fastest, route, fewer).map { it.estimatedSeconds!! }
+            assertTrue(least <= shortest + 0.1 && least <= calm + 0.1 && calm <= least * 1.25 + 0.1)
+            assertTrue(fewer.signalJunctions!! in 1..fastest.signalJunctions!!)
+            val general = api.route(query.copy(mode = RouteModes.GENERAL))
+            assertTrue(general.estimatedSeconds == null && general.signalJunctions == null)
             assertEquals("INVALID_REQUEST", failure { api.route(query.copy(origin = GeoPoint(130.0, 114.0))) }.code)
 
             val many = (0 until 24).map { i -> async { api.route(query.copy(destination = TestCity.cross(8 + i % 4, 12))).distanceMeters } }.awaitAll()

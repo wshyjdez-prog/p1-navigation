@@ -54,8 +54,13 @@ data class NavigatorState(
     val dataset: Dataset? = null,
     val start: Place? = null,
     val destination: Place? = null,
+    /** 选中的路线。 */
     val route: Route? = null,
+    /** 各模式的规划结果，含选中的一条；只在规划后、导航前使用。 */
+    val routes: Map<String, Route> = emptyMap(),
     val planning: Boolean = false,
+    /** 选中的路线已经有了，正在规划其他模式供比较。 */
+    val comparing: Boolean = false,
     val here: Fix? = null,
     val locating: Boolean = false,
     val drive: Drive? = null,
@@ -233,10 +238,13 @@ class Navigator(
         _state.update { it.copy(start = null, destination = null, route = null, arrived = false) }
     }
 
-    fun setDriving(driving: Boolean) {
-        if (settings.driving == driving) return
-        store.update { it.copy(driving = driving) }
-        if (now.drive == null && now.start != null && now.destination != null) plan()
+    /** 换一种路线。已经比较过的直接换，不再请求服务器。 */
+    fun setRouteMode(mode: String) {
+        if (settings.routeMode == mode) return
+        store.update { it.copy(routeMode = mode) }
+        if (now.drive != null || now.start == null || now.destination == null) return
+        val known = now.routes[mode].takeIf { now.route != null }
+        if (known != null) _state.update { it.copy(route = known) } else plan()
     }
 
     /** 规划路线；[then] 在成功后执行。返回 false 表示缺少条件。 */
@@ -252,13 +260,16 @@ class Navigator(
             _state.update { it.copy(start = start) }
         }
         cancelPlanning()
-        _state.update { it.copy(planning = true, route = null, arrived = false) }
+        _state.update { it.copy(planning = true, route = null, routes = emptyMap(), arrived = false) }
         planning = scope.launch {
             try {
-                val route = client.route(RouteQuery(dataset.id, start.at, destination.at, mode()))
-                _state.update { it.copy(planning = false, route = route) }
+                val mode = mode()
+                val route = client.route(RouteQuery(dataset.id, start.at, destination.at, mode))
+                val others = RouteModes.titles.keys.filter { it != mode && it in dataset.routeModes }
+                _state.update { it.copy(planning = false, route = route, routes = mapOf(mode to route), comparing = others.isNotEmpty()) }
                 _map.tryEmit(MapCommand.ShowRoute(route))
                 then?.invoke()
+                if (now.drive == null) compare(client, others) { RouteQuery(dataset.id, start.at, destination.at, it) }
             } catch (e: ApiException) {
                 _state.update { it.copy(planning = false) }
                 if (e.code == "DATASET_NOT_FOUND" || e.code == "DATASET_CHANGED") datasetChanged() else notify(e.message, true)
@@ -267,13 +278,26 @@ class Navigator(
         return true
     }
 
+    /** 规划其他模式供比较。服务端重用同一份道路，很快；某一种失败时不显示它。 */
+    private suspend fun compare(client: ApiClient, modes: List<String>, query: (String) -> RouteQuery) {
+        for (mode in modes) {
+            val route = try {
+                client.route(query(mode))
+            } catch (_: ApiException) {
+                continue
+            }
+            _state.update { it.copy(routes = it.routes + (mode to route)) }
+        }
+        if (modes.isNotEmpty()) _state.update { it.copy(comparing = false) }
+    }
+
     private fun cancelPlanning() {
         planning?.cancel()
         planning = null
-        if (now.planning) _state.update { it.copy(planning = false) }
+        if (now.planning || now.comparing) _state.update { it.copy(planning = false, comparing = false) }
     }
 
-    private fun mode() = if (settings.driving) "driving" else "general"
+    private fun mode() = RouteModes.usable(settings.routeMode, now.dataset)
     private fun myPlace(at: GeoPoint) = Place("我的位置", at, "当前位置", isHere = true)
 
     suspend fun search(query: String?, category: String?): PoiPage {
@@ -383,6 +407,7 @@ class Navigator(
             notify("没有定位权限，不能按真实位置导航；可以打开“模拟行驶”", true)
             return false
         }
+        cancelPlanning()
         closeQuestion()
         pendingDestination = null
         matchedSequence = 0
@@ -400,6 +425,12 @@ class Navigator(
         return true
     }
 
+    /** 在地图上显示全程；没有路线时返回 false。 */
+    fun overview(): Boolean {
+        _map.tryEmit(MapCommand.ShowRoute(now.route ?: return false))
+        return true
+    }
+
     /** 规划后立即开始导航，用于语音“开始导航”。没有规划条件时返回 false。 */
     private fun planAndStart(): Boolean {
         if (now.drive != null) return true
@@ -412,6 +443,9 @@ class Navigator(
         held.clear()
         endDrive()
         speaker.stop()
+        // 途中重新规划过，或还没比较完就出发：按现在的起终点重新比较。
+        val modes = now.dataset?.routeModes.orEmpty().filter { it in RouteModes.titles }
+        if (told && !now.routes.keys.containsAll(modes)) plan()
         if (!told) notify("导航已停止。暂时联系不上服务器，恢复后会通知它；最迟 5 分钟后它也会自行结束")
     }
 
@@ -476,7 +510,7 @@ class Navigator(
             val old = now.destination
             val moved = next != null && (old == null || distanceMeters(end, next.at) < distanceMeters(end, old.at))
             if (moved) pendingDestination = null
-            _state.update { it.copy(route = route, destination = if (moved) next else it.destination) }
+            _state.update { it.copy(route = route, routes = emptyMap(), destination = if (moved) next else it.destination) }
         }
 
         override fun onAnnouncement(announcement: Announcement) {
@@ -706,11 +740,7 @@ class Navigator(
         notify("“$heard” · $text")
     }
 
-    private fun showRoute() {
-        val route = now.route ?: return reply("当前没有路线")
-        _map.tryEmit(MapCommand.ShowRoute(route))
-        reply("已显示全程路线")
-    }
+    private fun showRoute() = if (overview()) reply("已显示全程路线") else reply("当前没有路线")
 
     private fun saveFavorite(name: String) {
         val here = position() ?: now.start?.at ?: return refuse("还没有可以收藏的位置，请先定位或设置起点")
@@ -731,7 +761,8 @@ class Navigator(
         _state.update { it.copy(voice = Voice.Thinking(command.heard)) }
         understanding = scope.launch {
             val query = VoiceQuery(
-                command.heard.take(MAX_TEXT), dataset.id, session?.id, mode(), position(),
+                // 文字指令只区分行车与一般。
+                command.heard.take(MAX_TEXT), dataset.id, session?.id, if (mode() == RouteModes.GENERAL) RouteModes.GENERAL else RouteModes.SHORTEST, position(),
                 now.start?.at, now.destination?.at, viewCenter,
             )
             try {
@@ -804,7 +835,9 @@ class Navigator(
                 }
                 "clearRoute" -> clearRoute()
                 "setRouteMode" -> {
-                    store.update { it.copy(driving = a.mode == "driving") }
+                    // 已经是某种行车路线时，“行车模式”不改变它。
+                    val general = a.mode != RouteModes.SHORTEST
+                    if (general || settings.routeMode == RouteModes.GENERAL) store.update { it.copy(routeMode = if (general) RouteModes.GENERAL else RouteModes.SHORTEST) }
                     if (!driving && now.start != null && now.destination != null) plan()
                 }
                 // 以下由各自的函数回答，不再播报 speech。

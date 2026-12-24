@@ -1,0 +1,6 @@
+PASS   : OnlineMapTests::initTestCase()
+QINFO  : OnlineMapTests::realDataParity(singapore) singapore 底图 90 张逐像素相同；首次加载中位 75.5857 P95 277.539 ms
+QINFO  : OnlineMapTests::realDataParity(singapore) singapore 路线 80 对：相同 66 ，两边都没有路线 14 ，不同 0 ；中位/P95：在线 413.868 / 2524.76 ms，本地 410.282 / 2522.07 ms
+PASS   : OnlineMapTests::realDataParity(singapore)
+PASS   : OnlineMapTests::cleanupTestCase()
+Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 85440ms

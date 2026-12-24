@@ -145,3 +145,66 @@ class GeoTest {
         assertTrue(distanceMeters(car.advance().at, away) < 40)
     }
 }
+
+class RouteDetailsTest {
+    private val line = listOf(GeoPoint(30.0, 114.0), GeoPoint(30.1, 114.1), GeoPoint(30.2, 114.2))
+    private fun route(mode: String, metres: Double, points: Int = 3) = Route("city", mode, metres, line.take(points))
+
+    @Test fun sameRoutesAreMerged() {
+        val fast = route(RouteModes.FASTEST, 1000.0)
+        val choices = routeChoices(mapOf(RouteModes.GENERAL to route(RouteModes.GENERAL, 1000.4), RouteModes.SHORTEST to route(RouteModes.SHORTEST, 900.0), RouteModes.FASTEST to fast, RouteModes.FEWER_SIGNALS to route(RouteModes.FEWER_SIGNALS, 1000.2)))
+        assertEquals(listOf("时间最短 · 少红绿灯", "路程最短"), choices.map { it.title }) // 一般路线不写进合并后的名称
+        assertEquals(listOf(RouteModes.FASTEST, RouteModes.FEWER_SIGNALS, RouteModes.GENERAL), choices[0].modes)
+        assertEquals(fast, choices[0].route)
+        // 距离相近但走法不同，不合并。
+        assertEquals(2, routeChoices(mapOf(RouteModes.FASTEST to fast, RouteModes.GENERAL to route(RouteModes.GENERAL, 1000.0, 2))).size)
+        assertEquals("一般路线", routeChoices(mapOf(RouteModes.GENERAL to route(RouteModes.GENERAL, 1.0))).single().title)
+        assertEquals(emptyList<RouteChoice>(), routeChoices(emptyMap()))
+    }
+
+    @Test fun roadsTurnsLimitsAndApproach() {
+        val r = route(RouteModes.FASTEST, 1000.0).copy(
+            maneuvers = listOf(
+                Maneuver(0, "turnLeft", "左转", "甲路", 100.0), Maneuver(1, "turnRight", "右转", "乙路", 150.0), Maneuver(2, "other", "直行", "丙路", 400.0),
+                Maneuver(3, "slightLeft", "靠左", null, 700.0), Maneuver(4, "turnLeft", "左转", "丁路", 720.0), Maneuver(5, "arrive", "到达", "丁路", 1000.0),
+            ),
+            speedLimits = listOf(SpeedLimit(0.0, 300.0, 40), SpeedLimit(500.0, 1000.0, 60)),
+        )
+        assertEquals(4, r.turnCount)
+        assertEquals(listOf("乙路", "丙路", "丁路"), r.mainRoads())
+        assertEquals(40, r.limitAt(900.0))
+        assertNull(r.limitAt(600.0)) // 这一段没有标注
+        assertEquals(60, r.limitAt(100.0))
+        fun next(index: Int, metres: Double) = NextManeuver(index, "turnRight", "", distanceMeters = metres)
+        assertEquals(0.8f, r.approach(next(1, 10.0))!!, 0.001f)
+        assertEquals(0f, r.approach(next(0, 250.0))!!, 0f) // 重算后距离可能更长
+        assertNull(r.approach(next(9, 10.0)))
+    }
+
+    /** 与桌面端 RouteGuidance.cpp 和 MapView.cpp 的规则相同。 */
+    @Test fun currentRoadAndLanes() {
+        val lanes = listOf("left", "through", "through;right")
+        val r = route(RouteModes.FASTEST, 1000.0).copy(
+            maneuvers = listOf(Maneuver(0, "turnRight", "右转", "乙路", 600.0), Maneuver(1, "uTurn", "掉头", "乙路", 900.0), Maneuver(2, "arrive", "到达", null, 1000.0)),
+            roads = listOf(RoadSpan(0.0, 300.0), RoadSpan(300.0, 600.0, "甲路", 3, lanes), RoadSpan(600.0, 1000.0, "乙路", null, lanes)),
+        )
+        assertNull(r.roadName(900.0)) // 没有名称
+        assertEquals("甲路", r.roadName(600.0))
+        assertEquals("乙路", r.roadName(0.0))
+        assertEquals("乙路", r.roadName(-5.0))
+        assertNull(r.copy(roads = emptyList()).roadName(500.0))
+        fun ahead(index: Int, type: String, along: Double, at: Double) = r.lanesAhead(NextManeuver(index, type, "", distanceMeters = at - along), 1000 - along)
+        assertEquals(lanes, ahead(0, "turnRight", 450.0, 600.0))
+        assertEquals(lanes, ahead(0, "turnRight", 225.0, 600.0)) // 离该路段不到 80 米
+        assertTrue(ahead(0, "turnRight", 215.0, 600.0).isEmpty())
+        assertTrue(ahead(1, "uTurn", 700.0, 900.0).isEmpty()) // 没有能掉头的车道
+        assertTrue(ahead(2, "arrive", 950.0, 1000.0).isEmpty())
+        assertTrue(ahead(7, "turnRight", 450.0, 600.0).isEmpty())
+        val wide = r.copy(roads = listOf(RoadSpan(0.0, 1000.0, "甲路", 10, List(10) { "right" })))
+        assertTrue(wide.lanesAhead(NextManeuver(0, "turnRight", "", distanceMeters = 100.0), 500.0).isEmpty())
+        val long = r.copy(maneuvers = listOf(Maneuver(0, "turnRight", "右转", null, 600.0)), roads = listOf(RoadSpan(0.0, 1000.0, "甲路", 3, lanes)))
+        assertTrue(long.lanesAhead(NextManeuver(0, "turnRight", "", distanceMeters = 401.0), 801.0).isEmpty())
+        assertTrue(laneServes("slight_left", "turnLeft") && laneServes("through;right", "slightRight") && laneServes("merge_to_left", "slightLeft") && laneServes("reverse", "uTurn"))
+        assertFalse(laneServes("through", "turnLeft") || laneServes("", "other") || laneServes("merge_to_left", "turnLeft"))
+    }
+}

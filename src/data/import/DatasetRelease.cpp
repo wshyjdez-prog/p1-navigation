@@ -74,7 +74,7 @@ DatasetRelease describeDataset(const QString& datasetFile) {
     Db db(datasetFile, true);
     static constexpr std::pair<const char*, const char*> tables[] = {
         {"roads", "roads"}, {"pois", "pois"}, {"areas", "areas"}, {"turn_restrictions", "turnRestrictions"},
-        {"node_access", "nodeAccess"}, {"railways", "railways"}, {"building_heights", "buildingHeights"}};
+        {"node_access", "nodeAccess"}, {"traffic_signals", "trafficSignals"}, {"railways", "railways"}, {"building_heights", "buildingHeights"}};
     for (const auto& [table, feature] : tables)
         if (hasTable(db, table)) result.features.append(QLatin1String(feature));
     Statement extent(db, "SELECT min(min_lat),min(min_lon),max(max_lat),max(max_lon) FROM roads");

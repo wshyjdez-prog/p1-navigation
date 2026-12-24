@@ -28,7 +28,44 @@ int accessValue(const QString& v) {
     return 3;
 }
 }
-QString routeModeName(RouteMode mode) { return mode==RouteMode::Driving?QStringLiteral("行车模式"):QStringLiteral("一般模式"); }
+algorithms::roadmodel::Profile routeProfile(RouteMode mode) {
+    using algorithms::roadmodel::Profile;
+    switch(mode) {
+    case RouteMode::Driving: return Profile::Driving;
+    case RouteMode::Fastest: return Profile::Fastest;
+    case RouteMode::FewerSignals: return Profile::FewerSignals;
+    case RouteMode::General: break;
+    }
+    return Profile::General;
+}
+QString routeModeName(RouteMode mode) {
+    switch(mode) {
+    case RouteMode::General: return QStringLiteral("一般模式");
+    default: return QStringLiteral("行车模式（%1）").arg(routeModeTitle(mode));
+    }
+}
+QString routeModeTitle(RouteMode mode) {
+    switch(mode) {
+    case RouteMode::Driving: return QStringLiteral("路程最短");
+    case RouteMode::Fastest: return QStringLiteral("时间最短");
+    case RouteMode::FewerSignals: return QStringLiteral("少红绿灯");
+    case RouteMode::General: break;
+    }
+    return QStringLiteral("一般路线");
+}
+QString routeModeKey(RouteMode mode) {
+    switch(mode) {
+    case RouteMode::Driving: return QStringLiteral("driving");
+    case RouteMode::Fastest: return QStringLiteral("fastest");
+    case RouteMode::FewerSignals: return QStringLiteral("fewerSignals");
+    case RouteMode::General: break;
+    }
+    return QStringLiteral("general");
+}
+RouteMode routeModeFromKey(const QString& key) {
+    for(const auto mode:kRouteModes) if(routeModeKey(mode)==key) return mode;
+    return RouteMode::General;
+}
 QString routeAlgorithmName(RouteAlgorithm algorithm) { return QString::fromUtf8(algorithms::roadmodel::algorithmName(algorithm)); }
 QString routeAlgorithmKey(RouteAlgorithm algorithm) {
     return algorithm==RouteAlgorithm::AStar?QStringLiteral("astar"):algorithm==RouteAlgorithm::BidirectionalAStar?QStringLiteral("bidirectional"):QStringLiteral("ch");

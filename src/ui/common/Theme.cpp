@@ -1,14 +1,46 @@
 #include "ui/common/Theme.h"
 
+#include "ui/common/Icons.h"
 #include "ui/common/MapFont.h"
 
 #include <QApplication>
-#include <QPainter>
-#include <QPainterPath>
 #include <QPalette>
 
+// 资源编进静态库，链接器不会自动保留，必须显式登记一次。
+static void registerUiResources() { Q_INIT_RESOURCE(ui); }
+
 namespace p1::ui {
-Theme::Theme(QObject* parent) : QObject(parent) {}
+namespace {
+const char* const kChrome[] = {"#1E3C58", "#0F2740", "#FFFFFF", "#B9C7D6", "#7FE3F0", "#1E4669"};
+Colors makeColors(bool dark) {
+    Colors c = dark ? Colors{
+        "#0B1A2A", "#11263B", "#183249", "#1D3C57", "#1E4669",
+        "#7CBBFF", "#A3D0FF", "#5CA6F2", "#08203A",
+        "#EEF5FB", "#B4C4D3", "#9DB0C2", "#6F8397", "#2A435B", "#7E95AB", "#8FC6FF",
+        "#9CCBFF", "#17395A", "#7FD9BC", "#143B35", "#F0C17B", "#43331F", "#FFAA9E", "#4A2526",
+        "#12283E", "#2A435B", "#1972DD", "#0E52B4", {}, {}, {}, {}, {}, {}, "#E7523B"
+    } : Colors{
+        "#EAF0F6", "#F9FCFE", "#FFFFFF", "#E6EFF9", "#D9E8FB",
+        "#1160CF", "#0F56BA", "#0C479C", "#FFFFFF",
+        "#10253D", "#56687B", "#5F7185", "#92A1B0", "#D5DFE9", "#7A8B9D", "#1160CF",
+        "#1259B8", "#E2EDFC", "#0B6E55", "#DDF3EC", "#875016", "#FFF0DA", "#B5301F", "#FCE8E5",
+        "#F9FCFE", "#FFFFFF", "#1972DD", "#0E52B4", {}, {}, {}, {}, {}, {}, "#E7523B"
+    };
+    c.chromeFrom = kChrome[0]; c.chromeTo = kChrome[1]; c.chromeText = kChrome[2];
+    c.chromeMuted = kChrome[3]; c.chromeAccent = kChrome[4]; c.chromeActive = kChrome[5];
+    return c;
+}
+const Theme* currentTheme = nullptr;
+}
+
+const Colors& themeColors() {
+    static const Colors fallback = makeColors(false);
+    return currentTheme ? currentTheme->colors() : fallback;
+}
+bool themeIsDark() { return currentTheme && currentTheme->isDark(); }
+
+Theme::Theme(QObject* parent) : QObject(parent), colors_(makeColors(false)) { registerUiResources();}
+Theme::~Theme() { if (currentTheme == this) currentTheme = nullptr; }
 
 void Theme::setDark(bool dark) {
     if (dark_ == dark) return;
@@ -18,17 +50,8 @@ void Theme::setDark(bool dark) {
 }
 
 void Theme::apply(QApplication& app) {
-    colors_ = dark_ ? Colors{
-        "#191823", "#242232", "#302C41", "#3B3451", "#44385E",
-        "#C6B5F4", "#D7CAFC", "#B09CDE", "#211A35",
-        "#F4F0FA", "#C5BED2", "#B2A8C5", "#82798F", "#494056", "#A69AB9", "#D7CAFC",
-        "#AFC5FF", "#293752", "#90DBB8", "#203E33", "#F0C17B", "#48351F", "#FFA2B5", "#4B2935"
-    } : Colors{
-        "#EDE7F0", "#F9F6FC", "#FFFFFF", "#E9E1F4", "#E2D8F3",
-        "#4335BC", "#382BA6", "#2E228E", "#FFFFFF",
-        "#202335", "#625C73", "#716A81", "#8F879C", "#DCD4E6", "#81778F", "#4335BC",
-        "#345DB3", "#E9EFFC", "#21684F", "#E4F2EB", "#875016", "#FFF0DA", "#B32F49", "#FBE9EE"
-    };
+    colors_ = makeColors(dark_);
+    currentTheme = this;
     const auto& c = colors_;
     app.setFont(defaultFont());
     QPalette palette;
@@ -45,52 +68,53 @@ void Theme::apply(QApplication& app) {
     palette.setColor(QPalette::Disabled, QPalette::Text, QColor(c.disabled));
     app.setPalette(palette);
 
+    // 按钮、卡片、导航项由 Components 自绘；这里是其余标准控件。
     QString qss = QString::fromUtf8(R"(
         QWidget { color: @text; }
         QMainWindow, QWidget#canvas { background: @canvas; }
         QLabel { background: transparent; border: none; }
-        QLabel[role="pageTitle"] { font-size: 28px; font-weight: 700; }
-        QLabel[role="sectionTitle"] { font-size: 20px; font-weight: 600; }
-        QLabel[role="cardTitle"] { font-size: 16px; font-weight: 600; }
+        QLabel[role="pageTitle"] { font-size: 26px; font-weight: 700; }
+        QLabel[role="sectionTitle"] { font-size: 19px; font-weight: 700; }
+        QLabel[role="cardTitle"] { font-size: 16px; font-weight: 700; }
         QLabel[role="metric"] { font-size: 32px; font-weight: 700; }
         QLabel[role="secondary"], QLabel[role="caption"] { color: @secondary; }
         QLabel[role="caption"] { font-size: 12px; }
-        QLabel[role="eyebrow"] { color: @primary; font-size: 12px; font-weight: 600; }
-        QFrame[card="true"], QFrame#sidebar {
-            background: @surface; border: 1px solid @border; border-radius: 20px;
-        }
-        QFrame[flat="true"] { background: @raised; border: 1px solid @border; border-radius: 12px; }
-        QLabel[badge="info"] { color: @info; background: @infoBg; border-radius: 8px; padding: 5px 10px; font-size: 12px; }
-        QLabel[badge="warning"] { color: @warning; background: @warningBg; border-radius: 8px; padding: 5px 10px; font-size: 12px; }
-        QLabel[badge="error"] { color: @error; background: @errorBg; border-radius: 8px; padding: 5px 10px; font-size: 12px; }
-        QLabel[badge="success"] { color: @success; background: @successBg; border-radius: 8px; padding: 5px 10px; font-size: 12px; }
-        QPushButton { background: @raised; border: 1px solid @control; border-radius: 12px;
-            min-height: 42px; padding: 0 18px; font-weight: 500; }
+        QLabel[role="eyebrow"] { color: @primary; font-size: 12px; font-weight: 700; }
+        QFrame[flat="true"] { background: @raised; border: 1px solid @border; border-radius: 6px; }
+        QLabel[badge] { border-radius: 4px; padding: 5px 10px; font-size: 12px; }
+        QLabel[badge="info"] { color: @info; background: @infoBg; }
+        QLabel[badge="warning"] { color: @warning; background: @warningBg; }
+        QLabel[badge="error"] { color: @error; background: @errorBg; }
+        QLabel[badge="success"] { color: @success; background: @successBg; }
+        QLabel[tone="muted"] { color: @secondary; }
+        QLabel[tone="brand"] { color: @primary; }
+        QLabel[tone="chrome"] { color: @chromeText; }
+        QLabel[tone="chromeMuted"] { color: @chromeMuted; }
+        QLabel[tone="chromeAccent"] { color: @chromeAccent; }
+        QLineEdit[bare="true"], QLineEdit[bare="true"]:focus { background: transparent; border: none; padding: 0; min-height: 30px; }
+        QListWidget[bare="true"], QListWidget[bare="true"]:focus { background: transparent; border: none; padding: 0; }
+        QPushButton { background: @raised; border: 1px solid @control; border-radius: 5px; padding: 0 18px; font-weight: 600; }
+        QMessageBox QPushButton, QDialogButtonBox QPushButton { min-height: 38px; min-width: 64px; }
         QPushButton:hover { background: @hover; }
         QPushButton:pressed { background: @selected; }
         QPushButton:focus { border: 2px solid @focus; }
-        QPushButton[variant="primary"] { background: @primary; color: @onPrimary; border-color: @primary; }
-        QPushButton[variant="primary"]:hover { background: @primaryHover; }
-        QPushButton[variant="primary"]:pressed { background: @primaryPressed; }
-        QPushButton[variant="danger"] { color: @error; background: transparent; border-color: transparent; min-height: 36px; padding: 0 12px; }
-        QPushButton[variant="danger"]:hover { background: @errorBg; }
         QPushButton:disabled { color: @disabled; background: @surface; border-color: @border; }
-        QPushButton[nav="true"] { text-align: left; border: 3px solid transparent; min-height: 42px; padding: 0 12px; background: transparent; }
-        QPushButton[nav="true"]:hover { background: @hover; }
-        QPushButton[nav="true"]:checked { background: @selected; color: @primary; border-left-color: @primary; }
-        QPushButton[nav="true"]:focus { border-top-color: @focus; border-bottom-color: @focus; border-right-color: @focus; }
-        QPushButton[nav="true"]:disabled { color: @disabled; }
-        QLineEdit, QComboBox, QSpinBox { background: @raised; color: @text; border: 1px solid @control;
-            border-radius: 12px; min-height: 42px; padding: 0 14px; selection-background-color: @primary; selection-color: @onPrimary; }
-        QLineEdit:focus, QComboBox:focus, QSpinBox:focus { border: 2px solid @focus; }
-        QComboBox QAbstractItemView { background: @raised; color: @text; selection-background-color: @selected; selection-color: @text; }
-        QProgressBar { border: none; border-radius: 4px; background: @selected; max-height: 8px; min-height: 8px; }
-        QProgressBar::chunk { background: @primary; border-radius: 4px; }
-        QListWidget { background: @raised; border: 1px solid @border; border-radius: 12px; padding: 6px; outline: 0; }
-        QListWidget::item { min-height: 50px; padding: 0 12px; border-radius: 8px; }
+        QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox { background: @raised; color: @text; border: 1px solid @control;
+            border-radius: 5px; min-height: 40px; padding: 0 12px; selection-background-color: @primary; selection-color: @onPrimary; }
+        QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus { border: 2px solid @focus; }
+        QComboBox::drop-down { border: none; width: 26px; }
+        QComboBox::down-arrow { image: url(@arrow); width: 12px; height: 12px; }
+        QComboBox QAbstractItemView { background: @raised; color: @text; border: 1px solid @border; selection-background-color: @selected; selection-color: @text; }
+        QProgressBar { border: none; border-radius: 3px; background: @selected; max-height: 6px; min-height: 6px; }
+        QProgressBar::chunk { background: @primary; border-radius: 3px; }
+        QListWidget { background: @raised; border: 1px solid @border; border-radius: 6px; padding: 4px; outline: 0; }
+        QListWidget::item { min-height: 50px; padding: 0 12px; }
         QListWidget::item:hover { background: @hover; }
         QListWidget::item:selected { background: @selected; color: @text; }
         QListWidget:focus { border: 2px solid @focus; }
+        QTabWidget::pane { border: 1px solid @border; border-radius: 6px; background: @raised; }
+        QTabBar::tab { background: transparent; color: @secondary; padding: 10px 18px; font-weight: 600; border-bottom: 3px solid transparent; }
+        QTabBar::tab:selected { color: @primary; border-bottom-color: @primary; }
         QScrollArea { border: none; background: transparent; }
         QScrollArea > QWidget > QWidget { background: transparent; }
         QScrollBar:vertical { background: transparent; width: 10px; margin: 0; }
@@ -98,65 +122,34 @@ void Theme::apply(QApplication& app) {
         QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
         QToolTip { background: @raised; color: @text; border: 1px solid @control; padding: 8px; }
         QMenu { background: @raised; color: @text; border: 1px solid @border; padding: 6px; }
-        QMenu::item { padding: 10px 20px; border-radius: 6px; }
+        QMenu::item { padding: 9px 26px 9px 14px; border-radius: 4px; }
         QMenu::item:selected { background: @selected; }
         QMenu::item:disabled { color: @disabled; }
+        QMenu::indicator { width: 14px; height: 14px; margin-left: 8px; }
         QMenu::separator { height: 1px; background: @border; margin: 4px 8px; }
-        QDialog { background: @canvas; }
-        QCheckBox { spacing: 10px; min-height: 40px; border: 2px solid transparent; border-radius: 8px; }
+        QDialog, QMessageBox { background: @canvas; }
+        QCheckBox { spacing: 10px; min-height: 40px; border: 2px solid transparent; border-radius: 4px; }
         QCheckBox:focus { border-color: @focus; }
+        QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid @control; border-radius: 3px; background: @raised; }
+        QCheckBox::indicator:checked { background: @primary; border-color: @primary; image: url(@check); }
+        QCheckBox::indicator:disabled { border-color: @border; background: @surface; }
+        QCheckBox::indicator:checked:disabled { background: @disabled; border-color: @disabled; }
     )");
     const QList<QPair<QString, QString>> substitutions = {
+        {"chromeAccent", c.chromeAccent}, {"chromeMuted", c.chromeMuted}, {"chromeText", c.chromeText},
         {"primaryPressed", c.primaryPressed}, {"primaryHover", c.primaryHover}, {"onPrimary", c.onPrimary},
         {"placeholder", c.placeholder}, {"secondary", c.secondary}, {"disabled", c.disabled},
         {"errorBg", c.errorBg}, {"successBg", c.successBg}, {"warningBg", c.warningBg}, {"infoBg", c.infoBg},
         {"error", c.error}, {"success", c.success}, {"warning", c.warning}, {"info", c.info},
         {"selected", c.selected}, {"surface", c.surface}, {"canvas", c.canvas}, {"raised", c.raised},
         {"primary", c.primary}, {"control", c.control}, {"border", c.border}, {"hover", c.hover},
-        {"focus", c.focus}, {"text", c.text}
+        {"focus", c.focus}, {"text", c.text},
+        {"check", dark_ ? QStringLiteral(":/p1/check-dark.png") : QStringLiteral(":/p1/check-light.png")},
+        {"arrow", dark_ ? QStringLiteral(":/p1/chevron-down-dark.png") : QStringLiteral(":/p1/chevron-down-light.png")}
     };
     for (const auto& pair : substitutions) qss.replace("@" + pair.first, pair.second);
     app.setStyleSheet(qss);
 }
 
-QIcon Theme::icon(const QString& name) const {
-    QIcon result;
-    for (int size : {20, 24, 40, 64}) {
-        QPixmap pixmap(size * 2, size * 2);
-        pixmap.setDevicePixelRatio(2);
-        pixmap.fill(Qt::transparent);
-        QPainter p(&pixmap);
-        p.setRenderHint(QPainter::Antialiasing);
-        p.scale(size / 24.0, size / 24.0);
-        p.setPen(QPen(QColor(colors_.primary), 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        if (name == "upload") {
-            p.drawLine(12, 16, 12, 4); p.drawLine(12, 4, 7, 9); p.drawLine(12, 4, 17, 9);
-            p.drawLine(4, 15, 4, 21); p.drawLine(4, 21, 20, 21); p.drawLine(20, 21, 20, 15);
-        } else if (name == "map") {
-            p.drawPolyline(QPolygonF{{3, 6}, {9, 3}, {15, 6}, {21, 3}, {21, 18}, {15, 21}, {9, 18}, {3, 21}, {3, 6}});
-            p.drawLine(9, 3, 9, 18); p.drawLine(15, 6, 15, 21);
-        } else if (name == "grid") {
-            for (int x : {4, 14}) for (int y : {4, 14}) p.drawRoundedRect(QRectF(x, y, 6, 6), 1.5, 1.5);
-        } else if (name == "settings") {
-            p.drawEllipse(QPointF(12, 12), 8, 8); p.drawEllipse(QPointF(12, 12), 3, 3);
-            for (int i = 0; i < 4; ++i) { p.drawLine(12, 1, 12, 4); p.translate(12,12); p.rotate(90); p.translate(-12,-12); }
-        } else if (name == "folder") {
-            p.drawPolyline(QPolygonF{{3, 7}, {3, 4}, {9, 4}, {12, 7}, {21, 7}, {21, 20}, {3, 20}, {3, 7}, {21, 7}});
-        } else if (name == "clock") {
-            p.drawEllipse(QPointF(12,12), 9, 9); p.drawLine(12,6,12,12); p.drawLine(12,12,16,14);
-        } else if (name == "mic") {
-            p.drawRoundedRect(QRectF(9, 3, 6, 11), 3, 3);
-            p.drawArc(QRectF(5, 6, 14, 12), 200 * 16, 140 * 16);
-            p.drawLine(12, 18, 12, 21); p.drawLine(8, 21, 16, 21);
-        } else if (name == "sun") {
-            p.drawEllipse(QPointF(12,12),4,4);
-            for (int i=0;i<8;++i) { p.drawLine(12,1,12,3); p.translate(12,12); p.rotate(45); p.translate(-12,-12); }
-        } else {
-            p.drawPolyline(QPolygonF{{8,5},{2,12},{8,19}}); p.drawPolyline(QPolygonF{{16,5},{22,12},{16,19}});
-        }
-        p.end();
-        result.addPixmap(pixmap);
-    }
-    return result;
-}
+QIcon Theme::icon(const QString& name) const { return lineIcon(name, QColor(colors_.primary), QColor(colors_.disabled)); }
 }

@@ -12,8 +12,19 @@ namespace p1::app {
 //           motorcar / motor_vehicle / vehicle = no|private|agricultural|
 //           forestry|delivery|destination remove car access (a more specific
 //           "yes" overrides a general access=no, as in Navit).
-enum class RouteMode { General, Driving };
+//           Shortest distance.
+//  Fastest, FewerSignals: the same roads and rules as Driving, by estimated
+//           time, or time plus 30 s per signalled junction but at most 1.25
+//           times the fastest route (DEC-20261224-1-route-options-01, A).
+enum class RouteMode { General, Driving, Fastest, FewerSignals };
+inline constexpr RouteMode kRouteModes[] = {RouteMode::General, RouteMode::Driving, RouteMode::Fastest, RouteMode::FewerSignals};
+constexpr bool isDriving(RouteMode mode) { return mode != RouteMode::General; }
+algorithms::roadmodel::Profile routeProfile(RouteMode mode);
 QString routeModeName(RouteMode mode);
+QString routeModeTitle(RouteMode mode);                       // of a route planned in this mode: “时间最短”, “一般路线”
+// "general" / "driving" / "fastest" / "fewerSignals": preference, history and server API.
+QString routeModeKey(RouteMode mode);
+RouteMode routeModeFromKey(const QString& key);               // unknown or empty: General
 // Route algorithms offered on the map menu; same routes, different speed and
 // memory (DEC-20261222-1-route-selector-01). Keys are stored as preference.
 using RouteAlgorithm = algorithms::roadmodel::Algorithm;

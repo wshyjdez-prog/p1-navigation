@@ -96,6 +96,48 @@ class NavigatorTest {
         assertEquals("您已到达目的地，本次导航结束", p.mouth.said.last())
     }
 
+    @Test fun routeModes() = phone { p, _ ->
+        p.plan(cross(1, 1), cross(8, 12))
+        assertEquals(RouteModes.SHORTEST, p.state.route!!.mode)
+        // 选中的先显示，其他模式随后补齐；换过去时不再请求服务器。
+        waitFor("比较完四种路线") { p.state.routes.size == 4 && !p.state.comparing }
+        assertEquals(RouteModes.titles.keys, p.state.routes.keys)
+        assertTrue(p.state.routes.all { (mode, route) -> route.mode == mode })
+        assertTrue(p.state.routes[RouteModes.FASTEST]!!.estimatedSeconds!! <= p.state.routes[RouteModes.SHORTEST]!!.estimatedSeconds!! + 0.1)
+        p.nav.setRouteMode(RouteModes.FEWER_SIGNALS)
+        assertEquals(RouteModes.FEWER_SIGNALS, p.state.route?.mode)
+        assertFalse(p.state.planning)
+        assertTrue(p.nav.startDrive())
+        waitFor("按换过的路线导航", 20_000) { p.state.drive?.position != null }
+        assertEquals(RouteModes.FEWER_SIGNALS, p.state.route?.mode)
+        p.nav.stopDrive()
+        // 换起终点后，旧的比较结果不再使用。
+        p.nav.swapEnds()
+        assertNull(p.state.route)
+        waitFor("重新规划") { p.state.route != null }
+        assertTrue(p.state.routes.values.all { it.polyline.first() == p.state.route!!.polyline.first() })
+        // 比较到一半就开始导航。
+        assertTrue(p.nav.startDrive())
+        assertFalse(p.state.comparing)
+        p.nav.stopDrive()
+        // 停止后按起终点重新比较，仍然可以换路线。
+        waitFor("停止后重新比较", 20_000) { p.state.routes.size == 4 && !p.state.comparing }
+        // “行车模式”保留已经选好的行车路线。
+        p.say("行车模式")
+        assertEquals(RouteModes.FEWER_SIGNALS, p.store.settings.value.routeMode)
+        p.say("一般模式")
+        assertEquals(RouteModes.GENERAL, p.state.route!!.mode)
+        p.say("行车模式")
+        assertEquals(RouteModes.SHORTEST, p.state.route!!.mode)
+
+        // 旧服务端和没有红绿灯数据的地图。
+        val city = p.state.dataset!!
+        val old = Dataset("old", "旧", tiles = city.tiles)
+        assertEquals(RouteModes.SHORTEST, RouteModes.usable(RouteModes.FEWER_SIGNALS, old))
+        assertEquals(RouteModes.FASTEST, RouteModes.usable(RouteModes.FEWER_SIGNALS, old.copy(routeModes = city.routeModes - RouteModes.FEWER_SIGNALS)))
+        assertEquals(RouteModes.GENERAL, RouteModes.usable(RouteModes.GENERAL, old))
+    }
+
     /** 从说话到换目的地：第一次不用确认，之后要确认；规划和导航按服务端给出的动作执行。 */
     @Test fun voiceJourney() = phone { p, _ ->
         p.nav.setLocationAllowed(true)

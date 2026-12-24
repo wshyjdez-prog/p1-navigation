@@ -282,32 +282,35 @@ private slots:
         QVERIFY(history.first().label.endsWith(QStringLiteral("→ 终点4")));
 
         ui::Theme theme;
-        app::UserPage page(theme, &data);
+        app::FavoritesPage page(theme, &data);
+        app::HistoryPage past(theme, &data);
         auto* favorites = page.findChild<QListWidget*>("favoriteList");
-        auto* list = page.findChild<QListWidget*>("historyList");
+        auto* list = past.findChild<QListWidget*>("historyList");
         QCOMPARE(favorites->count(), 2);
         QCOMPARE(list->count(), 3);
         QVERIFY(!page.findChild<QPushButton*>("favoriteNavigate")->isEnabled());
-        page.findChild<QLineEdit*>("userFilter")->setText(QStringLiteral("公司"));
+        page.findChild<QLineEdit*>("favoriteFilter")->setText(QStringLiteral("公司"));
+        past.findChild<QLineEdit*>("historyFilter")->setText(QStringLiteral("公司"));
         QCOMPARE(favorites->count(), 1);
         QCOMPARE(list->count(), 0);
-        QVERIFY(page.findChild<QLabel*>("historyEmpty")->text().contains(QStringLiteral("公司")));
-        page.findChild<QLineEdit*>("userFilter")->clear();
-        QSignalSpy go(&page, &app::UserPage::navigateToRequested);
+        QVERIFY(past.findChild<QLabel*>("historyEmpty")->text().contains(QStringLiteral("公司")));
+        page.findChild<QLineEdit*>("favoriteFilter")->clear();
+        past.findChild<QLineEdit*>("historyFilter")->clear();
+        QSignalSpy go(&page, &app::FavoritesPage::navigateToRequested);
         favorites->setCurrentRow(0);
         QVERIFY(page.findChild<QPushButton*>("favoriteNavigate")->isEnabled());
         QTest::mouseClick(page.findChild<QPushButton*>("favoriteNavigate"), Qt::LeftButton);
         QCOMPARE(go.count(), 1);
-        QSignalSpy again(&page, &app::UserPage::routeAgainRequested);
+        QSignalSpy again(&past, &app::HistoryPage::routeAgainRequested);
         list->setCurrentRow(0);
-        QTest::mouseClick(page.findChild<QPushButton*>("historyRouteAgain"), Qt::LeftButton);
+        QTest::mouseClick(past.findChild<QPushButton*>("historyRouteAgain"), Qt::LeftButton);
         QCOMPARE(again.count(), 1);
         QCOMPARE(again[0][3].toString(), QStringLiteral("终点4"));
-        QTest::mouseClick(page.findChild<QPushButton*>("historyRemove"), Qt::LeftButton);
+        QTest::mouseClick(past.findChild<QPushButton*>("historyRemove"), Qt::LeftButton);
         QCOMPARE(list->count(), 2);
         QVERIFY(data.clearHistory());
         QCOMPARE(list->count(), 0);
-        QVERIFY(!page.findChild<QPushButton*>("historyClear")->isEnabled());
+        QVERIFY(!past.findChild<QPushButton*>("historyClear")->isEnabled());
 
         // 收藏增删：单条 SQLite 事务在 GUI 线程执行，记录耗时供文档引用（非性能门槛）。
         QElapsedTimer t;
@@ -360,7 +363,7 @@ private slots:
             const qint64 office = window.userData()->addFavorite(QStringLiteral("公司"), QPointF(114.307, 30.593));
             QVERIFY(office > 0);
             flow->setEndpoint(true, QPointF(114.305, 30.593));
-            auto* page = window.findChild<app::UserPage*>("userPage");
+            auto* page = window.findChild<app::FavoritesPage*>("favoritesPage");
             QVERIFY(page);
             auto* favorites = page->findChild<QListWidget*>("favoriteList");
             QTRY_COMPARE(favorites->count(), 2);

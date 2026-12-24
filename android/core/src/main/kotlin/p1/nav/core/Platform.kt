@@ -49,7 +49,8 @@ data class Settings(
     val datasetId: String? = null,
     val dark: Boolean = false,
     val guidance: Boolean = true,
-    val driving: Boolean = true,
+    /** 见 [RouteModes]。 */
+    val routeMode: String = RouteModes.SHORTEST,
     /** 导航时用模拟行驶代替真实定位。 */
     val simulate: Boolean = false,
     val favorites: List<Favorite> = emptyList(),

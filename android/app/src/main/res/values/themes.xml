@@ -3,6 +3,6 @@
     <style name="Theme.P1" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/window</item>
     </style>
-    <color name="window">#EDE7F0</color>
-    <color name="brand">#4335BC</color>
+    <color name="window">#EAF0F6</color>
+    <color name="brand">#12304C</color>
 </resources>

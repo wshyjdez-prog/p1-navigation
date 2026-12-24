@@ -1,0 +1,2 @@
+QINFO  : OnlineNavigationTests::realWindow3d(hubei) 湖北 ：3D 建筑 2264 栋，倾斜后 3066 毫秒内载入完；导航 45 秒，平均每秒 31.3 帧；车道面板 没有出现（这一段没有标注） ；内存峰值：客户端 798 MB，服务端 298 MB
+QINFO  : OnlineNavigationTests::realWindow3d(singapore) 新加坡 ：3D 建筑 14164 栋，倾斜后 1525 毫秒内载入完；导航 15 秒，平均每秒 27.6 帧；车道面板 出现过 ；内存峰值：客户端 896 MB，服务端 398 MB

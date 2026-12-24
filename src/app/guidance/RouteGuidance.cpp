@@ -1,5 +1,6 @@
 #include "app/guidance/RouteGuidance.h"
 
+#include "app/DrivingCosts.h"
 #include "app/NavigationWorkflow.h"
 
 #include <boost/geometry.hpp>
@@ -81,10 +82,11 @@ struct Context {
     QVector<double> vertexM;
     QVector<std::optional<quint32>> nodes; // per vertex
     QVector<int> segmentWay;               // per segment, -1 unknown
+    QVector<bool> segmentForward;          // per segment: driven in the direction the way was drawn
     QHash<quint32, bool> carCache;
 
     bool usable(quint32 way) {
-        if (mode != RouteMode::Driving) return true;
+        if (!isDriving(mode)) return true;
         auto it = carCache.find(way);
         if (it == carCache.end()) it = carCache.insert(way, carAllowed(*network->roads, way));
         return *it;
@@ -115,6 +117,7 @@ void annotate(Context& c, RouteGuidance& g) {
     const int n = int(c.points.size());
     c.nodes.fill(std::nullopt, n);
     c.segmentWay.fill(-1, n - 1);
+    c.segmentForward.fill(true, n - 1);
     g.segments = n - 1;
     if (!c.network || !c.network->roads || !c.network->model) return;
     const auto& roads = *c.network->roads;
@@ -127,26 +130,40 @@ void annotate(Context& c, RouteGuidance& g) {
         if (!node) node = c.network->model->snap(at, Profile::General, false, kNodeSnapM);
         if (node) c.nodes[i] = quint32(*node);
     }
-    auto edgeWay = [&](quint32 from, quint32 to) -> int {
+    auto edgeWay = [&](quint32 from, quint32 to, bool* forward) -> int {
         const quint32 first = roads.outgoingEdgeFirst(from), count = roads.outgoingEdgeCount(from);
         for (quint32 k = 0; k < count; ++k) {
             const auto& e = roads.edgeAt(first + k);
-            if (e.to == to) return int(e.way);
+            if (e.to != to) continue;
+            const auto at = qsizetype(roads.wayAt(e.way).refFirst) + e.segment;
+            *forward = at < roads.wayNodePool().size() && roads.wayNodePool()[at] == from;
+            return int(e.way);
         }
         return -1;
     };
     for (int i = 0; i + 1 < n; ++i) {
         if (!c.nodes[i] || !c.nodes[i + 1]) continue;
-        int way = edgeWay(*c.nodes[i], *c.nodes[i + 1]);
-        if (way < 0) way = edgeWay(*c.nodes[i + 1], *c.nodes[i]);
+        bool forward = true;
+        int way = edgeWay(*c.nodes[i], *c.nodes[i + 1], &forward);
+        if (way < 0) { way = edgeWay(*c.nodes[i + 1], *c.nodes[i], &forward); forward = !forward; }
         c.segmentWay[i] = way;
+        c.segmentForward[i] = forward;
     }
     g.annotatedSegments = int(std::count_if(c.segmentWay.cbegin(), c.segmentWay.cend(), [](int w) { return w >= 0; }));
     // Partial segments (non-node ends) belong to the neighbouring road.
     for (int i = 1; i < c.segmentWay.size(); ++i)
-        if (c.segmentWay[i] < 0) c.segmentWay[i] = c.segmentWay[i - 1];
+        if (c.segmentWay[i] < 0) { c.segmentWay[i] = c.segmentWay[i - 1]; c.segmentForward[i] = c.segmentForward[i - 1]; }
     for (int i = c.segmentWay.size() - 2; i >= 0; --i)
-        if (c.segmentWay[i] < 0) c.segmentWay[i] = c.segmentWay[i + 1];
+        if (c.segmentWay[i] < 0) { c.segmentWay[i] = c.segmentWay[i + 1]; c.segmentForward[i] = c.segmentForward[i + 1]; }
+}
+
+void travelTime(const Context& c, RouteGuidance& g) {
+    if (!isDriving(c.mode) || !g.annotatedSegments) return;
+    g.vertexS.reserve(c.vertexM.size());
+    g.vertexS.append(0.0);
+    for (int i = 0; i < c.segmentWay.size(); ++i)
+        g.vertexS.append(g.vertexS.back() + (c.vertexM[i + 1] - c.vertexM[i]) * 3.6 /
+                                                drivingSpeedKmh(c.network->roads->wayAt(quint32(c.segmentWay[i])).attributes));
 }
 
 void speedLimits(const Context& c, RouteGuidance& g) {
@@ -161,6 +178,28 @@ void speedLimits(const Context& c, RouteGuidance& g) {
             continue;
         }
         g.speedLimits.append({c.vertexM[i], c.vertexM[i + 1], kmh, c.wayName(i)});
+    }
+}
+
+void roadSpans(const Context& c, RouteGuidance& g) {
+    if (!c.network || !c.network->roads) return;
+    const auto& roads = *c.network->roads;
+    for (int i = 0; i < c.segmentWay.size(); ++i) {
+        if (c.segmentWay[i] < 0) continue;
+        const auto way = quint32(c.segmentWay[i]);
+        const auto& attributes = roads.wayAt(way).attributes;
+        RoadSpan span{c.vertexM[i], c.vertexM[i + 1], c.wayName(i), attributes.lanes, {}};
+        auto turns = roads.wayTag(way, c.segmentForward[i] ? u"turn:lanes:forward" : u"turn:lanes:backward");
+        if (!turns && attributes.isOneway()) turns = roads.wayTag(way, u"turn:lanes");
+        if (turns && !turns->isEmpty()) span.turnLanes = turns->split('|');
+        if (!g.roads.isEmpty()) {
+            auto& last = g.roads.back();
+            if (std::abs(last.toM - span.fromM) < 1e-6 && last.name == span.name && last.lanes == span.lanes && last.turnLanes == span.turnLanes) {
+                last.toM = span.toM;
+                continue;
+            }
+        }
+        g.roads.append(span);
     }
 }
 
@@ -264,6 +303,37 @@ QString maneuverAction(GuidanceKind kind) {
     }
 }
 
+bool laneServes(const QString& lane, GuidanceKind kind) {
+    const auto turns = lane.split(';');
+    auto any = [&](std::initializer_list<const char*> names) {
+        return std::any_of(names.begin(), names.end(), [&](const char* name) { return turns.contains(QLatin1String(name)); });
+    };
+    switch (kind) {
+    case GuidanceKind::TurnLeft: case GuidanceKind::SharpLeft: return any({"left", "sharp_left", "slight_left"});
+    case GuidanceKind::TurnRight: case GuidanceKind::SharpRight: return any({"right", "sharp_right", "slight_right"});
+    case GuidanceKind::SlightLeft: case GuidanceKind::KeepLeft: return any({"slight_left", "left", "merge_to_left"});
+    case GuidanceKind::SlightRight: case GuidanceKind::KeepRight: return any({"slight_right", "right", "merge_to_right"});
+    case GuidanceKind::UTurn: return any({"reverse"});
+    case GuidanceKind::ContinueStraight: case GuidanceKind::Depart: return any({"through", "none", ""});
+    default: return false;
+    }
+}
+
+const RoadSpan* roadAt(const RouteGuidance& g, double along) {
+    const auto it = std::find_if(g.roads.cbegin(), g.roads.cend(), [along](const RoadSpan& r) { return along < r.toM; });
+    if (it == g.roads.cend()) return g.roads.isEmpty() ? nullptr : &g.roads.back();
+    return &*it;
+}
+
+std::optional<double> remainingSeconds(const RouteGuidance& g, double along) {
+    if (g.vertexS.size() < 2 || g.vertexS.size() != g.vertexM.size()) return std::nullopt;
+    along = std::clamp(along, 0.0, g.totalM);
+    const int next = std::clamp(int(std::upper_bound(g.vertexM.cbegin(), g.vertexM.cend(), along) - g.vertexM.cbegin()), 1, int(g.vertexM.size()) - 1);
+    const double metres = g.vertexM[next] - g.vertexM[next - 1];
+    const double within = metres > 0 ? (g.vertexM[next] - along) / metres : 0.0;
+    return g.vertexS.back() - g.vertexS[next] + std::clamp(within, 0.0, 1.0) * (g.vertexS[next] - g.vertexS[next - 1]);
+}
+
 namespace {
 bool prepare(Context& c, const RoadNetwork* network, const QVector<QPointF>& route, RouteMode mode) {
     c.network = network;
@@ -295,7 +365,9 @@ RouteGuidance buildRouteGuidance(const RoadNetwork* network, const QVector<QPoin
     g.vertexM = c.vertexM;
     g.totalM = c.vertexM.back();
     annotate(c, g);
+    travelTime(c, g);
     speedLimits(c, g);
+    roadSpans(c, g);
     topologyManeuvers(c, g);
     g.elapsedMs = clock.nsecsElapsed() / 1e6;
     return g;

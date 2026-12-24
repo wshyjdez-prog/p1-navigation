@@ -1,0 +1,86 @@
+#include "Trial.h"
+
+#include "app/TurnRestrictions.h"
+#include "app/RoutingProfile.h"
+
+#include <algorithm>
+#include <unordered_map>
+
+namespace trial {
+namespace rm = p1::algorithms::roadmodel;
+
+TurnNetwork turnNetwork(const p1::app::RoadNetwork& network) {
+    TurnNetwork t;
+    t.network = &network;
+    t.costs = p1::app::drivingCosts(*network.roads, network.graph());
+    const auto& g = network.graph();
+    const auto& roads = *network.roads;
+    std::unordered_map<std::uint64_t, std::uint32_t> index;
+    for (std::uint32_t e = 0; e < g.edges.size(); ++e) {
+        t.from.push_back(std::uint32_t(g.edges[e].from.value - 1));
+        t.to.push_back(std::uint32_t(g.edges[e].to.value - 1));
+        t.lengthM.push_back(g.edges[e].length_m);
+        t.car.push_back(p1::app::carAllowed(roads, roads.edgeAt(quint32(g.edges[e].id.value - 1)).way));
+        index.emplace(g.edges[e].id.value, e);
+    }
+    const auto rules = p1::app::drivingRules(roads, [&](quint32 way) { return p1::app::carAllowed(roads, way); });
+    for (const auto& b : rules.bans) {
+        const auto in = index.find(b.from.value), out = index.find(b.to.value);
+        if (in != index.end() && out != index.end() && t.car[in->second] && t.car[out->second]) t.bans.push_back({in->second, out->second});
+    }
+    std::sort(t.bans.begin(), t.bans.end());
+    t.blocked.assign(g.nodes.size(), 0);
+    for (const auto v : rules.blockedNodes) t.blocked[v] = 1;
+    t.ofEdge.assign(g.edges.size(), -1);
+    t.start.assign(g.nodes.size(), -1);
+    t.goal.assign(g.nodes.size(), -1);
+    for (std::uint32_t e = 0; e < g.edges.size(); ++e) {
+        if (!t.car[e]) continue;
+        t.ofEdge[e] = t.size++;
+        if (t.start[t.from[e]] < 0) t.start[t.from[e]] = t.size++;
+        if (t.goal[t.to[e]] < 0) t.goal[t.to[e]] = t.size++;
+    }
+    return t;
+}
+
+route_cpp17::RoadGraph TurnNetwork::graph(const std::function<double(std::uint32_t)>& weight) const {
+    route_cpp17::RoadGraph g;
+    g.outgoing.resize(std::size_t(size));
+    std::vector<std::vector<std::uint32_t>> out(blocked.size());
+    for (std::uint32_t e = 0; e < from.size(); ++e)
+        if (car[e]) out[from[e]].push_back(e);
+    for (std::uint32_t e = 0; e < from.size(); ++e) {
+        if (!car[e]) continue;
+        const auto arc = [&](int source, std::uint32_t onto) { g.outgoing[std::size_t(source)].push_back({ofEdge[onto], weight(onto), std::int64_t(onto)}); };
+        arc(start[from[e]], e);
+        g.outgoing[std::size_t(ofEdge[e])].push_back({goal[to[e]], 0.0, -1});
+        if (blocked[to[e]]) continue;
+        bool onward = false;
+        for (int reversal = 0; reversal < 2 && !onward; ++reversal)
+            for (const auto next : out[to[e]]) {
+                if ((to[next] == from[e]) != (reversal == 1) || std::binary_search(bans.begin(), bans.end(), std::pair{e, next})) continue;
+                onward = true;
+                arc(ofEdge[e], next);
+                if (reversal) break;
+            }
+    }
+    return g;
+}
+
+double TurnNetwork::seconds(const std::vector<std::uint32_t>& edges) const {
+    double sum = 0;
+    for (const auto e : edges) sum += costs.seconds[e];
+    return sum;
+}
+double TurnNetwork::metres(const std::vector<std::uint32_t>& edges) const {
+    double sum = 0;
+    for (const auto e : edges) sum += lengthM[e];
+    return sum;
+}
+int TurnNetwork::lights(const std::vector<std::uint32_t>& edges) const {
+    int sum = 0;
+    for (const auto e : edges) sum += costs.entersSignal[e];
+    return sum;
+}
+
+}  // namespace trial

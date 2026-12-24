@@ -33,6 +33,8 @@ add_library(p1_navigation_core STATIC
     src/app/MapDataSource.h
     src/app/RoutePlanning.cpp
     src/app/RoutePlanning.h
+    src/app/DrivingCosts.cpp
+    src/app/DrivingCosts.h
     src/app/NavigationRun.cpp
     src/app/NavigationRun.h
     src/app/NavigationWorkflow.cpp
@@ -53,7 +55,7 @@ add_library(p1_navigation_core STATIC
 target_link_libraries(p1_navigation_core
     PUBLIC p1_data_import p1_map_tiles p1_voice_commands p1_algorithms_astar p1_algorithms_roadmodel p1_algorithms_fmm Boost::headers Qt6::Core
     PRIVATE p1_navigation p1_geo_projector Qt6::Concurrent)
-# 底图瓦片：绘制、文字标注、配色与磁盘缓存。绘制文字需要 QGuiApplication。
+# 底图瓦片：绘制、文字标注、配色、3D 建筑索引与磁盘缓存。绘制文字需要 QGuiApplication。
 add_library(p1_map_tiles STATIC
     src/ui/common/MapColors.cpp
     src/ui/common/MapColors.h
@@ -61,7 +63,11 @@ add_library(p1_map_tiles STATIC
     src/ui/common/MapFont.h
     src/ui/map/AreaLabels.cpp
     src/ui/map/AreaLabels.h
+    src/ui/map/BuildingIndex.cpp
+    src/ui/map/BuildingIndex.h
     src/ui/map/MapFrame.h
+    src/ui/map/MapVectorTile.cpp
+    src/ui/map/MapVectorTile.h
     src/ui/map/RoadStyle.h
     src/ui/map/SceneLabels.cpp
     src/ui/map/SceneLabels.h
@@ -70,7 +76,9 @@ add_library(p1_map_tiles STATIC
     src/ui/map/TileSource.h
     src/ui/map/TilePyramid.cpp
     src/ui/map/TilePyramid.h)
-target_link_libraries(p1_map_tiles PUBLIC p1_data_import Qt6::Gui PRIVATE SQLite::SQLite3 Qt6::Concurrent)
+target_link_libraries(p1_map_tiles PUBLIC p1_data_import Qt6::Gui PRIVATE p1_protocol SQLite::SQLite3 Qt6::Concurrent)
+# 3D 建筑高度（武汉、新加坡），由 tools/building-heights 生成，随应用分发；桌面程序和服务端都会用到。
+target_compile_definitions(p1_map_tiles PRIVATE "P1_BUILDING_HEIGHTS_SOURCE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/resources/building-heights\"")
 # 文字指令解析、播报文字与地点查找；不依赖语音引擎。
 add_library(p1_voice_commands STATIC
     src/app/voice/VoiceCommands.cpp
@@ -84,6 +92,7 @@ target_link_libraries(p1_voice_commands PUBLIC p1_data_import p1_protocol Qt6::C
 add_library(p1_protocol STATIC src/protocol/Protocol.cpp src/protocol/Protocol.h
     src/protocol/JsonFields.h src/protocol/MapProtocol.cpp src/protocol/MapProtocol.h
     src/protocol/NavigationProtocol.cpp src/protocol/NavigationProtocol.h
+    src/protocol/VectorTile.cpp src/protocol/VectorTile.h
     src/protocol/VoiceProtocol.cpp src/protocol/VoiceProtocol.h)
 target_link_libraries(p1_protocol PUBLIC Qt6::Core)
 # 客户端访问服务端：离线地图下载与在线地图。
@@ -98,9 +107,17 @@ foreach(core_target p1_navigation_core p1_map_tiles p1_voice_commands p1_protoco
         "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
 endforeach()
 
-add_library(p1_ui_common STATIC
+qt_add_resources(P1_UI_RESOURCES resources/ui/ui.qrc)
+add_library(p1_ui_common STATIC ${P1_UI_RESOURCES}
     src/ui/common/Theme.cpp
-    src/ui/common/Components.cpp)
+    src/ui/common/Icons.cpp
+    src/ui/common/Icons.h
+    src/ui/common/NavBar.cpp
+    src/ui/common/NavBar.h
+    src/ui/common/Panel.cpp
+    src/ui/common/Panel.h
+    src/ui/common/Components.cpp
+    src/ui/common/Components.h)
 target_include_directories(p1_ui_common PUBLIC src include)
 target_link_libraries(p1_ui_common PUBLIC p1_map_tiles Qt6::Widgets)
 add_subdirectory(src/app)
@@ -123,6 +140,10 @@ add_library(p1_ui STATIC
     src/ui/map/MapDemoWidget.h
     src/ui/map/MapPage.cpp
     src/ui/map/MapView.cpp
+    src/ui/map/MapOverlays.cpp
+    src/ui/map/MapOverlays.h
+    src/ui/map/MapPainting.cpp
+    src/ui/map/MapPainting.h
     src/ui/map/RouteSplit.cpp
     src/ui/map/RouteSplit.h
     src/ui/map/MapGlLayer.h
@@ -156,8 +177,6 @@ if(TARGET p1_pal_location)
     target_link_libraries(p1_ui PUBLIC p1_pal_location)
     target_compile_definitions(p1_ui PUBLIC P1_GEOCLUE2_AVAILABLE=1)
 endif()
-# 3D 建筑高度（武汉、新加坡），由 tools/building-heights 生成，随应用分发。
-target_compile_definitions(p1_ui PRIVATE "P1_BUILDING_HEIGHTS_SOURCE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/resources/building-heights\"")
 target_compile_options(p1_ui PRIVATE
     "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"
     "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
@@ -287,7 +306,7 @@ if(BUILD_TESTING)
         set_tests_properties(online-maps PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 240)
         # 1 号：在线导航会话：偏航、重算、到达、断线重连、多会话隔离、停止与清理。
         qt_add_executable(p1-online-navigation-tests tests/OnlineNavigationTests.cpp)
-        target_link_libraries(p1-online-navigation-tests PRIVATE p1_ui p1_server Qt6::Network Qt6::Test)
+        target_link_libraries(p1-online-navigation-tests PRIVATE p1_ui p1_server Qt6::Network Qt6::OpenGLWidgets Qt6::Test)
         target_compile_definitions(p1-online-navigation-tests PRIVATE P1_MAP_SERVER="$<TARGET_FILE:p1-map-server>")
         add_dependencies(p1-online-navigation-tests p1-map-server)
         add_test(NAME online-navigation COMMAND p1-online-navigation-tests)
@@ -302,7 +321,7 @@ if(BUILD_TESTING)
         set_tests_properties(online-voice PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 240)
     endif()
     qt_add_executable(p1-business-tests tests/BusinessTests.cpp)
-    target_link_libraries(p1-business-tests PRIVATE p1_ui Qt6::Test)
+    target_link_libraries(p1-business-tests PRIVATE p1_ui Qt6::OpenGLWidgets Qt6::Test)
     if(P1_FMM_BACKEND_DIR)
         target_compile_definitions(p1-business-tests PRIVATE P1_FMM_BACKEND_DIR_CONFIGURED=1)
     endif()
@@ -327,7 +346,7 @@ if(BUILD_TESTING)
     endif()
     if(UNIX AND P1_FMM_EXECUTABLE AND EXISTS "${P1_UBODT_EXECUTABLE}")
         add_test(NAME member3-live-fmm COMMAND p1-live-navigation-tests replayWindowAndGap
-            deviationAndReroute rerouteStartsOnCurrentEdge reroutePublishesCurrentMatchBeforeRequest unreachableCooldown recoverBackends stopWithWorkInFlight missingBackendRecovers)
+            deviationAndReroute rerouteStartsOnCurrentEdge rerouteKeepsTheRouteMode reroutePublishesCurrentMatchBeforeRequest unreachableCooldown recoverBackends stopWithWorkInFlight missingBackendRecovers)
         add_test(NAME member3-live-fix-regressions COMMAND p1-live-navigation-tests
             gapAndStaleRegression missingDbfRegression movingCandidate incomingEdgeRemainsOnRoute
             cancelledRerouteRetainsPhysicalSlot
@@ -346,6 +365,9 @@ if(BUILD_TESTING)
     qt_add_executable(p1-guidance-tests tests/GuidanceTests.cpp tests/GuidanceScenarios.h)
     target_link_libraries(p1-guidance-tests PRIVATE p1_ui Qt6::Test)
     add_test(NAME navigation-guidance COMMAND p1-guidance-tests)
+    qt_add_executable(p1-driving-costs-tests tests/DrivingCostsTests.cpp)
+    target_link_libraries(p1-driving-costs-tests PRIVATE p1_navigation_core Qt6::Test)
+    add_test(NAME driving-costs COMMAND p1-driving-costs-tests)
     qt_add_executable(p1-navigation-sim-tests tests/NavigationSimulationTests.cpp)
     target_link_libraries(p1-navigation-sim-tests PRIVATE p1_ui p1_navigation Qt6::Test)
     add_test(NAME navigation-simulation COMMAND p1-navigation-sim-tests)

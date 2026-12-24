@@ -1,0 +1,54 @@
+#pragma once
+// 试验（DEC-20261224-1-route-options-01）：两种组合共用的输入、输出和转向图。
+// 不进入正式程序；最终选定后，选中的组合接入 RouteKernel，本目录删除。
+#include "algorithms/external/xingdao/algorithms.hpp"
+#include "app/DrivingCosts.h"
+#include "app/NavigationWorkflow.h"
+
+#include <atomic>
+#include <functional>
+#include <memory>
+#include <vector>
+
+namespace trial {
+
+// 与正式程序 RouteKernel.cpp 的 turnGraph 相同：每条机动车边是一个节点，只有允许的转向才有弧，
+// 只在断头路掉头。这里额外允许指定每条边的代价。
+struct TurnNetwork {
+    const p1::app::RoadNetwork* network{};
+    p1::app::DrivingCosts costs;
+    std::vector<double> lengthM;
+    std::vector<std::uint32_t> from, to;  // 每条边的两端节点
+    std::vector<std::uint8_t> car, blocked;
+    std::vector<int> ofEdge, start, goal;  // 边、起点、终点在图中的节点号，-1 表示没有
+    int size = 0;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> bans;  // 已排序
+    route_cpp17::RoadGraph graph(const std::function<double(std::uint32_t)>& weight) const;
+    double seconds(const std::vector<std::uint32_t>& edges) const;
+    int lights(const std::vector<std::uint32_t>& edges) const;
+    double metres(const std::vector<std::uint32_t>& edges) const;
+};
+TurnNetwork turnNetwork(const p1::app::RoadNetwork& network);
+
+struct Route {
+    bool reached = false;
+    std::vector<std::uint32_t> edges;
+    double seconds = 0;
+    int lights = 0;
+};
+// 两种组合的共同契约。a、b 是转向图中的节点号；查询可在多个线程同时进行。
+class Options {
+public:
+    virtual ~Options() = default;
+    virtual Route fastest(int a, int b) const = 0;
+    virtual Route fewerSignals(int a, int b) const = 0;
+};
+using Cancel = std::function<void()>;  // 取消时抛出异常
+struct AParameters { double signalSeconds = 30; };
+struct CParameters { double maxStretch = 1.25, maxShared = 0.95; int maxChecked = 200; };
+std::unique_ptr<Options> prepareA(const TurnNetwork& network, const AParameters& parameters, const Cancel& cancel = {});
+std::unique_ptr<Options> prepareC(const TurnNetwork& network, const CParameters& parameters, const Cancel& cancel = {});
+struct CStatistics { std::atomic<long> queries{0}, candidates{0}, unpacked{0}, loops{0}, similar{0}; };
+CStatistics& statisticsC();
+
+}  // namespace trial

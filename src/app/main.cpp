@@ -103,9 +103,10 @@ int main(int argc, char* argv[]) {
         // 每步：切换页面/主题 → 等布局与样式稳定 → 截图；语音页按需启动服务，留出加载识别模型的时间。
         struct Shot { int delayMs; std::function<void()> prepare; QString name; };
         auto shots = std::make_shared<std::vector<Shot>>(std::vector<Shot>{
-            {400, [] {}, "import-light"},
+            {400, [] {}, "map-light"},
+            {400, [&window] { window.setCurrentPage("import"); }, "import-light"},
             {250, [&window] { window.setCurrentPage("components"); }, "components-light"},
-            {400, [&window] { window.setCurrentPage("map"); }, "map-light"},
+            {250, [&window] { window.setCurrentPage("favorites"); }, "favorites-light"},
             {250, [&window] { window.setCurrentPage("history"); }, "history-light"},
             {250, [&window] { window.setCurrentPage("offline"); }, "offline-light"},
             {250, [&window] { window.setCurrentPage("settings"); }, "settings-light"},

@@ -71,6 +71,9 @@ bool datasetFromJson(const QJsonObject& json, contracts::OfflinePackageInfo* inf
 struct DatasetOffer {
     contracts::OfflinePackageInfo package;
     std::optional<TileInfo> tiles;
+    std::optional<VectorTileInfo> vectorTiles;  // 没有时不能显示 3D 建筑
+    // 可以在线规划的路线模式。旧服务端（1.0.0）没有这一项，只支持这两种。
+    QStringList routeModes{QStringLiteral("general"), QStringLiteral("driving")};
 };
 QByteArray datasetsBody(const QVector<DatasetOffer>& datasets);
 // 单个数据集不合法时跳过并写入 problems；整个正文不合法时返回 false。

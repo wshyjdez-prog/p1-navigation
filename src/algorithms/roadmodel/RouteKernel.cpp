@@ -42,6 +42,7 @@ struct SearchGraph {
 
 std::uint32_t origin(const model::DirectedEdge& e) { return static_cast<std::uint32_t>(e.from.value - 1); }
 std::uint32_t target(const model::DirectedEdge& e) { return static_cast<std::uint32_t>(e.to.value - 1); }
+double costOf(const KernelInput& r, std::uint32_t e) { return r.cost ? r.cost(e) : (*r.edges)[e].length_m; }
 
 // General: every road node and edge as it is.
 SearchGraph plainGraph(const KernelInput& r, const Cancellation& c) {
@@ -52,12 +53,12 @@ SearchGraph plainGraph(const KernelInput& r, const Cancellation& c) {
     for (std::uint32_t e = 0; e < r.edges->size(); ++e) {
         if (e % 4096 == 0) check(c);
         const auto& edge = (*r.edges)[e];
-        g.graph.outgoing[origin(edge)].push_back({static_cast<int>(target(edge)), edge.length_m, static_cast<std::int64_t>(e)});
+        g.graph.outgoing[origin(edge)].push_back({static_cast<int>(target(edge)), costOf(r, e), static_cast<std::int64_t>(e)});
     }
     return g;
 }
 
-// Driving: car edge -> graph node, plus one start and one goal node per road node.
+// Cars: car edge -> graph node, plus one start and one goal node per road node.
 SearchGraph turnGraph(const KernelInput& r, const Cancellation& c) {
     SearchGraph g;
     auto& graph = g.graph;
@@ -89,7 +90,7 @@ SearchGraph turnGraph(const KernelInput& r, const Cancellation& c) {
         if (e % 4096 == 0) check(c);
         if (ofEdge[e] == kNone) continue;
         const auto arc = [&](int source, std::uint32_t onto) {
-            graph.outgoing[source].push_back({ofEdge[onto], edges[onto].length_m, static_cast<std::int64_t>(onto)});
+            graph.outgoing[source].push_back({ofEdge[onto], costOf(r, onto), static_cast<std::int64_t>(onto)});
         };
         arc(start[from(e)], e);
         const auto v = to(e);
@@ -110,7 +111,7 @@ SearchGraph turnGraph(const KernelInput& r, const Cancellation& c) {
 SearchGraph searchGraph(const KernelInput& r, const Cancellation& c) {
     if (r.edges->size() + 2 * r.nodes->size() > static_cast<std::size_t>(std::numeric_limits<int>::max()) / 8)
         throw std::runtime_error("路网过大");
-    return r.profile == Profile::Driving ? turnGraph(r, c) : plainGraph(r, c);
+    return carProfile(r.profile) ? turnGraph(r, c) : plainGraph(r, c);
 }
 
 class Kernel : public RouteKernel {

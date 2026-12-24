@@ -20,9 +20,11 @@
 
 #include <QPointF>
 #include <QString>
+#include <QStringList>
 #include <QVector>
 
 #include <cstdint>
+#include <optional>
 
 namespace p1::app {
 struct RoadNetwork;
@@ -45,10 +47,23 @@ struct SpeedLimitSpan {
     QString roadName;
 };
 
+// 路线经过的一段道路，供界面显示当前道路名与车道；相邻且内容相同的段合并。
+struct RoadSpan {
+    double fromM = 0.0;
+    double toM = 0.0;
+    QString name;           // 未标注为空
+    int lanes = 0;          // 整条道路的车道数（OSM lanes）；0 = 未标注
+    // 行驶方向上从左到右每条车道允许的方向（OSM turn:lanes，如 "left"、"through;right"）；
+    // 空串表示该车道没有标线，整个列表为空表示这段路没有车道数据。
+    QStringList turnLanes;
+};
+
 struct RouteGuidance {
     QVector<Maneuver> maneuvers;
     QVector<SpeedLimitSpan> speedLimits;
+    QVector<RoadSpan> roads;
     QVector<double> vertexM;  // cumulative route distance per vertex
+    QVector<double> vertexS;  // estimated driving time to each vertex (s), without stops; empty in General mode or without roads
     double totalM = 0.0;
     int segments = 0;          // route segments
     int annotatedSegments = 0; // segments mapped to a road (way)
@@ -57,13 +72,19 @@ struct RouteGuidance {
 };
 
 // Empty guidance for fewer than two valid points. network may be null (no roads:
-// no names, no speed limits, no junctions). In Driving mode only
+// no names, no speed limits, no junctions). In the driving modes only
 // car-accessible roads count towards a junction (footways do not make one).
 RouteGuidance buildRouteGuidance(const RoadNetwork* network, const QVector<QPointF>& route,
                                  RouteMode mode);
 
+// 从 along 处到终点的估算行车时间（秒）；没有估算时为空。
+std::optional<double> remainingSeconds(const RouteGuidance& guidance, double along);
 contracts::GuidanceKind classifyTurn(double turnDeg);
 // “左转”“稍向右转”……；直行/未知为空。
 QString maneuverAction(contracts::GuidanceKind kind);
+// 某条车道（RoadSpan::turnLanes 的一项）能否完成这个动作。
+bool laneServes(const QString& lane, contracts::GuidanceKind kind);
+// along 处所在的道路；没有数据时为空指针。
+const RoadSpan* roadAt(const RouteGuidance& guidance, double along);
 
 } // namespace p1::app::guidance

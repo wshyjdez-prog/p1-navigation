@@ -85,7 +85,7 @@ VoiceSituation MainWindow::voiceSituation() const {
     s.navigating = callBool(map_, "navigationActive");
     s.paused = callBool(map_, "navigationPaused");
     QMetaObject::invokeMethod(map_, "navigationHandle", Q_RETURN_ARG(QString, s.navigationHandle));
-    s.driving = workflow_->routeMode() == RouteMode::Driving;
+    s.driving = isDriving(workflow_->routeMode());
     s.position = callPoint(map_, "currentPosition");
     s.start = workflow_->startPoint();
     s.destination = workflow_->endPoint();
@@ -191,16 +191,16 @@ void MainWindow::performVoiceActions(const protocol::VoiceReply& reply, bool con
         case VoiceActionType::SetStart:
             if (!at) break;
             workflow_->setEndpoint(true, at->at);
-            startName_ = std::make_pair(at->at, at->name);
+            nameEndpoint(true, at->at, at->name);
             break;
         case VoiceActionType::SetDestination:
             if (!at) break;
             if (vehicle) {
                 workflow_->setEndpoint(true, *vehicle);
-                startName_ = std::make_pair(*vehicle, QStringLiteral("我的位置"));
+                nameEndpoint(true, *vehicle, QStringLiteral("我的位置"));
             }
             workflow_->setEndpoint(false, at->at);
-            endName_ = std::make_pair(at->at, at->name);
+            nameEndpoint(false, at->at, at->name);
             destination = at->name;
             break;
         case VoiceActionType::PlanRoute: if (!callBool(map_, "planNow")) failed = QStringLiteral("规划路线"); break;

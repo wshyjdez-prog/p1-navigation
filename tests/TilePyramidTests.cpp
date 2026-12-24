@@ -113,18 +113,18 @@ private slots:
   QVERIFY(ui::roadWidthPixels(0,13,resolution(13))>2*ui::roadWidthPixels(4,13,resolution(13)));
   QVERIFY(std::abs(ui::roadWidthPixels(2,18,resolution(18))*resolution(18)-12)<1e-9);
   const int first[]={0,5,8,10,11,12,15,16};for(int c=0;c<=ui::kPathClass;++c)QCOMPARE(ui::roadClassIndex(first[c]),c);
-  // Street levels: one colour for every street, so the width alone must tell
-  // the larger classes apart. A slip road is narrower than its main road.
+  // Street levels: main roads keep their colour, all other streets share one, so
+  // there the width alone must tell the classes apart. A slip road is narrower than its main road.
   for(bool dark:{false,true}){const auto colors=ui::mapColors(dark);
    for(int c=0;c<ui::kRoadClasses;++c){
     QCOMPARE(ui::roadFill(colors,c,14),colors.roadClass[c]);QCOMPARE(ui::roadEdge(colors,c,14),colors.roadClassEdge[c]);
-    for(int z=16;z<=18;++z){QCOMPARE(ui::roadFill(colors,c,z),colors.roadStreet);QCOMPARE(ui::roadEdge(colors,c,z),colors.roadStreetEdge);}}
-   QVERIFY(ui::roadFill(colors,0,15)!=colors.roadClass[0]&&ui::roadFill(colors,0,15)!=colors.roadStreet);
+    const bool main=c<ui::kMainRoadClasses;for(int z=16;z<=18;++z){QCOMPARE(ui::roadFill(colors,c,z),main?colors.roadClass[c]:colors.roadStreet);QCOMPARE(ui::roadEdge(colors,c,z),main?colors.roadClassEdge[c]:colors.roadStreetEdge);}}
+if(dark) QVERIFY(ui::roadFill(colors,5,15)!=colors.roadClass[5]&&ui::roadFill(colors,5,15)!=colors.roadStreet); // light: white on every level
    QCOMPARE(ui::roadFill(colors,ui::kPathClass,17),colors.roadPath);QCOMPARE(ui::roadEdge(colors,ui::kPathClass,17).alpha(),0);}
   for(int z=16;z<=18;++z)for(int c=2;c<=ui::kPathClass;++c)QVERIFY(ui::roadWidthPixels(c-1,z,resolution(z))>=1.14*ui::roadWidthPixels(c,z,resolution(z)));
   for(int z=8;z<=18;++z)QVERIFY(ui::roadWidthPixels(0,z,resolution(z),true)<.7*ui::roadWidthPixels(0,z,resolution(z)));
-  // CIE Lab distance: every pair of classes is told apart at a glance, and the
-  // route stands out from every road it can lie on.
+  // CIE Lab distance: main roads are told apart from each other and from the white
+  // streets, and the route stands out from every road it can lie on.
   auto lab=[](const QColor& color){auto linear=[](double v){return v<=.04045?v/12.92:std::pow((v+.055)/1.055,2.4);};
    const double r=linear(color.redF()),g=linear(color.greenF()),b=linear(color.blueF());auto f=[](double v){return v>.008856?std::cbrt(v):7.787*v+16./116;};
    const double x=f((.4124*r+.3576*g+.1805*b)/.95047),y=f(.2126*r+.7152*g+.0722*b),z=f((.0193*r+.1192*g+.9505*b)/1.08883);
@@ -132,12 +132,12 @@ private slots:
   auto distance=[&](const QColor& a,const QColor& b){const auto p=lab(a),q=lab(b);return std::hypot(p[0]-q[0],p[1]-q[1],p[2]-q[2]);};
   for(bool dark:{false,true}){const auto colors=ui::mapColors(dark);
    for(int c=0;c<ui::kRoadClasses;++c){
-    for(int other=0;other<c;++other)QVERIFY2(distance(colors.roadClass[c],colors.roadClass[other])>=6.5,qPrintable(QString("%1 %2 %3").arg(dark).arg(c).arg(other)));
+    if(c<=ui::kMainRoadClasses) for(int other=0;other<c;++other)QVERIFY2(distance(colors.roadClass[c],colors.roadClass[other])>=6.5,qPrintable(QString("%1 %2 %3").arg(dark).arg(c).arg(other)));
     QVERIFY(distance(colors.roadClass[c],colors.roadClassEdge[c])>=7);
     QVERIFY(distance(colors.roadStreet,colors.route)>=35);QVERIFY(distance(colors.roadStreet,colors.matched)>=35);QVERIFY(distance(colors.roadStreet,colors.roadPath)>=8);
     QVERIFY(distance(colors.roadClass[c],colors.route)>=35);QVERIFY(distance(colors.roadClass[c],colors.matched)>=35);}
    QVERIFY(distance(colors.route,colors.matched)>=35);
-   for(int c=0;c<ui::kRoadClasses;++c)QVERIFY(colors.roadClass[c].hsvSaturation()<40);} // grey family
+   for(int c=0;c<ui::kMainRoadClasses;++c)QVERIFY(colors.roadClass[c].hsvHue()>=30&&colors.roadClass[c].hsvHue()<=55);} // yellow family
  }
  void railwayBandsAgreeEverywhere(){
   const QRectF all(-1e5,-1e5,2e5,2e5);auto dark=[](const QPainterPath& p,QPointF at){for(const auto& line:p.toSubpathPolygons())for(int i=1;i<line.size();++i){
@@ -196,7 +196,7 @@ private slots:
   QVERIFY(count(30.594,colors.rail)<40);QCOMPARE(count(30.592,colors.rail),0);
   bool dashed=false;for(int x=60;x<220;++x)for(int y=row(30.594)-2;y<=row(30.594)+2;++y)dashed|=!near(image.pixelColor(x,y),colors.land);QVERIFY(dashed);
   // On the road (x = 256): the ground line is covered, the bridge is not.
-  auto onRoad=[&](double lat){int n=0;for(int y=row(lat)-3;y<=row(lat)+3;++y)for(int x=254;x<=257;++x)n+=!near(image.pixelColor(x,y),colors.roadStreet);return n;};
+  auto onRoad=[&](double lat){int n=0;for(int y=row(lat)-3;y<=row(lat)+3;++y)for(int x=254;x<=257;++x)n+=!near(image.pixelColor(x,y),colors.roadClass[2]);return n;}; // a primary road keeps its colour
   QCOMPARE(onRoad(30.596),0);QVERIFY(onRoad(30.598)>4);
  }
  void roadNamesFollowTheRoad(){

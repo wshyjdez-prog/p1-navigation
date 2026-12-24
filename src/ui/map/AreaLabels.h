@@ -27,6 +27,8 @@ struct AreaLabel {
     double clearance=0; // priority weight: area clearance / road length (m)
     int minZoom=0;
 };
+// Order in which names are kept when there are too many: roads and large areas matter most.
+bool labelRanksBefore(const AreaLabel& a,const AreaLabel& b);
 constexpr int kRoadLabelMinZoom=15;
 // Same-name labels closer than this (anchor distance) merge into the one
 // with the higher priority, e.g. a street split into many OSM ways.

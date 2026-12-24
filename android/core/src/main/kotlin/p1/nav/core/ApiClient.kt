@@ -62,11 +62,14 @@ class ApiClient(val address: ServerAddress, private val token: String?, base: Ok
 
     suspend fun datasets(): List<Dataset> = get(DatasetList.serializer(), "datasets", timeoutMs = QUICK_MS).datasets
 
-    /** 地图控件用的瓦片网址，其中 {z}/{x}/{y} 由控件替换。 */
-    fun tileTemplate(dataset: Dataset, dark: Boolean): String {
+    /** 地图控件用的瓦片网址，其中 {z}/{x}/{y} 由控件替换。[names] 为 false 时底图不带文字，用于倾斜的地图。 */
+    fun tileTemplate(dataset: Dataset, dark: Boolean, names: Boolean = true): String {
         val size = if (512 in dataset.tiles.sizes) 512 else dataset.tiles.sizes.max()
-        return "${address.api}tiles/${dataset.id}/{z}/{x}/{y}.png?theme=${if (dark) "dark" else "light"}&size=$size&v=${dataset.tiles.revision}"
+        return "${address.api}tiles/${dataset.id}/{z}/{x}/{y}.png?theme=${if (dark) "dark" else "light"}&size=$size${if (names) "" else "&names=false"}&v=${dataset.tiles.revision}"
     }
+
+    /** 3D 建筑和地名；服务端不支持时为 null。 */
+    fun vectorTemplate(dataset: Dataset): String? = dataset.vectorTiles?.let { "${address.api}tiles/${dataset.id}/{z}/{x}/{y}.mvt?v=${it.revision}" }
 
     suspend fun searchPois(datasetId: String, query: String?, category: String?, origin: GeoPoint, limit: Int = 30): PoiPage =
         post(PoiPage.serializer(), "datasets/$datasetId/pois/search", json.encodeToString(PoiQuery(query, category, origin, limit)), 15_000)

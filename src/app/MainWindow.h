@@ -14,15 +14,14 @@
 class QLabel;
 class QPushButton;
 class QStackedWidget;
-class QHBoxLayout;
 class QVBoxLayout;
-class QFrame;
-namespace p1::ui { class Theme; }
+namespace p1::ui { class IconButton; class NavBar; class Theme; class Toast; }
 namespace p1::protocol { struct VoiceReply; }
 namespace p1::app {
+class MapDataSource;
 class NavigationWorkflow;
 class UserDataService;
-class UserPage;
+class FavoritesPage;
 class OfflinePage;
 struct ImportResult;
 class VoiceNavigationBridge;
@@ -69,6 +68,10 @@ public slots:
     // 地图页语音按钮：开始/结束一次语音输入（构建不含语音时为空操作）。
     void toggleMapVoiceControl();
 private slots:
+    // 地图页开始或结束导航：导航时行程条代替底部导航栏。
+    void mapNavigatingChanged(bool navigating);
+    // 地图上选定了有名称的端点（搜索结果），供历史记录使用。
+    void mapEndpointNamed(bool start, QPointF geo, const QString& name);
     // 地图页 locateMeNow(true) 的结果（语音“定位我的位置”）。
     void voiceLocationFound(QPointF geo, bool startSet, bool approximate);
     void voiceLocationFailed(const QString& reason);
@@ -78,11 +81,15 @@ private slots:
     void saveMapGpu(bool on);
 protected:
     void resizeEvent(QResizeEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
 private:
     struct Page { QString title, description; QWidget* widget; };
     QWidget* makeGallery();
     QWidget* makeSettings();
-    QPushButton* addNavigation(const QString& id, const QString& text, const QString& icon, bool enabled);
+    // primary：底部导航栏的入口；其余放在设置页的“数据与工具”里。
+    QPushButton* addNavigation(const QString& id, const QString& text, const QString& icon, bool enabled, bool primary);
+    void nameEndpoint(bool start, QPointF geo, const QString& name);
+    void placeNotice();
     void refreshNavigation();
     void showHelp();
     void applyMapLayout();
@@ -112,17 +119,15 @@ private:
     void closeVoiceQuestion();
     void voiceReply(const QString& text, bool urgent = false);
     ui::Theme& theme_;
-    QFrame* sidebar_;
-    QWidget *header_,*status_;
-    QVBoxLayout* navigation_;
-    QHBoxLayout* shell_;
+    QWidget* header_;
+    QVBoxLayout* content_;  // 页面四周的留白，地图页为 0
+    ui::NavBar* bar_;
+    ui::IconButton* back_;
+    ui::IconButton* themeButton_;
+    ui::Toast* toast_;      // 应用层提示，显示在窗口上缘
     QStackedWidget* pages_;
     QLabel* title_;
     QLabel* description_;
-    QLabel* logo_;
-    QLabel* toolsLabel_;
-    QLabel* sidebarFoot_;
-    QPushButton* themeButton_;
     QMap<QString, Page> registry_;
     struct LazyPage { QString title, description; std::function<QWidget*()> factory; };
     QMap<QString, LazyPage> lazy_;
@@ -136,8 +141,9 @@ private:
     QString voiceHeard_;  // 最近一条指令的识别文字，与回答一起显示在地图上
     UserDataService* userData_ = nullptr;  // 由 main（QApplication）或本窗口持有，存活期不短于窗口
     NavigationWorkflow* workflow_ = nullptr;
+    std::weak_ptr<const MapDataSource> shownMap_;  // 导航栏左侧显示的地图
     QWidget* map_ = nullptr;
-    UserPage* userPage_ = nullptr;
+    FavoritesPage* favorites_ = nullptr;
     QLabel* notice_ = nullptr;
     // 应用层给端点起的名称（收藏/历史/兴趣点）；端点被改到别处后失效。
     std::optional<std::pair<QPointF, QString>> startName_, endName_;
@@ -146,7 +152,9 @@ private:
     bool restoring_ = false;
     QString removedTileCache_;  // 正在删除或替换的数据集的瓦片缓存目录
     QVector<QPair<QString, double>> constructionTrace_;
+    QStringList primary_;   // 底部导航栏里的页面
     bool compact_ = false;
-    bool mapOnly_ = true;
+    bool mapOnly_ = false;
+    bool navigating_ = false;
 };
 }

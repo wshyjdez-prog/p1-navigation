@@ -55,6 +55,9 @@ public:
     // (extent <= 0.01 degrees, else any road), so a 0.2 km+ area around it
     // always contains that road. std::nullopt when the cache has no roads.
     std::optional<QPointF> roadCenter(const std::shared_ptr<std::atomic_bool>& cancelled = {}) const;
+    // Whether traffic lights were kept; false for files imported before 2026-12-24.
+    // True for a newer file of a place without any.
+    bool hasTrafficSignals() const;
     struct RoadLayer { OsmxBounds bounds; QStringList highways; };
     std::shared_ptr<const OsmxDataset> roadsLayered(const QVector<RoadLayer>& layers,
         const std::shared_ptr<std::atomic_bool>& cancelled = {}) const;
@@ -63,6 +66,9 @@ private:
         const std::shared_ptr<std::atomic_bool>& cancelled, bool allowEmpty, int maxNodes, int maxRefs, int maxWays) const;
     QString path_;
 };
+// Whether a node of a road snapshot is a traffic light. Always false for
+// datasets imported before 2026-12-24, which did not keep them.
+bool isTrafficSignal(const OsmxDataset& roads, quint32 node);
 QString defaultImportCacheDirectory();
 // Caches written by the previous raw-OSM importer (schema 1) are not listed;
 // the source file has to be imported again.

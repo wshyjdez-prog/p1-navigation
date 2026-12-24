@@ -46,7 +46,7 @@ struct EntryEdge {
     EdgeId id;
     NodeId from, to;
     MetricPoint fromPoint, toPoint;
-    double roadLength{}, roadCost{}, length{}, prefixDistance{}, prefixRoadDistance{};
+    double roadLength{}, length{}, prefixDistance{}, prefixRoadDistance{};
     std::size_t geometryOffset{};
     qsizetype geographicOffset{};
 };
@@ -99,8 +99,7 @@ bool addIncomingTail(ReplannedRoute& route, const EntryEdge& edge, QPointF point
     }
     const double fraction = remaining / edge.length;
     const double distance = path.total_distance_m + fraction * edge.roadLength;
-    const double cost = path.total_cost_m + fraction * edge.roadCost;
-    if (!std::isfinite(distance) || !std::isfinite(cost)) return false;
+    if (!std::isfinite(distance)) return false;
     // Keep U -> V as the first directed leg; its published geometry starts
     // inside the edge and meets the already present junction V.
     path.nodes.insert(path.nodes.begin(), edge.from);
@@ -108,7 +107,6 @@ bool addIncomingTail(ReplannedRoute& route, const EntryEdge& edge, QPointF point
     path.geometry.insert(path.geometry.begin(), start);
     route.geographic.prepend(matched);
     path.total_distance_m = distance;
-    path.total_cost_m = cost;
     return true;
 }
 
@@ -130,7 +128,7 @@ void describeEntry(ReplannedRoute& result, const GraphData& graph, const RoadNet
         if (found == end && edge.id != trigger) continue;
         if (edge.geometry.size() != 2) return;
         const auto a = edge.geometry.front(), b = edge.geometry.back();
-        const EntryEdge entry{edge.id, edge.from, edge.to, a, b, edge.length_m, edge.cost_m,
+        const EntryEdge entry{edge.id, edge.from, edge.to, a, b, edge.length_m,
                               std::hypot(b.x_m - a.x_m, b.y_m - a.y_m)};
         if (found != end) edges[std::size_t(found - path.edges.begin())] = entry;
         if (edge.id == trigger) triggerEdge = entry;
@@ -193,7 +191,6 @@ algorithms::RoutePath forwardPlan(const RoadNetwork& network, const GraphData& g
     path.edges.insert(path.edges.begin(), it->id);
     path.geometry.insert(path.geometry.begin(), it->geometry.begin(), it->geometry.end());
     path.total_distance_m += it->length_m;
-    path.total_cost_m += it->cost_m;
     return path;
 }
 
@@ -278,7 +275,7 @@ struct NavigationWorkflow::Live {
         network = owner.state_.network;
         destination = *owner.state_.destination;
         mode = owner.state_.routeMode;
-        state.networkVersion = network->version + (mode == RouteMode::Driving ? "/car" : "/general");
+        state.networkVersion = network->version + (isDriving(mode) ? "/car" : "/general");
         setRouteId();
         replayPath = std::move(playback);
         retryClock.invalidate();
@@ -509,7 +506,7 @@ struct NavigationWorkflow::Live {
                     }
                 }
 #endif
-                if (profile == RouteMode::Driving)
+                if (isDriving(profile))
                     result.graph = std::make_shared<const GraphData>(NavigationWorkflow::drivingGraph(*snapshot, token));
                 else result.graph = std::shared_ptr<const GraphData>(snapshot, &snapshot->graph());
                 if (hmm) {
@@ -861,6 +858,7 @@ struct NavigationWorkflow::Live {
         const auto newest = lastFix;
         owner.state_.route = std::move(result.geographic);
         owner.state_.distanceM = result.path.total_distance_m;
+        owner.state_.travelSeconds = owner.state_.signalJunctions = -1; // of the whole planned route, not of what is left
         owner.state_.count = int(result.path.edges.size() - skippedEdges);
         owner.state_.notice = QString::fromStdString(result.path.message);
         owner.state_.routeHandle.clear();
@@ -980,9 +978,11 @@ void NavigationWorkflow::replaceExternalRoute(std::uint64_t session, const QVect
     if (!live.external || !live.state.active || live.state.sessionId != session || route.size() < 2) return;
     state_.route = route;
     state_.distanceM = distanceM;
+    state_.travelSeconds = state_.signalJunctions = -1;
     state_.count = int(route.size()) - 1;
     state_.routeGeometry.reset();
     state_.routeHandle.clear();
+    state_.guidance.reset();
     ++live.state.routeRevision;
     live.setRouteId();
     live.notify("服务器已更换路线");

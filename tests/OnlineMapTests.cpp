@@ -1,6 +1,7 @@
 // 在线地图：底图、搜索、规划与本地逐项比较；断线、恢复、超时、取消和错误说明；桌面窗口全流程。
 // 需要跨进程的部分启动真正的 p1-map-server 程序，其余在测试进程内运行同一个 MapServer。
 #include "OnlineTestSupport.h"
+#include "SmallOsm.h"
 
 #include "app/MainWindow.h"
 #include "app/MapDataSource.h"
@@ -9,17 +10,23 @@
 #include "app/user/OfflinePage.h"
 #include "contracts/ImportedDataset.h"
 #include "data/import/OsmImportParser.h"
+#include "data/import/Sqlite.h"
 #include "protocol/Protocol.h"
+#include "protocol/VectorTile.h"
 #include "remote/HttpPackageSource.h"
 #include "remote/RemoteMap.h"
 #include "server/DatasetPublisher.h"
 #include "server/MapServer.h"
+#include "server/PlannedRoutes.h"
 #include "ui/common/MapFont.h"
 #include "ui/common/Theme.h"
+#include "ui/map/BuildingStore.h"
 #include "ui/map/LocalTiles.h"
+#include "ui/map/MapVectorTile.h"
 #include "ui/map/TilePyramid.h"
 
 #include <QAction>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
@@ -42,13 +49,78 @@ using namespace p1;
 using namespace p1::test;
 
 namespace {
-QByteArray routeJson(const QString& id, QPointF a, QPointF b, bool driving = false) { return protocol::routeQueryBody({id, a, b, driving}); }
+QByteArray routeJson(const QString& id, QPointF a, QPointF b, bool driving = false) { return protocol::routeQueryBody({id, a, b, driving ? "driving" : "general"}); }
 
-struct Planned { bool ok = false; QVector<QPointF> route; double distance = 0; QString error; };
-Planned plan(const app::MapDataSource& map, QPointF a, QPointF b, bool driving, app::RouteAlgorithm algorithm = app::RouteAlgorithm::ContractionHierarchy) {
+// 带高度的建筑：普通、带洞、抬高的裙楼，以及跨过瓦片边界的一栋。没有高度的一栋不显示。
+QByteArray tallCity(int n) {
+    QByteArray nodes, ways;
+    int node = 1000000, way = 100000, relation = 0;
+    QByteArray relations;
+    const auto ring = [&](double lat, double lon, double size, const QByteArray& tags) {
+        const int first = node;
+        for (const auto& [dy, dx] : {std::pair{0., 0.}, {0.1, 1.}, {1., 1.}, {1., 0.}})
+            nodes += "<node id=\"" + QByteArray::number(node++) + "\" lat=\"" + QByteArray::number(lat + dy * size, 'f', 7) + "\" lon=\"" + QByteArray::number(lon + dx * size, 'f', 7) + "\"/>";
+        ways += "<way id=\"" + QByteArray::number(++way) + "\">";
+        for (int i : {0, 1, 2, 3, 0}) ways += "<nd ref=\"" + QByteArray::number(first + i) + "\"/>";
+        ways += tags + "</way>";
+        return way;
+    };
+    const auto tag = [](const char* k, const QByteArray& v) { return QByteArray("<tag k=\"") + k + "\" v=\"" + v + "\"/>"; };
+    for (int i = 0; i < 60; ++i)
+        ring(30.5906 + (i / 10) * 0.0009, 114.3003 + (i % 10) * 0.00105, 0.0003 + (i % 7) * 0.00002, tag("building", "yes") + tag("height", QByteArray::number(6 + i * 2.5)) + (i % 9 == 4 ? tag("min_height", "5") : QByteArray()));
+    const int outer = ring(30.5970, 114.3003, 0.0008, {}), inner = ring(30.5972, 114.3005, 0.0002, {});
+    relations += "<relation id=\"" + QByteArray::number(++relation) + "\"><member type=\"way\" ref=\"" + QByteArray::number(outer) + "\" role=\"outer\"/><member type=\"way\" ref=\"" + QByteArray::number(inner)
+        + "\" role=\"inner\"/>" + tag("type", "multipolygon") + tag("building", "yes") + tag("height", "33.3") + "</relation>";
+    ring(30.5980, 114.3020, 0.0060, tag("building", "yes") + tag("height", "80"));  // 约 600 米见方，伸进几个瓦片
+    ring(30.5990, 114.3100, 0.0004, tag("building", "yes"));
+    return cityOsm(n, nodes).replace("</osm>", ways + relations + "</osm>");
+}
+bool sameMesh(const renderer::BuildingMesh& a, const renderer::BuildingMesh& b) {
+    return a.buildings == b.buildings && a.indices == b.indices && a.vertices.size() == b.vertices.size()
+        && std::memcmp(a.vertices.data(), b.vertices.data(), a.vertices.size() * sizeof(renderer::MeshVertex)) == 0;
+}
+// 一块范围内在线与本地的 3D 建筑（逐字节）和地名；返回第一处不同。
+QString compare3d(const app::MapDataSource& local, const app::MapDataSource& online, const QString& cache, QPointF centre, int radius, int* buildings, int* names) {
+    const auto a = local.openBuildings(cache + "/local"), b = online.openBuildings(cache + "/online");
+    a->prepare(noCancel()); b->prepare(noCancel());
+    const QPoint middle = ui::buildingTileAt(ui::mapProject(centre));
+    for (int dx = -radius; dx <= radius; ++dx) for (int dy = -radius; dy <= radius; ++dy) {
+        const int x = middle.x() + dx, y = middle.y() + dy;
+        const auto here = a->load(x, y, noCancel()), there = b->load(x, y, noCancel());
+        const auto left = renderer::buildMesh(here, false), right = renderer::buildMesh(there, false);
+        if (!sameMesh(left, right)) return QStringLiteral("建筑不同：%1/%2，%3 / %4 栋").arg(x).arg(y).arg(left.buildings).arg(right.buildings);
+        *buildings += left.buildings;
+    }
+    const auto c = local.openTiles(cache + "/local", 1.0), d = online.openTiles(cache + "/online", 1.0);
+    c->prepare(noCancel()); d->prepare(noCancel());
+    const QPointF at = ui::mapProject(centre);
+    int turned = 0;
+    for (int z : {12, 15, 16, 17, 19}) {
+        const double side = 1800 * ui::kTileWorldMetres / std::ldexp(256., z);
+        const QRectF view(at.x() - side / 2, at.y() - side / 3, side, side / 1.5);
+        auto here = c->sceneLabels(view, z, noCancel()), there = d->sceneLabels(view, z, noCancel());
+        // 正好在视野边上的名称，两边的取舍可能不同。
+        const double edge = 2 + side / 1000, tenth = std::max(.3, side / 1800 / 10);  // 不到 0.3 米或十分之一像素
+        for (auto* list : {&here, &there}) list->removeIf([&](const ui::SceneLabel& l) { return !view.adjusted(edge, edge, -edge, -edge).contains(l.label.anchor); });
+        if (here.size() != there.size()) return QStringLiteral("%1 级名称数量 %2 / %3").arg(z).arg(here.size()).arg(there.size());
+        for (int i = 0; i < here.size(); ++i) {
+            const auto &l = here[i].label, &r = there[i].label;
+            if (l.id != r.id || l.name != r.name || l.road != r.road || (!l.road && l.kind != r.kind) || l.minZoom != r.minZoom || l.clearance != r.clearance || QLineF(l.anchor, r.anchor).length() > tenth)
+                return QStringLiteral("%1 级第 %2 个名称不同：%3 / %4").arg(z).arg(i).arg(l.name, r.name);
+            turned += std::abs(ui::roadLabelAngle(here[i].path, l.anchor, l.name, side / 1800) - ui::roadLabelAngle(there[i].path, r.anchor, r.name, side / 1800)) > 1.5;
+            ++*names;
+        }
+    }
+    // 弯曲程度正好在“改为水平”的界限上时，坐标取整可能改变结论。
+    if (turned > *names / 200) return QStringLiteral("%1 个道路名的方向不同").arg(turned);
+    return {};
+}
+
+struct Planned { bool ok = false; QVector<QPointF> route; double distance = 0; QString error; double seconds = -1; int lights = -1; };
+Planned plan(const app::MapDataSource& map, QPointF a, QPointF b, app::RouteMode mode, app::RouteAlgorithm algorithm = app::RouteAlgorithm::ContractionHierarchy) {
     try {
-        const auto r = map.planRoute({a, b, driving ? app::RouteMode::Driving : app::RouteMode::General, algorithm, {}}, noCancel());
-        return {true, r.route, r.distanceM, {}};
+        const auto r = map.planRoute({a, b, mode, algorithm, {}}, noCancel());
+        return {true, r.route, r.distanceM, {}, r.travelSeconds, r.signalJunctions};
     } catch (const std::exception& e) { return {false, {}, 0, QString::fromUtf8(e.what())}; }
 }
 // 接口保留 7 位小数和 0.1 米。
@@ -56,6 +128,7 @@ QString difference(const Planned& local, const Planned& online) {
     if (local.ok != online.ok) return QStringLiteral("一方成功一方失败：%1 / %2").arg(local.error, online.error);
     if (!local.ok) return local.error == online.error ? QString() : QStringLiteral("原因不同：%1 / %2").arg(local.error, online.error);
     if (std::abs(local.distance - online.distance) > 0.051) return QStringLiteral("距离 %1 / %2").arg(local.distance).arg(online.distance);
+    if (std::abs(local.seconds - online.seconds) > 0.051 || local.lights != online.lights) return QStringLiteral("用时或红绿灯 %1 秒 %2 个 / %3 秒 %4 个").arg(local.seconds).arg(local.lights).arg(online.seconds).arg(online.lights);
     if (local.route.size() != online.route.size()) return QStringLiteral("点数 %1 / %2").arg(local.route.size()).arg(online.route.size());
     for (int i = 0; i < local.route.size(); ++i)
         if (std::abs(local.route[i].x() - online.route[i].x()) > 6e-8 || std::abs(local.route[i].y() - online.route[i].y()) > 6e-8) return QStringLiteral("第 %1 点不同").arg(i);
@@ -68,7 +141,7 @@ class OnlineMapTests : public QObject, private test::ServerFixture {
 private:
     static std::shared_ptr<app::LocalMapSource> openLocal(const QString& file, const data::OsmxBounds& area) {
         const data::ImportedDataset set(file);
-        return std::make_shared<app::LocalMapSource>(set.summary(), app::NavigationWorkflow::buildNetwork(set.roads(area)));
+        return std::make_shared<app::LocalMapSource>(set.summary(), app::NavigationWorkflow::buildNetwork(set.roads(area)), set.hasTrafficSignals());
     }
 
 private slots:
@@ -87,7 +160,8 @@ private slots:
         for (int i = 0; i < 60; ++i) {
             const auto point = [&] { return QPointF(114.300 + random.generateDouble() * 0.04, 30.590 + random.generateDouble() * 0.034); };
             const auto a = point(), b = point();
-            const auto first = plan(*small, a, b, i % 2), second = plan(*large, a, b, i % 2);
+            const auto mode = app::kRouteModes[std::size_t(i % 4)];
+            const auto first = plan(*small, a, b, mode), second = plan(*large, a, b, mode);
             const auto problem = difference(first, second);
             QVERIFY2(problem.isEmpty(), qPrintable(problem));
             routes += first.ok;
@@ -135,7 +209,8 @@ private slots:
         for (int i = 0; i < 120; ++i) {
             const auto point = [&] { return QPointF(114.297 + random.generateDouble() * 0.046, 30.587 + random.generateDouble() * 0.04); };
             const auto a = point(), b = i % 20 == 0 ? QPointF(114.3005, 30.6400) : point();  // 偶尔去不相连的地方
-            const auto here = offThread([&] { return plan(*local, a, b, i % 2, app::RouteAlgorithm::AStar); }), there = offThread([&] { return plan(*online, a, b, i % 2); });
+            const auto mode = app::kRouteModes[std::size_t(i % 4)];
+            const auto here = offThread([&] { return plan(*local, a, b, mode, app::RouteAlgorithm::AStar); }), there = offThread([&] { return plan(*online, a, b, mode); });
             const auto problem = difference(here, there);
             QVERIFY2(problem.isEmpty(), qPrintable(QStringLiteral("第 %1 对：%2").arg(i).arg(problem)));
             (here.ok ? ok : failed)++;
@@ -152,6 +227,121 @@ private slots:
                 QVERIFY(std::abs(there[i].distanceM - here[i].distanceM) < 0.06);
             }
         }
+    }
+
+    // 编码和解码互逆；任何截断或乱改都只会报错，不会越界。
+    void vectorTileFormat() {
+        using protocol::VectorFeature;
+        protocol::VectorLayer layer{"甲", 4096, {}};
+        layer.features.append({7, VectorFeature::Point, {{{-5, 9000}}}, {{"name", QStringLiteral("路")}, {"n", -3}, {"yes", true}, {"d", 0.1}, {"f", 2.5f}}});
+        layer.features.append({0, VectorFeature::Line, {{{0, 0}, {10, -10}, {2000000, 3}}}, {}});
+        layer.features.append({9, VectorFeature::Polygon, {{{0, 0}, {10, 0}, {10, 10}}, {{2, 1}, {4, 2}, {3, 1}}}, {{"yes", true}}});
+        const auto bytes = protocol::vectorTileBody({layer, {"空", 4096, {}}});
+        QVector<protocol::VectorLayer> back;
+        QString problem;
+        QVERIFY(protocol::parseVectorTile(bytes, &back, &problem));
+        QCOMPARE(back.size(), 1);
+        QCOMPARE(back[0].name, layer.name);
+        QCOMPARE(back[0].features.size(), 3);
+        for (int i = 0; i < 3; ++i) {
+            const auto &a = layer.features[i], &b = back[0].features[i];
+            QVERIFY(a.id == b.id && a.type == b.type && a.parts == b.parts && a.properties == b.properties);
+        }
+        back.clear();
+        QVERIFY(protocol::parseVectorTile({}, &back, &problem) && back.isEmpty());
+        int refused = 0;
+        for (int size = 1; size < bytes.size(); ++size) { back.clear(); refused += !protocol::parseVectorTile(bytes.left(size), &back, &problem); }
+        QCOMPARE(refused, bytes.size() - 1);
+        QRandomGenerator random(5);
+        for (int i = 0; i < 20000; ++i) {
+            auto broken = bytes;
+            for (int k = 0; k < 1 + i % 4; ++k) broken[random.bounded(broken.size())] = char(random.bounded(256));
+            back.clear();
+            protocol::parseVectorTile(broken, &back, &problem);
+            try { ui::decodeMapTile(16, 1, 1, broken); } catch (const std::runtime_error&) {}
+        }
+    }
+
+    // 在线 3D：建筑网格与本地逐字节相同，地名相同；断网后自动补齐，已下载的离线也能显示。
+    void online3dEqualsLocal() {
+        const QString file = importCity(tallCity(40));
+        QVERIFY(publish(file) && start());
+        const auto online = openRemote();
+        QVERIFY(online && online->info().buildings3d && online->info().buildings3dAttribution.contains("3D-GloBFP"));
+        const auto local = openLocal(file, {30.590, 114.300, 30.600, 114.310, true});
+        int buildings = 0, names = 0;
+        const QString problem = offThread([&] { return compare3d(*local, *online, dir_->filePath("tiles3d"), {114.3050, 30.5950}, 2, &buildings, &names); });
+        QVERIFY2(problem.isEmpty(), qPrintable(problem));
+        QCOMPARE(buildings, 62);
+        QVERIFY2(names > 60, qPrintable(QString::number(names)));
+
+        // 接口：每栋建筑只有一份 own；跨边界的在相邻瓦片中也有，供地图控件使用。
+        const auto list = QJsonDocument::fromJson(send(port_, "GET", "/datasets").body).object()["datasets"].toArray()[0].toObject()["vectorTiles"].toObject();
+        QCOMPARE(list["maxZoom"].toInt(), 16);
+        const QByteArray version = list["revision"].toString().toUtf8();
+        const QPoint middle = ui::buildingTileAt(ui::mapProject({114.3050, 30.5950}));
+        const auto path = [&](int x, int y) { return "/tiles/city/16/" + QByteArray::number(x) + "/" + QByteArray::number(y) + ".mvt"; };
+        int own = 0, shared = 0;
+        for (int dx = -2; dx <= 2; ++dx) for (int dy = -2; dy <= 2; ++dy) {
+            const auto reply = send(port_, "GET", path(middle.x() + dx, middle.y() + dy) + "?v=" + version);
+            QCOMPARE(reply.status, 200);
+            QVERIFY(reply.head.contains("application/vnd.mapbox-vector-tile") && reply.head.contains("immutable"));
+            QVector<protocol::VectorLayer> layers;
+            QVERIFY(protocol::parseVectorTile(reply.body, &layers, nullptr));
+            for (const auto& layer : layers) if (layer.name == "buildings") for (const auto& f : layer.features) {
+                (f.properties["own"].toBool() ? own : shared)++;
+                QVERIFY(f.properties["height"].toDouble() > f.properties["min_height"].toDouble());
+                // 规范要求外环顺时针（y 向下时面积为正），洞相反。
+                for (int i = 0; i < f.parts.size(); ++i) {
+                    double area = 0;
+                    const auto& r = f.parts[i];
+                    for (int k = 0, j = int(r.size()) - 1; k < r.size(); j = k++) area += double(r[j].x()) * r[k].y() - double(r[k].x()) * r[j].y();
+                    QVERIFY((area > 0) == (i == 0));
+                }
+            }
+        }
+        QCOMPARE(own, 62);
+        QVERIFY2(shared >= 3, qPrintable(QString::number(shared)));
+        const auto tagged = send(port_, "GET", path(middle.x(), middle.y()));
+        QVERIFY(tagged.head.contains("max-age=300") && tagged.head.contains("ETag"));
+        const auto expect = [&](const QByteArray& where, int status, const char* code) { const auto r = send(port_, "GET", where); return r.status == status && r.code() == QLatin1String(code); };
+        QVERIFY(expect("/tiles/city/17/0/0.mvt", 400, "INVALID_TILE"));
+        QVERIFY(expect("/tiles/city/16/65536/0.mvt", 400, "INVALID_TILE"));
+        QVERIFY(expect("/tiles/city/16/5/5.mvt", 404, "TILE_NOT_FOUND"));
+        QVERIFY(expect("/tiles/none/16/5/5.mvt", 404, "DATASET_NOT_FOUND"));
+        QVERIFY(expect(path(middle.x(), middle.y()) + "?v=old", 409, "DATASET_CHANGED"));
+        QVERIFY(logText().contains("/tiles/{dataset}/{z}/{x}/{y}.mvt 200"));
+
+        // 建筑仓库：断网时说明原因，恢复后自动补齐；再次断网时用磁盘上的。
+        Relay relay(port_);
+        const auto source = remote::HttpPackageSource::fromAddress(QStringLiteral("http://127.0.0.1:%1").arg(relay.serverPort()), {});
+        offThread([&] { return source->listPackages(nullptr, nullptr).size(); });
+        const auto offer = source->offer("city");
+        QVERIFY(offer);
+        const remote::RemoteMap far(source->client(), *offer, {114.305, 30.595});
+        const auto c = ui::mapProject({114.3050, 30.5932});
+        const renderer::MapCamera camera{QRectF(c.x() - 640, c.y() - 400, 1280, 800), {1280, 800}, 50, 30};
+        const auto count = [&](ui::BuildingStore& store) { int n = 0; for (const auto& t : store.tiles(camera)) n += t.mesh->buildings; return store.complete() ? n : -1; };
+        ui::BuildingStore store;
+        QStringList said;
+        connect(&store, &ui::BuildingStore::statusChanged, this, [&](const QString& t) { said += t; });
+        relay.cut();
+        store.setSource(far.openBuildings(dir_->filePath("relay")));
+        store.tiles(camera);
+        QTRY_VERIFY_WITH_TIMEOUT((count(store), said.last().contains(QStringLiteral("暂时无法加载"))), 5000);
+        relay.restore();
+        QTRY_VERIFY_WITH_TIMEOUT(count(store) >= 60, 12000);
+        QTRY_VERIFY(said.last().isEmpty());
+        relay.cut();
+        ui::BuildingStore again;
+        again.setSource(far.openBuildings(dir_->filePath("relay")));
+        QTRY_VERIFY_WITH_TIMEOUT(count(again) >= 60, 4000);
+
+        // 1.0.0 的服务端没有这些数据：说明原因，不能打开 3D。
+        auto old = *offer;
+        old.vectorTiles.reset();
+        const remote::RemoteMap before(source->client(), old, {114.305, 30.595});
+        QVERIFY(!before.info().buildings3d && before.info().buildings3dLimitation.contains(QStringLiteral("更新")) && !before.openBuildings(dir_->path()));
     }
 
     void routeAndPlaceErrors() {
@@ -210,6 +400,88 @@ private slots:
         const QByteArray log = logText();
         for (const char* secret : {"114.3", "30.59", "停车场", "%E5", "query=", "city"}) QVERIFY2(!log.contains(secret) || QByteArray(secret) == "city", secret);
         QVERIFY(log.contains("POST /routes 200"));
+    }
+
+    // 四种路线模式在线与本地相同；服务端说明每张地图支持哪些模式。
+    void everyRouteMode() {
+        const QString file = importCity(threeRoads(600), "three");
+        QVERIFY(publish(file));
+        const QString old = importCity(threeRoads(700), "old");
+        { data::detail::Db db(old); db.exec("DROP TABLE traffic_signals;"); }  // 与 2026-12-24 之前导入的文件相同
+        QVERIFY(publish(old, "2026.12.24", "old"));
+        QVERIFY(start());
+        const auto online = openRemote();
+        QVERIFY(online);
+        const auto local = openLocal(file, {30.49, 114.29, 30.51, 114.33, true});
+        QCOMPARE(online->info().routeModes, local->info().routeModes);
+        QCOMPARE(online->info().routeModes.size(), 4);
+        QVERIFY(online->info().routeModeLimitation.isEmpty());
+        const QPointF a = at(0, 0), b = at(2000, 0);
+        for (const auto mode : app::kRouteModes) {
+            const app::RoutePlanRequest request{a, b, mode, app::RouteAlgorithm::AStar, {}};
+            const auto here = offThread([&] { return local->planRoute(request, noCancel()); }), there = offThread([&] { return online->planRoute(request, noCancel()); });
+            const auto problem = difference({true, here.route, here.distanceM, {}}, {true, there.route, there.distanceM, {}});
+            QVERIFY2(problem.isEmpty(), qPrintable(problem));
+            QCOMPARE(there.routeMode, mode);
+            QCOMPARE(there.signalJunctions, here.signalJunctions);
+            QVERIFY(std::abs(there.travelSeconds - here.travelSeconds) < 0.051);
+
+            const auto raw = QJsonDocument::fromJson(send(port_, "POST", "/routes", protocol::routeQueryBody({"city", a, b, app::routeModeKey(mode)})).body).object();
+            QCOMPARE(raw["mode"].toString(), app::routeModeKey(mode));
+            QCOMPARE(raw["estimatedSeconds"].isNull(), mode == app::RouteMode::General);
+            QCOMPARE(raw["signalJunctions"].isNull(), mode == app::RouteMode::General);
+        }
+        // 导航会话沿用同一种模式。
+        const auto session = send(port_, "POST", "/navigation/sessions", protocol::navigationStartBody({{}, {}, protocol::RouteQuery{"city", a, b, "fewerSignals"}}));
+        QCOMPARE(session.status, 201);
+        const auto id = QJsonDocument::fromJson(session.body).object()["sessionId"].toString().toUtf8();
+        const auto snapshot = send(port_, "GET", "/navigation/sessions/" + id + "/snapshot?knownRouteRevision=999999999");
+        QCOMPARE(QJsonDocument::fromJson(snapshot.body).object()["route"].toObject()["mode"].toString(), QStringLiteral("fewerSignals"));
+
+        // 没有红绿灯数据的地图。
+        const auto older = openRemote("old");
+        QVERIFY(older && !older->info().routeModes.contains(app::RouteMode::FewerSignals) && older->info().routeModeLimitation.contains(QStringLiteral("红绿灯")));
+        QCOMPARE(offThread([&] { return older->planRoute({a, b, app::RouteMode::Fastest, {}, {}}, noCancel()); }).signalJunctions, -1);
+        QCOMPARE(send(port_, "POST", "/routes", protocol::routeQueryBody({"old", a, b, "fewerSignals"})).code(), QStringLiteral("INVALID_REQUEST"));
+
+        // 1.0.0 的服务端不说明支持哪些模式：只用原有的两种。
+        auto list = QJsonDocument::fromJson(send(port_, "GET", "/datasets").body).object()["datasets"].toArray();
+        QCOMPARE(list.size(), 2);
+        auto first = list[0].toObject();
+        QCOMPARE(first["routeModes"].toArray().size() + list[1].toObject()["routeModes"].toArray().size(), 7);
+        first.remove("routeModes");
+        QVector<protocol::DatasetOffer> offers;
+        QVERIFY(protocol::parseDatasets(QJsonDocument(QJsonObject{{"datasets", QJsonArray{first}}}).toJson(), &offers, nullptr, nullptr) && offers.size() == 1);
+        const remote::RemoteMap before(nullptr, offers[0], a);
+        QCOMPARE(before.info().routeModes, (QVector<app::RouteMode>{app::RouteMode::General, app::RouteMode::Driving}));
+        QCOMPARE(before.info().usable(app::RouteMode::FewerSignals), app::RouteMode::Driving);
+        QVERIFY(before.info().routeModeLimitation.contains(QStringLiteral("服务器需要更新")));
+    }
+    // 换一种模式重新规划同一对起终点时，服务端不再读一次路网。
+    void sameEndpointsShareTheRoads() {
+        const QString file = importCity(threeRoads(600));
+        const auto entry = data::ImportedDataset(file).summary();
+        const QPointF a = at(0, 0), b = at(2000, 0);
+        server::PlannedRoutes routes;
+        const auto add = [&](const app::WorkflowResult& result) {
+            auto planned = std::make_shared<server::PlannedRoute>();
+            planned->datasetId = "city"; planned->revision = "r1"; planned->result = result;
+            qint64 expires = 0;
+            return routes.add(planned, &expires);
+        };
+        const auto fastest = app::planRoute(entry, nullptr, {a, b, app::RouteMode::Fastest, app::RouteAlgorithm::AStar, {}}, noCancel());
+        add(fastest);
+        const auto known = routes.roadsBetween("city", "r1", a, b);
+        QVERIFY(known && known->network == fastest.network);
+        QVERIFY(!routes.roadsBetween("city", "r2", a, b) && !routes.roadsBetween("other", "r1", a, b) && !routes.roadsBetween("city", "r1", b, a));
+        const auto shared = app::planRoute(entry, nullptr, {a, b, app::RouteMode::Driving, app::RouteAlgorithm::AStar, known}, noCancel());
+        const auto fresh = app::planRoute(entry, nullptr, {a, b, app::RouteMode::Driving, app::RouteAlgorithm::AStar, {}}, noCancel());
+        QCOMPARE(shared.network, fastest.network);
+        QCOMPARE(shared.route, fresh.route);
+        auto wider = fresh;  // 扩大过范围的路网不能给其他模式用
+        wider.origin = b; wider.destination = a; wider.expandedToM = 4000;
+        add(wider);
+        QVERIFY(!routes.roadsBetween("city", "r1", b, a));
     }
 
     // 规划很慢或客户端离开时：按时返回 504、立即停止计算，其他接口不受影响。
@@ -352,7 +624,6 @@ private slots:
         // 搜索
         flow->setEndpoint(true, QPointF(114.3030, 30.5930));
         QSignalSpy results(map, SIGNAL(poiResultsReady()));
-        window.findChild<QPushButton*>("poiSearchButton")->click();
         auto* input = window.findChild<QLineEdit*>("poiSearchInput");
         input->setText(QStringLiteral("停车场"));
         QTest::keyClick(input, Qt::Key_Return);
@@ -369,8 +640,10 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!flow->busy() && flow->status().contains(QStringLiteral("行车模式")), 20000);
         // 可以导航；暂不支持的功能禁用并说明原因
         QVERIFY(window.findChild<QPushButton*>("navigationStart")->isEnabled());
-        QVERIFY(!window.findChild<QAction*>("map3dLayer")->isEnabled() && !window.findChild<QMenu*>("mapRouteAlgorithmMenu")->isEnabled());
-        QVERIFY(window.findChild<QAction*>("map3dLayer")->text().contains(QStringLiteral("下载离线地图")));
+        QVERIFY(!window.findChild<QMenu*>("mapRouteAlgorithmMenu")->isEnabled());
+        // 3D 图层只取决于这台电脑有没有 GPU，与离线地图相同。
+        QCOMPARE(window.findChild<QAction*>("map3dLayer")->isEnabled(), canvas->property("gpuAvailable").toBool());
+        QVERIFY(!window.findChild<QAction*>("map3dLayer")->text().contains(QStringLiteral("服务器")));
         if (const QString captures = qEnvironmentVariable("P1_CAPTURE_DIR"); !captures.isEmpty()) { QTest::qWait(500); window.grab().save(captures + "/online-map-test.png"); }
 
         // 断线：已显示的保留，说明原因；规划失败但不清空已有路线。
@@ -486,12 +759,12 @@ private slots:
                 const auto point = [&] { return QPointF(area.x() + random.generateDouble() * area.width(), area.y() + random.generateDouble() * area.height()); };
                 const auto from = point();
                 // 一半短途（约 3 公里内），一半跨越整个区域。
-                const auto to = i % 4 < 2 ? from + QPointF((random.generateDouble() - .5) * .05, (random.generateDouble() - .5) * .05) : point();
-                const bool driving = i % 2;
+                const auto to = i % 2 ? from + QPointF((random.generateDouble() - .5) * .05, (random.generateDouble() - .5) * .05) : point();
+                const auto mode = app::kRouteModes[std::size_t(i / 2 % 4)];
                 QElapsedTimer clock; clock.start();
                 double localMs = 0;
-                auto waiting = QtConcurrent::run([&] { const auto r = plan(*local, from, to, driving, app::RouteAlgorithm::AStar); localMs = clock.nsecsElapsed() / 1e6; return r; });
-                const auto there = plan(*online, from, to, driving);
+                auto waiting = QtConcurrent::run([&] { const auto r = plan(*local, from, to, mode, app::RouteAlgorithm::AStar); localMs = clock.nsecsElapsed() / 1e6; return r; });
+                const auto there = plan(*online, from, to, mode);
                 routes.append(clock.nsecsElapsed() / 1e6);
                 const auto here = waiting.result();
                 locals.append(localMs);
@@ -504,6 +777,11 @@ private slots:
         });
         const auto percentile = [](QVector<double> v, double p) { std::sort(v.begin(), v.end()); return v[std::min<int>(v.size() - 1, int(v.size() * p))]; };
         qInfo().noquote() << id << "底图" << fresh.size() << "张逐像素相同；首次加载中位" << percentile(fresh, .5) << "P95" << percentile(fresh, .95) << "ms";
+        int buildings = 0, names = 0;
+        const QString different = offThread([&] { return compare3d(*local, *online, dir_->filePath("tiles3d"), c, 6, &buildings, &names); });
+        QVERIFY2(different.isEmpty(), qPrintable(different));
+        QVERIFY(buildings > 1000 && names > 100);
+        qInfo().noquote() << id << "3D 建筑" << buildings << "栋逐字节相同，地名" << names << "个相同";
         qInfo().noquote() << id << "路线" << pairs * 2 << "对：相同" << same << "，两边都没有路线" << failedBoth << "，不同" << problems.size()
                           << "；中位/P95：在线" << percentile(routes, .5) << "/" << percentile(routes, .95) << "ms，本地" << percentile(locals, .5) << "/" << percentile(locals, .95) << "ms";
         QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));

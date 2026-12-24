@@ -17,7 +17,9 @@ struct MapColors {
     QColor roadStreet, roadStreetEdge; // the one road colour of street levels
     QColor roadPath;                   // walking and cycling paths
     QColor rail, railGap;              // railway symbol: line and its light bands
+    QColor routeAlt, routeShort, routeAny; // routes with fewer signals, of least distance, on all roads; `route` is the fastest
+    QColor asphalt, haze;              // tilted navigation: road surface with known lanes, far distance
 };
-// Cartographic colors are independent of the purple application chrome.
+// 与界面主题分开的地图配色：浅色底、蓝色水面、黄色主干道；深色为同一色相的夜间版本。
 MapColors mapColors(bool dark);
 }

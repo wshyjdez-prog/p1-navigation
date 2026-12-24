@@ -191,7 +191,7 @@ private slots:
         auto* menu=window.findChild<QMenu*>("mapLayerMenu");QVERIFY(menu);button->click();QVERIFY(menu->isVisible());menu->close();
         // Too far out for buildings the 3D city is the flat map; it tilts from level 16 on and back again.
         zoom("zoomOut",8);view->trigger();QVERIFY(canvas->property("map3d").toBool());QTest::qWait(500);QVERIFY(!shown());QCOMPARE(pitch(),0.);
-        zoom("zoomIn",12);QTRY_COMPARE_WITH_TIMEOUT(pitch(),50.,3000);QVERIFY(shown());
+        zoom("zoomIn",12);QTRY_COMPARE_WITH_TIMEOUT(pitch(),54.,3000);QVERIFY(shown());
         zoom("zoomOut",12);QTRY_COMPARE_WITH_TIMEOUT(pitch(),0.,3000);QVERIFY(!shown()&&canvas->property("mapBearing").toDouble()==0&&view->isChecked());
         flatLayer->trigger();QVERIFY(!canvas->property("map3d").toBool());QVERIFY(QMetaObject::invokeMethod(window.findChild<QAction*>("fitRoadNetwork"),"trigger"));zoom("zoomIn",2);
         QTest::qWait(400);QTRY_VERIFY_WITH_TIMEOUT(canvas->property("tilesComplete").toBool(),10000);
@@ -200,14 +200,14 @@ private slots:
         const auto flat=layer->grabFramebuffer();view->trigger();QVERIFY(view->isChecked()&&canvas->property("map3d").toBool());
         QTRY_VERIFY2_WITH_TIMEOUT(canvas->property("buildingCount").toInt()==6&&canvas->property("buildingsComplete").toBool(),
             qPrintable(QString("%1 buildings, view %2 m, notice %3").arg(canvas->property("buildingCount").toInt()).arg(canvas->property("viewWidthMetres").toDouble()).arg(canvas->property("mapNotice").toString())),8000);QTest::qWait(500);
-        QCOMPARE(canvas->property("mapPitch").toDouble(),50.);const auto tilted=layer->grabFramebuffer();QVERIFY(tilted!=flat);
+        QCOMPARE(canvas->property("mapPitch").toDouble(),54.);const auto tilted=layer->grabFramebuffer();QVERIFY(tilted!=flat);
         // Scale bar and attribution are still painted, on top of the ground.
-        const double dpr=double(tilted.width())/layer->width();int same=0;const QRect corner(QPoint(int(20*dpr),int((layer->height()-39)*dpr)),QSize(int(40*dpr),int(2*dpr)));
-        for(int x=corner.left();x<corner.right();++x)same+=qGray(tilted.pixel(x,corner.center().y()))<110;QVERIFY2(same>corner.width()*9/10,qPrintable(QString::number(same)));
+        const double dpr=double(tilted.width())/layer->width();int same=0;const QRect corner(QPoint(int((layer->width()-63)*dpr),int((layer->height()-28)*dpr)),QSize(int(32*dpr),int(2*dpr)));
+        for(int x=corner.left();x<corner.right();++x)same+=qGray(tilted.pixel(x,corner.center().y()))<180;QVERIFY2(same>corner.width()*9/10,qPrintable(QString::number(same)));
         if(!qEnvironmentVariableIsEmpty("P1_TEST_SHOTS"))tilted.save(qEnvironmentVariable("P1_TEST_SHOTS")+"/test-3d.png");
         // Ctrl+drag turns and tilts; a plain drag keeps the ground under the pointer.
         QTest::mousePress(canvas,Qt::LeftButton,Qt::ControlModifier,{600,400});QTest::mouseMove(canvas,{700,440});QTest::mouseRelease(canvas,Qt::LeftButton,Qt::ControlModifier,{700,440});
-        QTRY_VERIFY_WITH_TIMEOUT(std::abs(canvas->property("mapBearing").toDouble()-35)<1e-6&&std::abs(canvas->property("mapPitch").toDouble()-40)<1e-6,3000);
+        QTRY_VERIFY_WITH_TIMEOUT(std::abs(canvas->property("mapBearing").toDouble()-35)<1e-6&&std::abs(canvas->property("mapPitch").toDouble()-44)<1e-6,3000);
         const double before=canvas->property("centerLongitude").toDouble();
         QTest::mousePress(canvas,Qt::LeftButton,{},{600,400});QTest::mouseMove(canvas,{500,400});QTest::mouseMove(canvas,{450,400});QTest::mouseRelease(canvas,Qt::LeftButton,{},{450,400});
         QTRY_VERIFY_WITH_TIMEOUT(canvas->property("centerLongitude").toDouble()>before,3000);
@@ -242,7 +242,7 @@ private slots:
         QVERIFY(!following()&&recenter->isVisible());const double held=canvas->property("mapBearing").toDouble();QTest::qWait(300);QCOMPARE(canvas->property("mapBearing").toDouble(),held);
         recenter->click();QVERIFY(following()&&!recenter->isVisible());QTest::qWait(1300);QVERIFY(inPlace());
         // Zoomed far out the camera still follows, on a flat map.
-        zoom("zoomOut",9);QTest::qWait(1200);QVERIFY(following()&&inPlace()&&!shown());QVERIFY(pitch()<1);zoom("zoomIn",9);QTest::qWait(1200);QVERIFY(shown()&&inPlace());QVERIFY(std::abs(pitch()-50)<1);
+        zoom("zoomOut",9);QTest::qWait(1200);QVERIFY(following()&&inPlace()&&!shown());QVERIFY(pitch()<1);zoom("zoomIn",9);QTest::qWait(1200);QVERIFY(shown()&&inPlace());QVERIFY(std::abs(pitch()-54)<1);
         // Leaving 3D returns to the flat north-up map; stopping ends the follow.
         flatLayer->trigger();QVERIFY(!following()&&!recenter->isVisible());QTRY_COMPARE_WITH_TIMEOUT(canvas->property("mapPitch").toDouble(),0.,3000);
         view->trigger();QVERIFY(following());window.findChild<QPushButton*>("navigationStop")->click();QVERIFY(!following()&&!recenter->isVisible()&&view->isChecked());

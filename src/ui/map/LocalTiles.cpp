@@ -31,7 +31,7 @@ namespace p1::ui {
 namespace {
 constexpr double world=kTileWorldMetres;
 constexpr int pixels=kTilePixels;
-constexpr int kStyleVersion=10;
+constexpr int kStyleVersion=11;
 constexpr qint64 diskLimit=2LL*1024*1024*1024;
 void check(const TileSource::Cancel& c){if(c->load())throw std::runtime_error("已取消");}
 QPoint tileAt(QPointF p,int z){double n=std::ldexp(1.,z);return {std::clamp(int(std::floor((p.x()/world+.5)*n)),0,int(n)-1),std::clamp(int(std::floor((.5-p.y()/world)*n)),0,int(n)-1)};}
@@ -248,12 +248,11 @@ QVector<QPointF> LocalTiles::labelPath(data::detail::Db& db,const AreaLabel& lab
 }
 
 // Names in a tilted view, with their road geometry.
-QVector<SceneLabel> LocalTiles::sceneLabels(const QRectF& view,int z,const Cancel& token) {
+QVector<SceneLabel> LocalTiles::sceneLabels(const QRectF& view,int z,const Cancel& token) {return labelsIn(view,z,kMostSceneLabels,token);}
+QVector<SceneLabel> LocalTiles::labelsIn(const QRectF& view,int z,int most,const Cancel& token) {
     data::detail::Db db(directory_+"/geometry.sqlite",true);auto found=queryAreaLabels(db,view,z);
-    // Dense cities have thousands; roads and large areas matter most.
-    constexpr int kMost=1500;
-    std::sort(found.begin(),found.end(),[](const AreaLabel& a,const AreaLabel& b){return a.road!=b.road?a.road:a.clearance!=b.clearance?a.clearance>b.clearance:a.id<b.id;});
-    if(found.size()>kMost)found.resize(kMost);
+    std::sort(found.begin(),found.end(),labelRanksBefore);
+    if(found.size()>most)found.resize(most);
     QVector<SceneLabel> out;out.reserve(found.size());
     for(auto& l:found){check(token);auto path=l.road?labelPath(db,l):QVector<QPointF>();out.append({std::move(l),std::move(path)});}
     return out;
@@ -263,7 +262,7 @@ void LocalTiles::trim() {trimTileCache(directory_,diskLimit);}
 
 void trimTileCache(const QString& directory,qint64 limit) {
     struct File{QString path; qint64 size,time;};QVector<File> files;qint64 total=0;
-    QDirIterator it(directory,{"*.png"},QDir::Files,QDirIterator::Subdirectories);
+    QDirIterator it(directory,{"*.png","*.mvt"},QDir::Files,QDirIterator::Subdirectories);
     while(it.hasNext()){it.next();const auto f=it.fileInfo();if(f.isSymLink())continue;files.append({f.absoluteFilePath(),f.size(),f.lastModified().toMSecsSinceEpoch()});total+=f.size();}
     if(total<=limit)return;
     std::sort(files.begin(),files.end(),[](const File&a,const File&b){return a.time<b.time;});

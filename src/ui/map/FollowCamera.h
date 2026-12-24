@@ -38,7 +38,7 @@ public:
     static constexpr double kVehicleY=.68;      // of the screen height
     static constexpr double kTransition=.8;     // seconds from another view to this one
     // Ground metres per pixel: more overview at speed.
-    static double resolution(double speedMps) {return std::clamp(.35+.022*speedMps,.45,1.);}
+    static double resolution(double speedMps) {return std::clamp(.24+.02*speedMps,.34,.9);}
     void start(const renderer::MapCamera& from,double now);
     void zoom(double factor) {zoom_=std::clamp(zoom_*factor,.3,12.);}
     void resetZoom() {zoom_=1;}

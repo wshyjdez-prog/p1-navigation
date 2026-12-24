@@ -2,6 +2,7 @@
 
 #include "contracts/ImportedDataset.h"
 #include "data/import/PoiSearch.h"
+#include "ui/map/MapVectorTile.h"
 
 #include <QDir>
 #include <QElapsedTimer>
@@ -14,9 +15,13 @@ QString OnlineMap::revisionOf(const contracts::OfflinePackageInfo& info) {
     return QStringLiteral("%1-%2").arg(info.files.first().sha256.left(12)).arg(ui::tileStyleVersion());
 }
 
+QString OnlineMap::vectorRevisionOf(const contracts::OfflinePackageInfo& info) {
+    return QStringLiteral("%1-v%2.%3").arg(info.files.first().sha256.left(12)).arg(ui::kVectorTileVersion).arg(ui::kBuildingIndexVersion);
+}
+
 OnlineMap::OnlineMap(DatasetCatalog::Entry entry, const QString& cacheRoot)
     : entry_(std::move(entry)), dataset_(data::ImportedDataset(entry_.path).summary()), revision_(revisionOf(entry_.info)),
-      cacheDirectory_(ui::tileCacheDirectory(dataset_, cacheRoot)) {
+      cacheDirectory_(ui::tileCacheDirectory(dataset_, cacheRoot)), buildings_(dataset_, nullptr, cacheDirectory_) {
     // 每种边长各自的内存缓存很小：接口直接返回磁盘上的 PNG 文件。
     for (std::size_t i = 0; i < tiles_.size(); ++i)
         tiles_[i] = std::make_unique<ui::LocalTiles>(dataset_, nullptr, cacheRoot, kTileSizes[i] / double(ui::kTilePixels), 8);
@@ -36,6 +41,25 @@ void OnlineMap::prepare() {
     // 地点名称索引在第一次搜索时建立，提前做掉，不让第一个用户等待。
     data::searchNearestPois(dataset_.cachePath, QStringLiteral("站"), entry_.info.centerLat, entry_.info.centerLon, 1, nullptr, closed_);
     state_ = State::Ready;
+}
+
+void OnlineMap::prepareBuildings() {
+    buildings_.prepare(closed_);
+    buildingState_ = State::Ready;
+}
+
+QByteArray OnlineMap::vectorTile(int z, int x, int y, const std::shared_ptr<std::atomic_bool>& cancelled) {
+    constexpr int kMostLabels = 4000;  // 正常的瓦片远少于此
+    ui::TileContent content;
+    const auto rect = ui::tileRect(z, x, y);
+    content.labels = tiles_[0]->labelsIn(rect, z >= ui::kAllLabelsZoom ? ui::kAreaLabelMaxZoom : z + ui::kLabelLevels, kMostLabels, cancelled);
+    // 索引的查询略有放宽；每个名称只属于一个瓦片。
+    content.labels.removeIf([&](const ui::SceneLabel& l) {
+        const auto p = l.label.anchor;
+        return p.x() < rect.left() || p.x() >= rect.right() || p.y() < rect.top() || p.y() >= rect.bottom();
+    });
+    if (z == ui::kBuildingTileZoom) ui::readBuildingsAround(buildings_.path(), x, y, &content);
+    return ui::encodeMapTile(z, x, y, content);
 }
 
 OnlineMaps::OnlineMaps(DatasetCatalog& catalog, QString cacheRoot, std::function<void(const QString&)> log)
@@ -95,28 +119,34 @@ std::shared_ptr<OnlineMap> OnlineMaps::find(const QString& id) {
 void OnlineMaps::work() {
     for (;;) {
         std::shared_ptr<OnlineMap> map;
+        bool buildings = false;
         {
             std::unique_lock<std::mutex> lock(mutex_);
-            wake_.wait(lock, [this] { return stopping_ || !queue_.empty(); });
+            wake_.wait(lock, [this] { return stopping_ || !queue_.empty() || !buildingQueue_.empty(); });
             if (stopping_) return;
-            map = queue_.front();
-            queue_.pop_front();
+            buildings = queue_.empty();
+            auto& queue = buildings ? buildingQueue_ : queue_;
+            map = queue.front();
+            queue.pop_front();
             current_ = map;
         }
+        const QString what = buildings ? QStringLiteral("3D 建筑") : QStringLiteral("底图");
         QElapsedTimer clock;
         clock.start();
         QString result;
         try {
-            map->prepare();
-            result = QStringLiteral("数据集 %1 已可在线使用，准备用时 %2 毫秒").arg(map->info().id).arg(clock.elapsed());
+            if (buildings) map->prepareBuildings(); else map->prepare();
+            result = QStringLiteral("数据集 %1 的%2已可在线使用，准备用时 %3 毫秒").arg(map->info().id, what).arg(clock.elapsed());
         } catch (const std::exception& e) {
             if (!*map->closed_) {
-                map->state_ = OnlineMap::State::Failed;
-                result = QStringLiteral("数据集 %1 的底图准备失败：%2").arg(map->info().id, QString::fromUtf8(e.what()));
+                if (!buildings) map->state_ = OnlineMap::State::Failed;
+                map->buildingState_ = OnlineMap::State::Failed;
+                result = QStringLiteral("数据集 %1 的%2准备失败：%3").arg(map->info().id, what, QString::fromUtf8(e.what()));
             }
         }
         if (!result.isEmpty() && log_) log_(result);
         const std::lock_guard<std::mutex> lock(mutex_);
+        if (!buildings && map->state_ == OnlineMap::State::Ready) buildingQueue_.push_back(map);
         current_.reset();
     }
 }

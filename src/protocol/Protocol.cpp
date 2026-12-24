@@ -1,4 +1,5 @@
 #include "protocol/Protocol.h"
+#include "protocol/MapProtocol.h"
 
 #include <QDateTime>
 #include <QJsonArray>
@@ -175,6 +176,8 @@ QByteArray datasetsBody(const QVector<DatasetOffer>& datasets) {
     for (const auto& offer : datasets) {
         QJsonObject o = datasetToJson(offer.package);
         if (offer.tiles) o["tiles"] = tileInfoToJson(*offer.tiles);
+        if (offer.vectorTiles) o["vectorTiles"] = vectorTileInfoToJson(*offer.vectorTiles);
+        o["routeModes"] = QJsonArray::fromStringList(offer.routeModes);
         array.append(o);
     }
     return QJsonDocument(QJsonObject{{"datasets", array}}).toJson(QJsonDocument::Compact);
@@ -191,9 +194,15 @@ bool parseDatasets(const QByteArray& body, QVector<DatasetOffer>* datasets,
     for (const auto& value : list.toArray()) {
         contracts::OfflinePackageInfo info;
         QString reason;
-        if (datasetFromJson(value.toObject(), &info, &reason))
-            datasets->append({info, tileInfoFromJson(value.toObject().value(QLatin1String("tiles")).toObject())});
-        else if (problems) problems->append(QStringLiteral("%1：%2").arg(value.toObject().value(QLatin1String("id")).toString().left(64), reason));
+        if (datasetFromJson(value.toObject(), &info, &reason)) {
+            DatasetOffer offer{info, tileInfoFromJson(value.toObject().value(QLatin1String("tiles")).toObject()),
+                               vectorTileInfoFromJson(value.toObject().value(QLatin1String("vectorTiles")).toObject())};
+            if (const auto modes = value.toObject().value(QLatin1String("routeModes")); modes.isArray()) {
+                offer.routeModes.clear();
+                for (const auto& mode : modes.toArray()) if (isRouteMode(mode.toString())) offer.routeModes.append(mode.toString());
+            }
+            datasets->append(offer);
+        } else if (problems) problems->append(QStringLiteral("%1：%2").arg(value.toObject().value(QLatin1String("id")).toString().left(64), reason));
     }
     return true;
 }

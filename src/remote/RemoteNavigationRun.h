@@ -15,6 +15,9 @@
 
 namespace p1::remote {
 
+// 服务端给出的机动点、限速、道路与车道，换算成与本机规划相同的结构。
+app::guidance::RouteGuidance guidanceOf(const protocol::RouteResult& route);
+
 class RemoteNavigationRun final : public app::NavigationRun {
     Q_OBJECT
 public:
@@ -26,6 +29,8 @@ public:
     void stop() override;
     void setPaused(bool paused) override;
     app::NavigationActivity activity() const override;
+    // 由服务端给出的路线换算，见 guidanceOf()。
+    const app::guidance::RouteGuidance& guidance() const override { return guidance_; }
     QString handle() const override { return running_ && !arrived_ ? state_.sessionId : QString(); }
 
 private:
@@ -67,6 +72,7 @@ private:
     std::uint64_t session_ = 0;
     bool running_ = false;
     protocol::NavigationState state_;
+    app::guidance::RouteGuidance guidance_;
     QString link_;
     qint64 nextSequence_ = 0, lastTimestampMs_ = 0, spoken_ = 0;
 

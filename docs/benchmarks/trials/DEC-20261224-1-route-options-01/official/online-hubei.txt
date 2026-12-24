@@ -1,0 +1,6 @@
+PASS   : OnlineMapTests::initTestCase()
+QINFO  : OnlineMapTests::realDataParity(hubei) hubei 底图 90 张逐像素相同；首次加载中位 41.4239 P95 203.756 ms
+QINFO  : OnlineMapTests::realDataParity(hubei) hubei 路线 240 对：相同 204 ，两边都没有路线 36 ，不同 0 ；中位/P95：在线 79.1214 / 188.225 ms，本地 78.115 / 179.199 ms
+PASS   : OnlineMapTests::realDataParity(hubei)
+PASS   : OnlineMapTests::cleanupTestCase()
+Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 41937ms

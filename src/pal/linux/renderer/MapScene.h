@@ -41,8 +41,12 @@ struct RouteLine {
     int zOrder = 10;
     QString dataVersion;
     MapSource source = MapSource::Mock;
+    QColor casing;        // 描边颜色；无效时为半透明白色
+    bool arrows = false;  // 沿线画行进方向的小箭头
 };
 
+// Start 画成圆环、End 画成旗标（label 为 "A"、"B" 或空时不显示文字）；
+// CurrentPosition 是带光晕的双色箭头。
 struct MapMarker {
     QString id;
     QPointF position;

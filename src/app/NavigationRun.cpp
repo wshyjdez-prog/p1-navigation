@@ -133,6 +133,8 @@ void LocalNavigationRun::onMatch() {
         snapshot_->guidance = announcer_.instruction(along);
         snapshot_->guidanceIndex = snapshot_->guidance->index;
     }
+    if (snapshot_)
+        if (const auto seconds = guidance::remainingSeconds(announcer_.plan(), along)) snapshot_->remainingDurationSec = seconds;
     say(announcer_.update(along));
     if (!running_) return;
     emit positionMatched();
@@ -163,7 +165,7 @@ void LocalNavigationRun::arrive() {
 void LocalNavigationRun::resetGuidance(bool rerouted) {
     const auto network = flow_->state().network;
     const auto mode = flow_->state().routeMode;
-    announcer_.reset(guidance::buildRouteGuidance(network.get(), route_, mode), mode == RouteMode::Driving, rerouted);
+    announcer_.reset(guidance::buildRouteGuidance(network.get(), route_, mode), isDriving(mode), rerouted);
 }
 
 void LocalNavigationRun::say(const QVector<guidance::Announcement>& items) {

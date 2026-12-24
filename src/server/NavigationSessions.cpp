@@ -202,7 +202,7 @@ public:
     void reroute(const std::optional<QPointF>& destination) {
         const auto& state = flow_.state();
         const QPointF from = run_.matched() ? *run_.matched() : lastFix_.value_or(state.route.first());
-        const protocol::RouteQuery query{datasetId_, from, destination.value_or(state.destination.value_or(state.route.last())), state.routeMode == app::RouteMode::Driving};
+        const protocol::RouteQuery query{datasetId_, from, destination.value_or(state.destination.value_or(state.route.last())), app::routeModeKey(state.routeMode)};
         cancelPlanning();
         planning_ = std::make_shared<std::atomic_bool>(false);
         push("rerouting");

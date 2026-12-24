@@ -41,7 +41,7 @@
 //   -> MultipolygonManager (closed ways and multipolygons become osmium::Area,
 //      rings assembled by osmium::area::Assembler) -> Features::area
 // Stored: POIs, roads, railway tracks (display only), areas, plus two small rule tables for driving routes
-// (turn restrictions and access tags on nodes). Other raw nodes, ways and
+// (turn restrictions and access tags on nodes) and the traffic lights. Other raw nodes, ways and
 // relations are not kept, so the cache is no longer an OSM mirror.
 namespace p1::data {
 using namespace detail;
@@ -85,13 +85,13 @@ osmium::TagsFilter areaFilter() {
 constexpr const char* kNodeAccessKeys[] = {"access", "vehicle", "motor_vehicle", "motorcar"};
 
 struct Features : osmium::handler::Handler {
-    Statement poiInsert, roadInsert, areaInsert, restrictionInsert, nodeAccessInsert, railInsert, heightInsert;
+    Statement poiInsert, roadInsert, areaInsert, restrictionInsert, nodeAccessInsert, signalInsert, railInsert, heightInsert;
     Db& database;
     app::ImportResult& result;
     std::function<void()> check;
     std::function<osmium::Location(osmium::object_id_type)> locate; // node position, valid once ways are read
     quint64 missingNodeRefs = 0, roadsSkipped = 0, areasSkipped = 0;
-    quint64 restrictions = 0, restrictionsSkipped = 0, rails = 0;
+    quint64 restrictions = 0, restrictionsSkipped = 0, rails = 0, signalNodes = 0;
     osmium::item_type lastType = osmium::item_type::undefined;
 
     Features(Db& db, app::ImportResult& r, std::function<void()> callback)
@@ -101,6 +101,7 @@ struct Features : osmium::handler::Handler {
                          "VALUES(?,?,?,?,?,?,?,?,?,?)"),
           restrictionInsert(db, "INSERT OR REPLACE INTO turn_restrictions VALUES(?,?,?,?,?,?,?)"),
           nodeAccessInsert(db, "INSERT INTO node_access VALUES(?,?,?,?)"),
+          signalInsert(db, "INSERT INTO traffic_signals VALUES(?,?,?,?)"),
           railInsert(db, "INSERT INTO railways VALUES(?,?,?,?)"),
           heightInsert(db, "INSERT INTO building_heights VALUES(?,?,?,?)"), database(db),
           result(r), check(std::move(callback)) {}
@@ -142,12 +143,13 @@ struct Features : osmium::handler::Handler {
         if (n.tags().empty()) return;
         const auto tags = tagList(n.tags());
         poi(NodeType, n.id(), lat, lon, tags, tagMap(tags));
-        for (const char* key : kNodeAccessKeys) {
-            if (!n.tags().has_key(key)) continue;
-            nodeAccessInsert.integer(1, n.id()); nodeAccessInsert.real(2, lat); nodeAccessInsert.real(3, lon);
-            nodeAccessInsert.text(4, encodeTags(tags)); nodeAccessInsert.insert();
-            break;
-        }
+        auto keep = [&](Statement& table) {
+            table.integer(1, n.id()); table.real(2, lat); table.real(3, lon);
+            table.text(4, encodeTags(tags)); table.insert();
+        };
+        if (std::any_of(std::begin(kNodeAccessKeys), std::end(kNodeAccessKeys), [&](const char* key) { return n.tags().has_key(key); }))
+            keep(nodeAccessInsert);
+        if (detail::isTrafficSignal([&](const char* key, const char* value) { return n.tags().has_tag(key, value); })) { keep(signalInsert); ++signalNodes; }
     }
     // Runs after NodeLocationsForWays: node references already carry locations.
     void way(const osmium::Way& w) {
@@ -339,7 +341,8 @@ app::ImportResult OsmImportParser::parse(const QString& path, const app::ImportP
                 " to_way INTEGER NOT NULL,via_lat REAL NOT NULL,via_lon REAL NOT NULL,tags TEXT NOT NULL);"
                 "CREATE TABLE building_heights(area_id INTEGER PRIMARY KEY,height REAL NOT NULL,base REAL NOT NULL,part INTEGER NOT NULL);"
                 "CREATE TABLE railways(id INTEGER PRIMARY KEY,name TEXT NOT NULL,tags TEXT NOT NULL,coords BLOB NOT NULL);"
-                "CREATE TABLE node_access(id INTEGER PRIMARY KEY,lat REAL NOT NULL,lon REAL NOT NULL,tags TEXT NOT NULL);");
+                "CREATE TABLE node_access(id INTEGER PRIMARY KEY,lat REAL NOT NULL,lon REAL NOT NULL,tags TEXT NOT NULL);"
+                "CREATE TABLE traffic_signals(id INTEGER PRIMARY KEY,lat REAL NOT NULL,lon REAL NOT NULL,tags TEXT NOT NULL);");
             message("使用 libosmium " LIBOSMIUM_VERSION_STRING " 两遍读取：提取 POI、道路与面（面由 libosmium 组装）；"
                     "缓存为单事务 SQLite，失败/取消不发布。");
             const auto fileBytes=result.filePath.toUtf8(); const auto formatBytes=result.sourceFormat.toUtf8();
@@ -419,9 +422,11 @@ app::ImportResult OsmImportParser::parse(const QString& path, const app::ImportP
                     "CREATE INDEX pois_position ON pois(lat,lon);"
                     "CREATE INDEX pois_category ON pois(category);"
                     "CREATE INDEX turn_restrictions_position ON turn_restrictions(via_lat,via_lon);"
-                    "CREATE INDEX node_access_position ON node_access(lat,lon);");
+                    "CREATE INDEX node_access_position ON node_access(lat,lon);"
+                    "CREATE INDEX traffic_signals_position ON traffic_signals(lat,lon);");
             message(QString("转向限制：保存 %1 条；%2 条因经由道路、成员不完整或节点缺失未采用。")
                 .arg(features.restrictions).arg(features.restrictionsSkipped));
+            message(QString("红绿灯：保存 %1 个节点。").arg(features.signalNodes));
             message(QString("铁路：保存 %1 段，仅用于显示。").arg(features.rails));
             checkCancel();
             const QFileInfo after(result.filePath);

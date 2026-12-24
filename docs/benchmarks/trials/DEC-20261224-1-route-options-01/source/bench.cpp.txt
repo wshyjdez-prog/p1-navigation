@@ -1,0 +1,583 @@
+// 用法：
+//   p1-route-options-trial lights <数据> <区域>
+//   p1-route-options-trial quality <数据> <区域> [逐条结果.csv]
+//   p1-route-options-trial inspect <数据> <区域>          （人工核对：列出每条路线经过的红绿灯）
+//   p1-route-options-trial margin <数据> <纬度> <经度> <半宽km> <对数>   （规划区域外扩多少才够）
+//   p1-route-options-trial perf <base|A|C|direct> <数据> <区域> <轮数>
+// 区域：area <纬度> <经度> <半径km> <起终点对数>，或 tier <纬度1> <经度1> <纬度2> <经度2> <对数>
+// area 的起终点取法与 NAVIT-20261222-1-route-kernel-01 相同（种子 20261222）；
+// tier 按正式程序的分级方式加载，在两端各 2.5 km 内随机取点。
+#include "Trial.h"
+
+#include "contracts/ImportedDataset.h"
+#include "data/osmx/OsmxTypes.h"
+
+#include <QCoreApplication>
+#include <QFile>
+
+#include <malloc.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <queue>
+#include <random>
+#include <set>
+#include <thread>
+
+using namespace p1;
+using namespace trial;
+namespace rm = algorithms::roadmodel;
+using Clock = std::chrono::steady_clock;
+using Edges = std::vector<std::uint32_t>;
+constexpr double kInfinity = std::numeric_limits<double>::infinity();
+
+static double ms(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
+static double statusMb(const char* key) {
+    QFile f("/proc/self/status");
+    if (!f.open(QIODevice::ReadOnly)) return -1;
+    for (const auto& line : f.readAll().split('\n'))
+        if (line.startsWith(key)) return line.mid(int(strlen(key))).trimmed().split(' ').first().toDouble() / 1024;
+    return -1;
+}
+static double rss() { malloc_trim(0); return statusMb("VmRSS:"); }
+static double at(std::vector<double> v, double q) {
+    if (v.empty()) return NAN;
+    std::sort(v.begin(), v.end());
+    return v[std::min(v.size() - 1, std::size_t(std::max(0.0, std::ceil(q * double(v.size())) - 1)))];
+}
+
+struct Pair { int a, b; std::uint32_t from, to; };
+struct Loaded { std::shared_ptr<const app::RoadNetwork> network; std::vector<std::array<double, 4>> points; };
+static Loaded load(int& i, char** argv) {
+    Loaded l;
+    const data::ImportedDataset set(argv[i++]);
+    const bool tier = !strcmp(argv[i++], "tier");
+    std::mt19937 rng(20261222);
+    std::uniform_real_distribution<double> u(-.8, .8);
+    const auto dx = [](double metres, double lat) { return metres / 111195.08 / std::cos(lat * M_PI / 180); };
+    const double la = atof(argv[i++]), lo = atof(argv[i++]);
+    if (!tier) {
+        const double r = atof(argv[i++]) * 1000, dy = r / 111195.08, x = dx(r, la);
+        l.network = app::NavigationWorkflow::buildNetwork(set.roads({la - dy, lo - x, la + dy, lo + x, true}));
+        for (int n = atoi(argv[i++]); n > 0; --n) {
+            const double a = la + u(rng) * dy, b = lo + u(rng) * x, c = la + u(rng) * dy, d = lo + u(rng) * x;
+            l.points.push_back({a, b, c, d});
+        }
+    } else {
+        const double lb = atof(argv[i++]), lob = atof(argv[i++]);
+        const auto box = [&](double lat, double lon, double m) -> data::OsmxBounds { return {lat - m / 111195.08, lon - dx(m, lat), lat + m / 111195.08, lon + dx(m, lat), true}; };
+        const double distance = data::osmxDistanceMeters(la, lo, lb, lob), margin = std::max(5000., distance * .25), d = margin / 111195.08, e = dx(margin, (la + lb) / 2);
+        const QStringList local{"motorway", "motorway_link", "trunk", "trunk_link", "primary", "primary_link", "secondary", "secondary_link", "tertiary", "tertiary_link"};
+        QStringList corridor{"motorway", "motorway_link", "trunk", "trunk_link"};
+        if (distance <= 100000) corridor << "primary" << "primary_link";
+        l.network = app::NavigationWorkflow::buildNetwork(set.roadsLayered({{box(la, lo, 3000), {}}, {box(lb, lob, 3000), {}}, {box(la, lo, 15000), local}, {box(lb, lob, 15000), local},
+            {{std::min(la, lb) - d, std::min(lo, lob) - e, std::max(la, lb) + d, std::max(lo, lob) + e, true}, corridor}}), {}, 1000000, 2000000);
+        for (int n = atoi(argv[i++]); n > 0; --n) {
+            const double k = 2500 / .8, a = la + u(rng) * k / 111195.08, b = lo + u(rng) * dx(k, la), c = lb + u(rng) * k / 111195.08, f = lob + u(rng) * dx(k, lb);
+            l.points.push_back({a, b, c, f});
+        }
+        printf("直线距离 %.0f km\n", distance / 1000);
+    }
+    return l;
+}
+static std::vector<Pair> pairs(const Loaded& l, const TurnNetwork& t) {
+    std::vector<Pair> result;
+    for (const auto& p : l.points) {
+        const auto s = l.network->model->snap({p[0], p[1]}, rm::Profile::Driving, true, 500), g = l.network->model->snap({p[2], p[3]}, rm::Profile::Driving, false, 500);
+        if (s && g && *s != *g) result.push_back({t.start[*s], t.goal[*g], *s, *g});
+    }
+    return result;
+}
+
+// ---- 参照：朴素 Dijkstra，与两种组合无关 ----
+struct Reference {
+    const TurnNetwork& t;
+    route_cpp17::RoadGraph g;
+    std::vector<std::vector<int>> in;
+    explicit Reference(const TurnNetwork& n) : t(n), g(n.graph([](std::uint32_t) { return 1.0; })), in(g.outgoing.size()) {
+        for (int u = 0; u < int(g.outgoing.size()); ++u) for (const auto& e : g.outgoing[std::size_t(u)]) in[std::size_t(e.to)].push_back(u);
+    }
+    using Item = std::pair<double, int>;
+    using Queue = std::priority_queue<Item, std::vector<Item>, std::greater<Item>>;
+    template <class W> std::pair<double, Edges> shortest(int a, int b, W weight) const {
+        std::vector<double> d(g.outgoing.size(), kInfinity);
+        std::vector<std::pair<int, std::int64_t>> previous(g.outgoing.size(), {-1, -1});
+        Queue q;
+        d[std::size_t(a)] = 0;
+        q.push({0, a});
+        while (!q.empty()) {
+            const auto [c, v] = q.top();
+            q.pop();
+            if (c > d[std::size_t(v)]) continue;
+            if (v == b) break;
+            for (const auto& e : g.outgoing[std::size_t(v)]) {
+                const double n = c + (e.edge_id < 0 ? 0 : weight(std::uint32_t(e.edge_id)));
+                if (n < d[std::size_t(e.to)]) { d[std::size_t(e.to)] = n; previous[std::size_t(e.to)] = {v, e.edge_id}; q.push({n, e.to}); }
+            }
+        }
+        Edges edges;
+        if (std::isfinite(d[std::size_t(b)]))
+            for (int v = b; v != a; v = previous[std::size_t(v)].first) if (previous[std::size_t(v)].second >= 0) edges.push_back(std::uint32_t(previous[std::size_t(v)].second));
+        std::reverse(edges.begin(), edges.end());
+        return {d[std::size_t(b)], edges};
+    }
+    // 用时不超过 limit 时最少要经过几个信号路口，以及此时的最短用时。
+    std::pair<int, double> fewest(int a, int b, double limit) const {
+        const auto n = g.outgoing.size();
+        std::vector<double> back(n, kInfinity), best(n, kInfinity);
+        {
+            Queue q;
+            back[std::size_t(b)] = 0;
+            q.push({0, b});
+            while (!q.empty()) {
+                const auto [c, v] = q.top();
+                q.pop();
+                if (c > back[std::size_t(v)]) continue;
+                if (c > limit) break;
+                for (const int u : in[std::size_t(v)]) for (const auto& e : g.outgoing[std::size_t(u)]) {
+                    if (e.to != v) continue;
+                    const double x = c + (e.edge_id < 0 ? 0 : t.costs.seconds[std::size_t(e.edge_id)]);
+                    if (x < back[std::size_t(u)]) { back[std::size_t(u)] = x; q.push({x, u}); }
+                }
+            }
+        }
+        std::vector<Item> layer{{0, a}};
+        for (int k = 0; !layer.empty(); ++k) {
+            Queue q;
+            std::vector<Item> next;
+            for (const auto& [c, v] : layer) if (c < best[std::size_t(v)]) { best[std::size_t(v)] = c; q.push({c, v}); }
+            while (!q.empty()) {
+                const auto [c, v] = q.top();
+                q.pop();
+                if (c > best[std::size_t(v)]) continue;
+                if (v == b) return {k, c};
+                for (const auto& e : g.outgoing[std::size_t(v)]) {
+                    const double x = c + (e.edge_id < 0 ? 0 : t.costs.seconds[std::size_t(e.edge_id)]);
+                    if (x + back[std::size_t(e.to)] > limit * (1 + 1e-12) || x >= best[std::size_t(e.to)]) continue;
+                    if (e.edge_id >= 0 && t.costs.entersSignal[std::size_t(e.edge_id)]) next.push_back({x, e.to});
+                    else { best[std::size_t(e.to)] = x; q.push({x, e.to}); }
+                }
+            }
+            layer = std::move(next);
+        }
+        return {-1, kInfinity};
+    }
+};
+
+// 路线必须首尾相连、全程机动车可走，不含禁止转向、门禁节点和非断头路掉头。
+static std::string violation(const TurnNetwork& t, const Pair& p, const Edges& e) {
+    if (e.empty() || t.from[e.front()] != p.from || t.to[e.back()] != p.to) return "端点";
+    for (std::size_t i = 0; i < e.size(); ++i) {
+        if (!t.car[e[i]]) return "非机动车道";
+        if (!i) continue;
+        const auto a = e[i - 1], b = e[i];
+        if (t.to[a] != t.from[b]) return "不相连";
+        if (t.blocked[t.from[b]]) return "门禁";
+        if (std::binary_search(t.bans.begin(), t.bans.end(), std::pair{a, b})) return "禁止转向";
+    }
+    return {};
+}
+static double shared(const TurnNetwork& t, const Edges& of, const Edges& with) {
+    const std::set<std::uint32_t> s(with.begin(), with.end());
+    double sum = 0, all = 0;
+    for (const auto e : of) { all += t.lengthM[e]; if (s.count(e)) sum += t.lengthM[e]; }
+    return all > 0 ? sum / all : 1;
+}
+// 另一种数法：沿路线依次看管本方向的红绿灯节点，与上一个相距不超过合并距离的不重复计。
+static int countAlong(const TurnNetwork& t, const Edges& edges) {
+    int n = 0;
+    double since = kInfinity;
+    for (const auto e : edges) {
+        since += t.lengthM[e];
+        if (!data::isTrafficSignal(*t.network->roads, t.to[e]) ||
+            !app::signalFacesEdge(*t.network->roads, quint32(t.network->graph().edges[e].id.value - 1))) continue;
+        if (since > app::kSignalJunctionM) ++n;
+        since = 0;
+    }
+    return n;
+}
+template <class F> static void parallel(std::size_t n, int threads, F f) {
+    std::atomic<std::size_t> next{0};
+    std::vector<std::thread> pool;
+    for (int i = 0; i < threads; ++i) pool.emplace_back([&] { for (std::size_t k; (k = next++) < n;) f(k); });
+    for (auto& th : pool) th.join();
+}
+
+static int signalsMode(const app::RoadNetwork& n) {
+    for (const double m : {20., 30., 40., 50., 60., 70., 80., 100., 120., 150.}) {
+        const auto c = app::drivingCosts(*n.roads, n.graph(), m);
+        std::map<int, std::pair<int, std::array<double, 4>>> groups;  // 红绿灯数、范围
+        int nodes = 0;
+        for (std::size_t v = 0; v < c.junction.size(); ++v) {
+            if (c.junction[v] < 0) continue;
+            const auto& p = n.graph().nodes[v].position;
+            auto& g = groups.try_emplace(c.junction[v], std::pair{0, std::array{p.x_m, p.x_m, p.y_m, p.y_m}}).first->second;
+            if (data::isTrafficSignal(*n.roads, quint32(v))) { ++g.first; ++nodes; }
+            g.second = {std::min(g.second[0], p.x_m), std::max(g.second[1], p.x_m), std::min(g.second[2], p.y_m), std::max(g.second[3], p.y_m)};
+        }
+        std::vector<double> extent, size;
+        for (const auto& [id, g] : groups) { extent.push_back(std::hypot(g.second[1] - g.second[0], g.second[3] - g.second[2])); size.push_back(g.first); }
+        printf("合并距离 %3.0f m：红绿灯节点 %d -> 路口 %d；每个路口红绿灯 中位 %.0f 最多 %.0f；范围 中位 %.0f P95 %.0f 最大 %.0f m；超过 200 m 的 %ld 个\n", m, nodes, c.signalJunctions,
+            at(size, .5), at(size, 1), at(extent, .5), at(extent, .95), at(extent, 1), long(std::count_if(extent.begin(), extent.end(), [](double x) { return x > 200; })));
+    }
+    // 只有一个红绿灯节点、又标了方向的路口：反方向经过时不应计数。
+    const auto c = app::drivingCosts(*n.roads, n.graph());
+    std::vector<int> count(std::size_t(c.signalJunctions)), directed(count);
+    for (std::size_t v = 0; v < c.junction.size(); ++v) {
+        if (c.junction[v] < 0 || !data::isTrafficSignal(*n.roads, quint32(v))) continue;
+        ++count[std::size_t(c.junction[v])];
+        const auto d = n.roads->nodeTag(quint32(v), u"traffic_signals:direction").value_or(QString());
+        directed[std::size_t(c.junction[v])] += d == u"forward" || d == u"backward";
+    }
+    int single = 0;
+    for (std::size_t k = 0; k < count.size(); ++k) single += count[k] == 1 && directed[k];
+    printf("路口 %d 个，其中只有一个红绿灯且标了方向的 %d 个\n", c.signalJunctions, single);
+    return 0;
+}
+
+// 每对起终点按不同外扩距离各取一次路网，比较最优用时。以能加载的最大外扩为参照。
+static int marginMode(char** argv) {
+    const data::ImportedDataset set(argv[2]);
+    const double la = atof(argv[3]), lo = atof(argv[4]), half = atof(argv[5]) * 1000 / 111195.08, wide = half / std::cos(la * M_PI / 180);
+    const int n = atoi(argv[6]);
+    const std::vector<double> margins{1000, 2000, 3000, 4000, 5000, 6000};
+    struct Row { std::array<double, 6> fast, few, metres, load; Row() { fast.fill(NAN); few.fill(NAN); metres.fill(NAN); load.fill(NAN); } };
+    std::vector<Row> rows(static_cast<std::size_t>(n));
+    std::mt19937 rng(20261224);
+    std::uniform_real_distribution<double> u(-1, 1);
+    std::vector<std::array<double, 4>> points;
+    for (int k = 0; k < n; ++k) { const double a = la + u(rng) * half, b = lo + u(rng) * wide, c = la + u(rng) * half, d = lo + u(rng) * wide; points.push_back({a, b, c, d}); }
+    parallel(rows.size(), 5, [&](std::size_t k) {
+        const auto& p = points[k];
+        for (std::size_t m = 0; m < margins.size(); ++m) {
+            const double dy = margins[m] / 111195.08, dx = dy / std::cos((p[0] + p[2]) / 2 * M_PI / 180);
+            try {
+                const auto started = Clock::now();
+                const auto net = app::NavigationWorkflow::buildNetwork(set.roads({std::min(p[0], p[2]) - dy, std::min(p[1], p[3]) - dx, std::max(p[0], p[2]) + dy, std::max(p[1], p[3]) + dx, true}));
+                rows[k].load[m] = ms(started);
+                const auto s = net->model->snap({p[0], p[1]}, rm::Profile::Driving, true, 500), g = net->model->snap({p[2], p[3]}, rm::Profile::Driving, false, 500);
+                if (!s || !g || *s == *g) return;
+                const auto t = turnNetwork(*net);
+                const Reference ref(t);
+                rows[k].fast[m] = ref.shortest(t.start[*s], t.goal[*g], [&](std::uint32_t e) { return t.costs.seconds[e]; }).first;
+                rows[k].few[m] = ref.shortest(t.start[*s], t.goal[*g], [&](std::uint32_t e) { return t.costs.seconds[e] + 30 * t.costs.entersSignal[e]; }).first;
+                rows[k].metres[m] = ref.shortest(t.start[*s], t.goal[*g], [&](std::uint32_t e) { return t.lengthM[e]; }).first;
+            } catch (const std::exception&) { break; }  // 超出单次加载上限
+        }
+    });
+    for (std::size_t m = 0; m < margins.size(); ++m) {
+        printf("外扩 %2.0f km：", margins[m] / 1000);
+        std::vector<double> load;
+        for (const auto& r : rows) if (std::isfinite(r.load[m])) load.push_back(r.load[m]);
+        for (const auto& [name, get] : {std::pair{"路程最短", &Row::metres}, std::pair{"时间最短", &Row::fast}, std::pair{"少红绿灯", &Row::few}}) {
+            int used = 0, over1 = 0, over5 = 0;
+            double worst = 0;
+            for (const auto& r : rows) {
+                const auto& v = r.*get;
+                double best = INFINITY;
+                for (const double x : v) if (std::isfinite(x)) best = std::min(best, x);
+                if (!std::isfinite(v[m]) || !std::isfinite(best)) continue;
+                ++used;
+                const double more = v[m] / best - 1;
+                over1 += more > .01; over5 += more > .05; worst = std::max(worst, more);
+            }
+            printf(" %s %d 对，多 1%% 以上 %d、5%% 以上 %d、最多 %.1f%%；", name, used, over1, over5, 100 * worst);
+        }
+        printf(" 取路网 中位 %.0f ms\n", at(load, .5));
+    }
+    return 0;
+}
+
+// ---- 正式实现（RoadModel）的复验 ----
+static int officialMode(int& i, char** argv) {
+    const std::string what = argv[i++];  // check / perf
+    const auto l = load(i, argv);
+    const auto& model = *l.network->model;
+    const auto ch = rm::Algorithm::ContractionHierarchy, star = rm::Algorithm::AStar;
+    if (what == "perf") {
+        struct Ends { std::uint32_t a, b; };
+        std::vector<Ends> ends;
+        for (const auto& p : l.points) {
+            const auto s = model.snap({p[0], p[1]}, rm::Profile::Driving, true, 500), g = model.snap({p[2], p[3]}, rm::Profile::Driving, false, 500);
+            if (s && g && *s != *g) ends.push_back({*s, *g});
+        }
+        const auto queries = [&](const char* name, rm::Profile profile, rm::Algorithm algorithm) {
+            std::vector<double> times;
+            int used = 0;
+            for (const auto& e : ends) {
+                const auto t = Clock::now();
+                const auto r = model.route(e.a, e.b, profile, {}, {}, algorithm);
+                if (r.status != algorithms::RouteStatus::Success) continue;
+                times.push_back(ms(t));
+                used += std::string(r.algorithm) == "CH";
+            }
+            printf("  %s：中位 %.2f ms，P95 %.2f ms，%d 条，CH 回答 %d\n", name, at(times, .5), at(times, .95), int(times.size()), used);
+        };
+        const double before = rss();
+        printf("路网 %d 节点 / %d 边，常驻内存 %.0f MiB\n", int(l.network->graph().nodes.size()), int(l.network->graph().edges.size()), before);
+        auto t = Clock::now();
+        model.route(ends[0].a, ends[0].b, rm::Profile::Driving);
+        printf("第一次行车规划（含通行时间与信号路口）%.0f ms\n", ms(t));
+        queries("路程最短 A*", rm::Profile::Driving, star);
+        queries("时间最短 A*", rm::Profile::Fastest, star);
+        queries("少红绿灯 A*", rm::Profile::FewerSignals, star);
+        const double costs = rss();
+        t = Clock::now(); bool ok = model.prepare(ch, rm::Profile::Driving); printf("CH 预处理 路程最短 %.2f s（%s），内存 +%.0f MiB\n", ms(t) / 1000, ok ? "成功" : "失败", rss() - costs);
+        const double one = rss();
+        t = Clock::now(); ok = model.prepare(ch, rm::Profile::FewerSignals); printf("CH 预处理 少红绿灯（含时间最短）%.2f s（%s），内存 +%.0f MiB\n", ms(t) / 1000, ok ? "成功" : "失败", rss() - one);
+        queries("路程最短 CH", rm::Profile::Driving, ch);
+        queries("时间最短 CH", rm::Profile::Fastest, ch);
+        queries("少红绿灯 CH", rm::Profile::FewerSignals, ch);
+        printf("峰值内存 %.0f MiB\n", statusMb("VmHWM:"));
+        return 0;
+    }
+    const auto t = turnNetwork(*l.network);
+    const Reference ref(t);
+    std::map<std::uint64_t, std::uint32_t> index;
+    for (std::uint32_t e = 0; e < l.network->graph().edges.size(); ++e) index[l.network->graph().edges[e].id.value] = e;
+    const auto all = pairs(l, t);
+    model.prepare(ch, rm::Profile::FewerSignals);
+    model.prepare(ch, rm::Profile::Driving);
+    std::atomic<int> reached{0}, wrong{0}, bad{0}, differs{0}, limited{0}, toFastest{0}, over{0}, shortest{0};
+    std::vector<std::array<double, 4>> rows(all.size(), {NAN, NAN, NAN, NAN});
+    std::vector<std::array<double, 3>> cases(all.size(), {NAN, NAN, NAN});
+    parallel(all.size(), 4, [&](std::size_t k) {
+        const auto& p = all[k];
+        const double least = ref.shortest(p.a, p.b, [&](std::uint32_t e) { return t.costs.seconds[e]; }).first;
+        if (!std::isfinite(least)) return;
+        ++reached;
+        const double weighted = ref.shortest(p.a, p.b, [&](std::uint32_t e) { return t.costs.seconds[e] + 30 * t.costs.entersSignal[e]; }).first;
+        const double metres = ref.shortest(p.a, p.b, [&](std::uint32_t e) { return t.lengthM[e]; }).first;
+        const auto near = [](double a, double b) { return std::abs(a - b) <= 1e-6 * (1 + b); };
+        const auto get = [&](rm::Profile profile, rm::Algorithm algorithm) {
+            auto r = model.route(p.from, p.to, profile, {}, {}, algorithm);
+            Edges edges;
+            for (const auto id : r.edges) edges.push_back(index.at(id.value));
+            if (r.status != algorithms::RouteStatus::Success || !violation(t, p, edges).empty() || !near(r.travel_seconds, t.seconds(edges)) || r.signal_junctions != t.lights(edges)) ++bad;
+            return r;
+        };
+        const auto fast = get(rm::Profile::Fastest, star), few = get(rm::Profile::FewerSignals, star), road = get(rm::Profile::Driving, star);
+        wrong += !near(fast.travel_seconds, least);
+        shortest += !near(road.total_cost_m, metres);
+        const double cost = few.travel_seconds + 30 * few.signal_junctions;
+        if (near(cost, weighted)) ; else { ++limited; toFastest += few.edges == fast.edges; if (cost < weighted) ++wrong; cases[k] = {weighted - least, few.travel_seconds / least, double(fast.signal_junctions - few.signal_junctions)}; }
+        over += few.travel_seconds > least * 1.25 * (1 + 1e-6) || few.signal_junctions > fast.signal_junctions;
+        for (const auto profile : {rm::Profile::Fastest, rm::Profile::FewerSignals, rm::Profile::Driving}) {
+            const auto a = get(profile, ch);
+            differs += !near(a.total_cost_m, (profile == rm::Profile::Fastest ? fast : profile == rm::Profile::FewerSignals ? few : road).total_cost_m);
+        }
+        rows[k] = {fast.travel_seconds, double(fast.signal_junctions), few.travel_seconds, double(few.signal_junctions)};
+    });
+    std::array<double, 4> sum{};
+    for (const auto& r : rows) if (std::isfinite(r[0])) for (int c = 0; c < 4; ++c) sum[std::size_t(c)] += r[std::size_t(c)];
+    const double n = reached;
+    printf("可达 %d 对；时间最短或少红绿灯不是最优 %d；路程最短不是最优 %d；违反通行规则或时间、路口数不符 %d；CH 与 A* 不同 %d；超过 1.25 倍或红绿灯更多 %d\n",
+           reached.load(), wrong.load(), shortest.load(), bad.load(), differs.load(), over.load());
+    printf("时间最短平均 %.0f s、%.2f 个信号路口；少红绿灯平均 %.0f s、%.2f 个；上限改变了 %d 条路线，其中 %d 条就是时间最短路线\n", sum[0] / n, sum[1] / n, sum[2] / n, sum[3] / n, limited.load(), toFastest.load());
+    for (const auto& c : cases) if (std::isfinite(c[0])) printf("  上限内的路线：用时 %.3f 倍，少 %.0f 个路口\n", c[1], c[2]);
+    return wrong || bad || differs || over || shortest;
+}
+
+int main(int argc, char** argv) {
+    QCoreApplication application(argc, argv);
+    setvbuf(stdout, nullptr, _IOLBF, 0);
+    if (argc < 7) { puts("参数见 bench.cpp 开头"); return 2; }
+    const std::string mode = argv[1];
+    if (mode == "margin") return marginMode(argv);
+    int i = 2;
+    if (mode == "official") return officialMode(i, argv);
+    const std::string which = mode == "perf" ? argv[i++] : "";
+    auto t0 = Clock::now();
+    const auto l = load(i, argv);
+    const auto& g = l.network->graph();
+    printf("路网 %zu 节点 %zu 条有向边（%.0f ms）\n", g.nodes.size(), g.edges.size(), ms(t0));
+    if (mode == "lights") return signalsMode(*l.network);
+    t0 = Clock::now();
+    const auto t = turnNetwork(*l.network);
+    const auto q = pairs(l, t);
+    printf("机动车边 %zu，信号路口 %d，转向图 %d 节点，禁止转向 %zu（%.0f ms）；起终点 %zu 对\n", l.network->model->edge_count(rm::Profile::Driving), t.costs.signalJunctions, t.size, t.bans.size(), ms(t0), q.size());
+
+    if (mode == "inspect") {
+        const Reference ref(t);
+        const auto& roads = *l.network->roads;
+        for (std::size_t k = 0; k < q.size(); ++k) {
+            const auto edges = ref.shortest(q[k].a, q[k].b, [&](std::uint32_t e) { return t.costs.seconds[e]; }).second;
+            printf("路线 %zu：计 %d 个路口，另一种数法 %d\n", k, t.lights(edges), countAlong(t, edges));
+            double m = 0;
+            for (const auto e : edges) {
+                m += t.lengthM[e];
+                const auto edge = quint32(g.edges[e].id.value - 1);
+                const bool light = data::isTrafficSignal(roads, t.to[e]);
+                if (!light && !t.costs.entersSignal[e]) continue;
+                const auto& node = roads.nodeAt(t.to[e]);
+                printf("  %7.0f m %s 路口 %-4d %s %.6f,%.6f %s\n", m, t.costs.entersSignal[e] ? "[计 1]" : "      ", t.costs.junction[t.to[e]],
+                    !light ? "无灯节点" : app::signalFacesEdge(roads, edge) ? "红绿灯  " : "反向的灯", node.lat, node.lon, qPrintable(roads.displayName(roads.edgeAt(edge).way)));
+            }
+        }
+        return 0;
+    }
+    if (mode == "perf") {
+        const int rounds = atoi(argv[i++]);
+        if (which == "direct") {  // 层次还没准备好时，在同一张图上直接搜索（朴素 Dijkstra，单线程）
+            const Reference ref(t);
+            std::vector<double> fast, few;
+            for (int r = 0; r < rounds; ++r)
+                for (const auto& p : q) {
+                    t0 = Clock::now();
+                    ref.shortest(p.a, p.b, [&](std::uint32_t e) { return t.costs.seconds[e]; });
+                    fast.push_back(ms(t0));
+                    t0 = Clock::now();
+                    ref.shortest(p.a, p.b, [&](std::uint32_t e) { return t.costs.seconds[e] + 30 * t.costs.entersSignal[e]; });
+                    few.push_back(ms(t0));
+                }
+            printf("DIRECT 最快 中位 %.1f P95 %.1f ms；少红绿灯 中位 %.1f P95 %.1f ms；样本 %zu\n", at(fast, .5), at(fast, .95), at(few, .5), at(few, .95), fast.size());
+            return 0;
+        }
+        const double before = rss();
+        { QFile c("/proc/self/clear_refs"); if (c.open(QIODevice::WriteOnly)) c.write("5"); }
+        t0 = Clock::now();
+        std::unique_ptr<Options> options;
+        if (which == "A") options = prepareA(t, {});
+        else if (which == "C") options = prepareC(t, {});
+        else if (!l.network->model->prepare(rm::Algorithm::ContractionHierarchy, rm::Profile::Driving)) return 3;
+        const double prepared = ms(t0), peak = statusMb("VmHWM:") - before, kept = rss() - before;
+        std::vector<double> fast, few;
+        for (int r = -1; r < rounds; ++r)  // 第一轮预热，不计
+            for (const auto& p : q) {
+                t0 = Clock::now();
+                if (options) options->fastest(p.a, p.b);
+                else l.network->model->route(p.from, p.to, rm::Profile::Driving, {}, {}, rm::Algorithm::ContractionHierarchy);
+                if (r >= 0) fast.push_back(ms(t0));
+                if (!options) continue;
+                t0 = Clock::now();
+                options->fewerSignals(p.a, p.b);
+                if (r >= 0) few.push_back(ms(t0));
+            }
+        printf("PERF %s 准备 %.0f ms；增加内存 %.1f MiB；准备时峰值 %.1f MiB；最快 中位 %.3f P95 %.3f ms；少红绿灯 中位 %.3f P95 %.3f ms；样本 %zu\n",
+            which.c_str(), prepared, kept, peak, at(fast, .5), at(fast, .95), at(few, .5), at(few, .95), fast.size());
+        if (which == "C") { auto& s = statisticsC(); const double n = double(s.queries); printf("C 平均每次：红绿灯更少的备选 %.1f，展开 %.1f，绕圈 %.1f，过于相似 %.1f\n", s.candidates / n, s.unpacked / n, s.loops / n, s.similar / n); }
+        return 0;
+    }
+
+    // ---- 质量 ----
+    const std::vector<double> penalties{15, 30, 60, 120};
+    const std::vector<CParameters> limits{{1.25, .95, 200}, {1.25, .8, 200}, {1.25, 1.01, 200}, {1.10, .95, 200}};
+    std::unique_ptr<Options> a;
+    std::vector<std::unique_ptr<Options>> c(limits.size());
+    std::vector<std::thread> prepare;
+    prepare.emplace_back([&] { a = prepareA(t, {}); });
+    for (std::size_t k = 0; k < limits.size(); ++k) prepare.emplace_back([&, k] { c[k] = prepareC(t, limits[k]); });
+    for (auto& th : prepare) th.join();
+    const Reference ref(t);
+    struct Row {
+        bool reached = false;
+        Route distance, fast, aFast;
+        std::vector<Route> byPenalty, byLimit;
+        Route aFew;
+        int fewest = -1;
+        double fewestSeconds = 0, productMetres = 0;
+        std::string wrong;
+    };
+    std::vector<Row> rows(q.size());
+    const auto route = [&](std::pair<double, Edges> x) { Route r; r.reached = std::isfinite(x.first); r.seconds = t.seconds(x.second); r.lights = t.lights(x.second); r.edges = std::move(x.second); return r; };
+    parallel(q.size(), 6, [&](std::size_t k) {
+        auto& r = rows[k];
+        const auto& p = q[k];
+        const auto& s = t.costs.seconds;
+        r.fast = route(ref.shortest(p.a, p.b, [&](std::uint32_t e) { return s[e]; }));
+        r.aFast = a->fastest(p.a, p.b);
+        r.aFew = a->fewerSignals(p.a, p.b);
+        const auto same = [](double x, double y) { return std::abs(x - y) <= 1e-6 * (1 + y); };
+        const auto wrong = [&](const std::string& text) { if (r.wrong.empty()) r.wrong = text; };
+        if (r.aFast.reached != r.fast.reached || r.aFew.reached != r.fast.reached) wrong("A 可达性不同");
+        for (std::size_t j = 0; j < c.size(); ++j) {
+            const auto f = c[j]->fastest(p.a, p.b);
+            if (f.reached != r.fast.reached || (f.reached && !same(f.seconds, r.fast.seconds))) wrong("C 最快路线与参照不同");
+            r.byLimit.push_back(c[j]->fewerSignals(p.a, p.b));
+            if (r.byLimit.back().reached != r.fast.reached) wrong("C 可达性不同");
+        }
+        if (!(r.reached = r.fast.reached)) return;
+        r.distance = route(ref.shortest(p.a, p.b, [&](std::uint32_t e) { return t.lengthM[e]; }));
+        const auto product = l.network->model->route(p.from, p.to, rm::Profile::Driving);
+        if (product.status == algorithms::RouteStatus::Success && product.message.empty() && !same(product.total_distance_m, t.metres(r.distance.edges))) wrong("转向图与正式程序的最短路程不同");
+        for (const double x : penalties) r.byPenalty.push_back(route(ref.shortest(p.a, p.b, [&](std::uint32_t e) { return s[e] + x * t.costs.entersSignal[e]; })));
+        const auto cost = [](const Route& x) { return x.seconds + 30 * x.lights; };
+        if (!same(r.aFast.seconds, r.fast.seconds)) wrong("A 最快路线与参照不同");
+        if (!same(cost(r.aFew), cost(r.byPenalty[1]))) wrong("A 少红绿灯路线与参照不同");
+        std::tie(r.fewest, r.fewestSeconds) = ref.fewest(p.a, p.b, 1.25 * r.fast.seconds);
+        for (const auto* x : {&r.aFast, &r.aFew, &r.byLimit[0], &r.byLimit[1], &r.byLimit[2], &r.byLimit[3]})
+            if (const auto v = violation(t, p, x->edges); !v.empty()) wrong("违规：" + v);
+        for (const auto& x : r.byLimit) if (x.lights < r.fewest) wrong("C 少于精确下限");
+    });
+
+    std::map<std::string, int> wrong;
+    std::vector<const Row*> ok;
+    for (const auto& r : rows) { if (!r.wrong.empty()) ++wrong[r.wrong]; if (r.reached) ok.push_back(&r); }
+    printf("可达 %zu/%zu；与参照不符 %zu 种\n", ok.size(), rows.size(), wrong.size());
+    for (const auto& [text, n] : wrong) printf("  不符：%s × %d\n", text.c_str(), n);
+    {
+        std::map<int, int> difference;
+        int total = 0, along = 0;
+        for (const auto* r : ok)
+            for (const auto* x : {&r->fast, &r->aFew}) { const int n = countAlong(t, x->edges); ++difference[x->lights - n]; total += x->lights; along += n; }
+        printf("红绿灯计数核对（%zu 条路线）：按路口 %d，沿路线数 %d；差值分布", 2 * ok.size(), total, along);
+        for (const auto& [d, n] : difference) printf(" %+d:%d", d, n);
+        puts("");
+    }
+    const auto line = [&](const std::string& name, const std::function<const Route&(const Row&)>& get) {
+        std::vector<double> lights, saved, added, addedPct, perSignal, overlap, metres;
+        int fewer = 0, same = 0, optimal = 0, over = 0, poor = 0;
+        for (const auto* r : ok) {
+            const auto& x = get(*r);
+            lights.push_back(x.lights);
+            const int s = r->fast.lights - x.lights;
+            const double d = x.seconds - r->fast.seconds;
+            saved.push_back(s); added.push_back(d); addedPct.push_back(100 * d / std::max(1., r->fast.seconds));
+            overlap.push_back(100 * shared(t, x.edges, r->fast.edges));
+            metres.push_back(t.metres(x.edges) / 1000);
+            same += x.edges == r->fast.edges || (s == 0 && std::abs(d) < 1e-6);
+            optimal += x.lights <= r->fewest;
+            over += x.seconds > 1.25 * r->fast.seconds * (1 + 1e-9);
+            if (s > 0) { ++fewer; perSignal.push_back(d / s); poor += d / s > 120; }
+        }
+        const auto sum = [](const std::vector<double>& v) { double x = 0; for (const double y : v) x += y; return x; };
+        const double n = double(ok.size());
+        printf("  %-22s 平均红绿灯 %.2f（省 %.2f）；加时 平均 %.0f s（%.1f%%）P95 %.0f s；每省一个 总体 %.0f s 中位 %.0f s；有减少 %d 条，与最快相同 %d 条，达到精确最少 %d 条，超过 1.25 倍 %d 条，每省一个多花 >120 s 的 %d 条；与最快重合 中位 %.0f%%；路程 平均 %.1f km\n",
+            name.c_str(), sum(lights) / n, sum(saved) / n, sum(added) / n, sum(addedPct) / n, at(added, .95), sum(saved) > 0 ? sum(added) / sum(saved) : NAN, at(perSignal, .5), fewer, same, optimal, over, poor, at(overlap, .5), sum(metres) / n);
+    };
+    {
+        double e = 0, s = 0; for (const auto* r : ok) { e += r->fewest; s += r->fewestSeconds - r->fast.seconds; }
+        printf("  精确最少（≤1.25 倍）    平均红绿灯 %.2f；加时 平均 %.0f s\n", e / double(ok.size()), s / double(ok.size()));
+    }
+    line("现有：路程最短", [](const Row& r) -> const Route& { return r.distance; });
+    line("时间最短", [](const Row& r) -> const Route& { return r.fast; });
+    for (std::size_t k = 0; k < penalties.size(); ++k) line("A 每个 " + std::to_string(int(penalties[k])) + " s", [k](const Row& r) -> const Route& { return r.byPenalty[k]; });
+    for (std::size_t k = 0; k < limits.size(); ++k) { char name[64]; snprintf(name, sizeof name, "C ≤%.2f 相似≤%.0f%%", limits[k].maxStretch, 100 * std::min(1., limits[k].maxShared)); line(name, [k](const Row& r) -> const Route& { return r.byLimit[k]; }); }
+    int aBetter = 0, cBetter = 0, equal = 0, mixed = 0;
+    for (const auto* r : ok) {
+        const auto &x = r->aFew, &y = r->byLimit[0];
+        const bool sameTime = std::abs(x.seconds - y.seconds) < 1e-6;
+        if (x.lights == y.lights && sameTime) ++equal;
+        else if (x.lights <= y.lights && x.seconds <= y.seconds + 1e-6) ++aBetter;
+        else if (y.lights <= x.lights && y.seconds <= x.seconds + 1e-6) ++cBetter;
+        else ++mixed;
+    }
+    printf("  A(30 s) 与 C(默认) 逐条比较：相同 %d；A 两项都不差且至少一项更好 %d；C 两项都不差且至少一项更好 %d；各有取舍 %d\n", equal, aBetter, cBetter, mixed);
+    if (i < argc) {
+        QFile f(argv[i]);
+        if (f.open(QIODevice::WriteOnly)) {
+            f.write("reached,shortest_s,shortest_sig,fast_s,fast_sig,A_s,A_sig,C_s,C_sig,min_sig,min_s\n");
+            for (const auto& r : rows) {
+                if (!r.reached) { f.write("0,,,,,,,,,,\n"); continue; }
+                f.write(QString::asprintf("1,%.1f,%d,%.1f,%d,%.1f,%d,%.1f,%d,%d,%.1f\n", r.distance.seconds, r.distance.lights, r.fast.seconds, r.fast.lights, r.aFew.seconds, r.aFew.lights,
+                    r.byLimit[0].seconds, r.byLimit[0].lights, r.fewest, r.fewestSeconds).toUtf8());
+            }
+        }
+    }
+    return wrong.empty() ? 0 : 1;
+}

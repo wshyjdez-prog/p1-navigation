@@ -10,21 +10,27 @@
 #include "app/NavigationWorkflow.h"
 #include "contracts/ImportedDataset.h"
 #include "data/import/PoiSearch.h"
-#include <QLabel>
-#include <QFontMetricsF>
 #include <QLineEdit>
-#include <QToolButton>
+#include <QListWidget>
+#include <QScopedValueRollback>
+#include <QSignalBlocker>
 #include "data/osmx/OsmxCache.h"
 #include "pal/linux/renderer/LinuxRenderer.h"
 #include "pal/linux/renderer/GpuSupport.h"
 #include "pal/linux/renderer/MapCamera.h"
 #include "MapFrame.h"
+#include "MapOverlays.h"
+#include "MapPainting.h"
 #include "MapGlLayer.h"
 #include "BuildingStore.h"
 #include "FollowCamera.h"
 #include "SceneLabels.h"
 #include "RouteSplit.h"
+#include "app/RoutePlanning.h"
+#include "app/guidance/RouteGuidance.h"
+#include "algorithms/roadmodel/RoadModel.h"
 #include "ui/common/Components.h"
+#include "ui/common/Icons.h"
 #include "ui/common/Theme.h"
 #include <QtConcurrent>
 #include <QContextMenuEvent>
@@ -32,16 +38,14 @@
 #include <QFileDialog>
 #include <QElapsedTimer>
 #include <QFutureWatcher>
-#include <QGridLayout>
 #include <QMenu>
 #include <QActionGroup>
 #include <QComboBox>
+#include <array>
 #include <tuple>
 #include <functional>
 #include <QMouseEvent>
 #include <QPainter>
-#include <QPainterPath>
-#include <QRadialGradient>
 #include <QShortcut>
 #include <QTimer>
 #include <QWheelEvent>
@@ -79,7 +83,6 @@ public:
     bool draggingMarker() const {return markerDrag_;}
     void setFrame(const QImage& frame,QRectF view) {frame_=frame;frameView_=view;setProperty("hasFrame",true);refresh();}
     void setViewport(const MapCamera& camera,QColor background) {camera_=camera;view_=camera.view;background_=background;refresh();}
-    void setNotice(const QString& text) {notice_=text;setProperty("mapNotice",text);refresh();}
     // GPU rendering: the scene is painted straight into the OpenGL layer for
     // the current view, instead of a frame prepared by the CPU worker.
     using ScenePainter=std::function<void(QPainter&,const MapCamera&)>;
@@ -95,7 +98,7 @@ public:
     },[this](QPainter& p){
         QElapsedTimer timer;timer.start();
         if(scene_&&view_.isValid())scene_(p,camera_);else p.fillRect(rect(),background_);
-        paintNotice(p);setProperty("gpuPaintMs",timer.nsecsElapsed()/1e6);setProperty("gpuFrames",property("gpuFrames").toULongLong()+1);});}
+        setProperty("gpuPaintMs",timer.nsecsElapsed()/1e6);setProperty("gpuFrames",property("gpuFrames").toULongLong()+1);});}
     bool gpuActive() const {return gl_&&gl_->isVisibleTo(this);}
     void setGpuActive(bool on) {
         if(!gl_||on==gpuActive()) return;
@@ -113,6 +116,7 @@ signals:
     void orbited(QPointF pixels); // turn and tilt
     void groundFailed(const QString& error);
     void clicked(QPointF fraction);
+    void dropped(); // the map was dragged and let go
     void menuRequested(QPoint position);
     void markerDragStarted();
     void markerDragged(QPointF fraction);
@@ -122,16 +126,6 @@ protected:
         if(gpuActive()) return; // covered by the OpenGL layer
         QPainter p(this);p.fillRect(rect(),background_);
         if(!frame_.isNull()) p.drawImage(mapFrameTargetRect(frameView_,view_,size()),frame_);
-        else {p.setPen(palette().text().color());p.drawText(rect(),Qt::AlignCenter,"从菜单选择已导入地图，或先导入地图文件");}
-        paintNotice(p);
-    }
-    void paintNotice(QPainter& p) {
-        if(!notice_.isEmpty()) {
-            const QRect bounds(20,height()-118,std::max(1,width()-40),48);
-            const auto textRect=p.fontMetrics().boundingRect(bounds,Qt::AlignLeft|Qt::AlignVCenter|Qt::TextWordWrap,notice_);
-            p.fillRect(textRect.adjusted(-8,-4,8,4),palette().base());
-            p.setPen(palette().text().color());p.drawText(bounds,Qt::AlignLeft|Qt::AlignVCenter|Qt::TextWordWrap,notice_);
-        }
     }
     void resizeEvent(QResizeEvent*) override {if(gl_)gl_->setGeometry(rect());emit resized();}
     void wheelEvent(QWheelEvent* e) override {
@@ -160,8 +154,9 @@ protected:
         if(orbit_&&(e->button()==Qt::MiddleButton||e->button()==Qt::LeftButton)) {orbit_=false;setCursor(Qt::OpenHandCursor);return;}
         if(e->button()!=Qt::LeftButton) return;
         if(markerDrag_) {markerDrag_=false;setCursor(overHandle(e->position())?Qt::SizeAllCursor:Qt::OpenHandCursor);emit markerDragFinished();return;}
-        if(drag_&&!moved_) emit clicked({e->position().x()/width(),e->position().y()/height()});
-        drag_=false;setCursor(Qt::OpenHandCursor);
+        const bool click=drag_&&!moved_,drop=drag_&&moved_;drag_=false;setCursor(Qt::OpenHandCursor);
+        if(click) emit clicked({e->position().x()/width(),e->position().y()/height()});
+        if(drop) emit dropped();
     }
     void contextMenuEvent(QContextMenuEvent* e) override {
         emit menuRequested(e->reason()==QContextMenuEvent::Keyboard?rect().center():e->pos());e->accept();
@@ -186,429 +181,50 @@ private:
         for(const auto& handle:handles_)if(QLineF(handle,position).length()<=kHandleRadius)return true;
         return false;}
     QImage frame_;QRectF frameView_,view_;QColor background_{"#F2F3F4"};
-    QString notice_;QPointF pressed_,last_;bool drag_=false,moved_=false,markerDrag_=false,orbit_=false;
+    QPointF pressed_,last_;bool drag_=false,moved_=false,markerDrag_=false,orbit_=false;
     QVector<QPointF> handles_;
     MapGlLayer* gl_=nullptr;ScenePainter scene_;
     MapCamera camera_;std::shared_ptr<const renderer::GroundScene> ground_;
 };
-struct Prepared {renderer::RenderResult render;double totalMs=0;QImage tile;QString tileKey;};
-// One simulated GPS fix for drawing; age 0 = newest, 1 = oldest kept.
-struct GpsDot {QPointF geo;double accuracyM=0;double age=0;bool latest=false;};
-// The user's own location from the 定位 button (GeoClue2 or IP lookup).
-struct UserFix {QPointF geo;double accuracyM=0;bool ip=false;};
-// Same shape as LinuxRenderer's CurrentPosition marker (halo, white ring, heading arrow),
-// in map.position blue for the user's own location.
-void drawPositionIcon(QPainter& p,QPointF c,QColor color,bool dark,double headingDeg=0,double radius=11){
-    p.save();QColor halo=color;halo.setAlpha(42);p.setPen(Qt::NoPen);p.setBrush(halo);p.drawEllipse(c,radius+7,radius+7);
-    p.setPen(QPen(Qt::white,3));p.setBrush(color);p.drawEllipse(c,radius,radius);
-    p.translate(c);p.rotate(headingDeg);QPainterPath arrow;arrow.moveTo(0,-radius+2);arrow.lineTo(radius-4,radius-4);
-    arrow.lineTo(0,radius-6);arrow.lineTo(-radius+4,radius-4);arrow.closeSubpath();
-    p.setPen(Qt::NoPen);p.setBrush(dark?QColor("#1B2A55"):QColor(Qt::white));p.drawPath(arrow);p.restore();
-}
-// Simulated GPS fixes: soft, semi-transparent blobs that fade with age, plus
-// the reported-accuracy circle of the newest fix. They are drawn after the
-// renderer frame, so the current-position marker and the guidance card are
-// clipped out to keep both readable.
-void drawGpsCloud(QPainter& p,const QVector<GpsDot>& dots,const std::function<QPointF(QPointF)>& screen,
-    double metresPerPixel,QColor color,std::optional<QPointF> marker,std::optional<QRectF> card,QSize size) {
-    if(dots.isEmpty()) return;
-    QPainterPath visible;visible.addRect(QRectF(QPointF(),size));
-    if(marker){QPainterPath hole;hole.addEllipse(*marker,18,18);visible=visible.subtracted(hole);}
-    if(card){QPainterPath hole;hole.addRoundedRect(*card,14,14);visible=visible.subtracted(hole);}
-    p.save();p.setClipPath(visible);p.setPen(Qt::NoPen);
-    for(const auto& dot:dots){
-        const auto c=screen(dot.geo);const double radius=dot.latest?13:11;
-        const int alpha=int(std::lround(185*(1-.7*std::clamp(dot.age,0.,1.))));
-        QColor core=color,mid=color,edge=color;core.setAlpha(alpha);mid.setAlpha(alpha*45/100);edge.setAlpha(0);
-        QRadialGradient blur(c,radius);blur.setColorAt(0,core);blur.setColorAt(.45,mid);blur.setColorAt(1,edge);
-        p.setBrush(blur);p.drawEllipse(c,radius,radius);
-        if(dot.latest&&metresPerPixel>0){
-            const double r=dot.accuracyM/metresPerPixel;
-            if(r>=8){QColor fill=color,ring=color;fill.setAlpha(26);ring.setAlpha(110);
-                p.setBrush(fill);p.setPen(QPen(ring,1,Qt::DashLine));p.drawEllipse(c,r,r);p.setPen(Qt::NoPen);}
-            QColor dotCore=color;dotCore.setAlpha(210);p.setBrush(dotCore);p.drawEllipse(c,2.5,2.5);
-        }
-    }
-    p.restore();
-}
-// Map pin: round head with a hole, tapering to a tip at the POI position.
-constexpr double kPoiPinHeadY=20;
-QPainterPath poiPinPath(QPointF tip,double scale) {
-    const double r=9*scale,cy=tip.y()-kPoiPinHeadY*scale,x=tip.x();
-    QPainterPath pin;pin.setFillRule(Qt::OddEvenFill);
-    pin.moveTo(tip);
-    pin.cubicTo(QPointF(x-2.5*scale,tip.y()-6*scale),QPointF(x-r,cy+6*scale),QPointF(x-r,cy));
-    pin.arcTo(QRectF(x-r,cy-r,2*r,2*r),180,-180);
-    pin.cubicTo(QPointF(x+r,cy+6*scale),QPointF(x+2.5*scale,tip.y()-6*scale),tip);
-    pin.closeSubpath();
-    pin.addEllipse(QPointF(x,cy),r*.42,r*.42);
-    return pin;
-}
-// First five characters of a POI name; longer names end with an ellipsis.
-QString poiShortName(const QString& name) {
-    const auto chars=name.trimmed().toUcs4();
-    if(chars.size()<=5) return name.trimmed();
-    return QString::fromUcs4(reinterpret_cast<const char32_t*>(chars.constData()),5)+QStringLiteral("…");
-}
-// Everything a map picture shows apart from the base tiles.
-struct MapContent {
-    app::WorkflowResult state;std::shared_ptr<const app::MapDataSource> map;MapColors colors;bool dark=false;
-    std::optional<QPointF> start,end;QVector<QPair<QPointF,QString>> pois;int selectedPoi=-1;QVector<QPointF> track;
-    std::optional<contracts::NavigationSnapshot> navigation;QVector<GpsDot> gps;std::optional<QPointF> truth;bool realGps=false;
-    std::optional<UserFix> mine;bool startIsMine=false;std::optional<RouteSplit> driven;
-    std::optional<VehiclePose> vehicle; // 3D navigation: the smoothly moving icon
-};
-// Same geometry as LinuxRenderer's guidance overlay.
-std::optional<QRectF> guidanceCard(const MapContent& c,QSize size) {
-    if(!c.navigation||!c.navigation->guidance)return std::nullopt;
-    return QRectF(24,84,std::min(360.,size.width()-48.),116);
-}
-const char* const kEmptyMapText="从菜单选择已导入地图\n拖动浏览 · 滚轮缩放 · 右键设置起终点";
-renderer::MapScene buildScene(const MapContent& c,const MapCamera& camera,std::optional<QPointF>& markerScreen);
-void paintForeground(QPainter& p,const MapContent& c,const MapCamera& camera,std::optional<QPointF> markerScreen);
-Prepared draw(const MapContent& c,quint64 roadsRevision,QRectF view,QSize size,QImage cache,QString key,
-    QImage previousTile,QString previousTileKey,QImage pyramidBase,QRectF pyramidView) {
-    QElapsedTimer timer;timer.start();Prepared out;std::optional<QPointF> markerScreen;const MapCamera camera{view,size};auto scene=buildScene(c,camera,markerScreen);
-    const auto tileKey=scene.dataVersion+QString("/%1/%2/%3/%4/%5/%6/%7x%8")
-        .arg(roadsRevision).arg(view.left(),0,'g',17).arg(view.top(),0,'g',17)
-        .arg(view.width(),0,'g',17).arg(view.height(),0,'g',17).arg(c.colors.land.name()).arg(size.width()).arg(size.height());
-    QImage base;
-    if(previousTileKey==tileKey&&previousTile.size()==size) base=previousTile;
-    else {
-        base=reprojectMapFrame(pyramidBase,pyramidView,view,size,c.colors.land);
-        if(!c.map){QPainter p(&base);p.setPen(c.colors.label);p.drawText(base.rect(),Qt::AlignCenter,kEmptyMapText);}
-    }
-    out.tile=base;out.tileKey=tileKey;
-    scene.tiles.append({tileKey,QRectF(QPointF(),size),base,0,tileKey,renderer::MapSource::Real});
-    out.render=renderer::LinuxRenderer::render(
-        scene,c.navigation?&*c.navigation:nullptr,size,renderer::RenderMode::CachedBase,0,cache,key);
-    if(!out.render.frame.isNull()&&c.map){QPainter p(&out.render.frame);paintForeground(p,c,camera,markerScreen);}
-    out.totalMs=timer.nsecsElapsed()/1e6;return out;
-}
-renderer::MapScene buildScene(const MapContent& c,const MapCamera& camera,std::optional<QPointF>& markerScreen) {
-    const auto& state=c.state;const auto& map=c.map;const auto& colors=c.colors;const auto& navigation=c.navigation;
-    const auto& start=c.start;const auto& end=c.end;const auto& track=c.track;const auto& gps=c.gps;const bool startIsMine=c.startIsMine;
-    renderer::MapScene scene;scene.logicalSize=camera.size;scene.source=renderer::MapSource::Real;
-    scene.dataVersion=map?map->info().version:"empty";scene.darkMode=c.dark;
-    auto screen=[&](QPointF geo){return camera.screen(mapProject(geo));};
-    auto line=[&](const QVector<QPointF>& points,const QString& id,QColor color,double width,int z) {
-        if(!map||points.size()<2) return;
-        renderer::RouteLine route;route.id=id;route.source=renderer::MapSource::Real;route.dataVersion=scene.dataVersion;
-        route.color=color;route.width=width;route.zOrder=z;
-        // Points closer than half a pixel add work but nothing visible.
-        auto add=[&](auto&& at,int count){
-            route.points.clear();route.points.reserve(count);
-            for(int i=0;i<count;++i){const QPointF p=at(i);
-                if(route.points.isEmpty()||i==count-1||QLineF(route.points.back(),p).length()>=.5)route.points.append(p);}
-            if(route.points.size()>=2)scene.routes.append(route);};
-        if(camera.flat()){add([&](int i){return screen(points[i]);},int(points.size()));return;}
-        // Tilted: the parts of the line in front of the eye.
-        QVector<QPointF> world;world.reserve(points.size());for(const auto& geo:points)world.append(mapProject(geo));
-        const auto parts=camera.screenLine(world);
-        for(int k=0;k<parts.size();++k){route.id=k?id+QString("-%1").arg(k):id;add([&](int i){return parts[k][i];},int(parts[k].size()));}
-    };
-    // Track points set on the map are drawn below as a 3 px line with numbered
-    // dots; a CSV trajectory (different points) keeps the thin observation line.
-    // While simulated GPS dots are shown they already represent the observations.
-    if(state.observations!=track&&gps.isEmpty()) line(state.observations,"trajectory",colors.track,2,10);
-    line(track,"trackPoints",colors.track,3,11);
-    // While navigating only the part still ahead is drawn.
-    line(c.driven?routeAhead(state.route,*c.driven):state.route,"astar",colors.route,6,12);
-    line(state.matched,"fmm",colors.matched,5,14);
-    // A start set by 定位到我的位置 is drawn as the blue position icon (overlay) instead of “A”.
-    if(map&&start&&!startIsMine) scene.markers.append({"start",screen(*start),renderer::MarkerKind::Start,QColor("#23875B"),"A",10,20});
-    if(map&&end) scene.markers.append({"end",screen(*end),renderer::MarkerKind::End,QColor("#D64F50"),"B",10,20});
-    if(map&&navigation&&navigation->currentPosition&&
-       navigation->currentPosition->coordinate.crs==contracts::CoordinateSystem::WGS84) {
-        const auto& position=navigation->currentPosition->coordinate;
-        markerScreen=c.vehicle?camera.screen(c.vehicle->world):screen({position.longitudeDeg,position.latitudeDeg});
-        const double bearing=c.vehicle?c.vehicle->bearing:navigation->currentPosition->bearingDeg.value_or(0.0);
-        scene.markers.append({"current-position",*markerScreen,
-            renderer::MarkerKind::CurrentPosition,QColor("#6F42D8"),QString(),c.vehicle?17.:11.,30,bearing-camera.bearing,camera.pitch});
-    }
-    return scene;
-}
-void paintForeground(QPainter& p,const MapContent& c,const MapCamera& camera,std::optional<QPointF> markerScreen) {
-    const auto& state=c.state;const auto& colors=c.colors;const auto& start=c.start;const auto& end=c.end;
-    const auto& pois=c.pois;const int selectedPoi=c.selectedPoi;const auto& track=c.track;const auto& gps=c.gps;const auto& truth=c.truth;
-    const bool realGps=c.realGps,startIsMine=c.startIsMine,dark=c.dark;const auto& mine=c.mine;
-    const auto view=camera.view;const auto size=camera.size;
-    auto screen=[&](QPointF geo){return camera.screen(mapProject(geo));};
-    p.setRenderHint(QPainter::Antialiasing);
-    // Dashed connectors: chosen start/end -> the road node the route was snapped to.
-    if(state.route.size()>=2) {
-        p.setPen(QPen(colors.route,2,Qt::DashLine,Qt::RoundCap));
-        auto connector=[&](std::optional<QPointF> picked,QPointF snapped){
-            if(!picked) return;
-            const QPointF a=screen(*picked),b=screen(snapped);const QLineF line(a,b);
-            if(line.length()<=12) return; // inside the endpoint marker
-            p.drawLine(line.pointAt(10/line.length()),b);
-        };
-        connector(start,state.route.front());connector(end,state.route.back());
-    }
-    const auto center=mapUnproject(view.center());const double metresPerPixel=view.width()/size.width()*std::cos(center.y()*std::acos(-1.)/180.);
-    const auto card=guidanceCard(c,size);
-    drawGpsCloud(p,gps,screen,metresPerPixel,colors.gps,markerScreen,card,size);
-    // My location (map.position blue position icon): system fix with its accuracy circle;
-    // an IP fix is the route start, drawn without a range.
-    if(mine){const auto c=screen(mine->geo);
-        const double r=metresPerPixel>0?mine->accuracyM/metresPerPixel:0;
-        if(r>=18){QColor fill=colors.position;fill.setAlpha(40);QColor edge=colors.position;edge.setAlpha(140);
-            p.setPen(QPen(edge,1.5));p.setBrush(fill);p.drawEllipse(c,r,r);}
-        drawPositionIcon(p,c,colors.position,dark);}
-    if(startIsMine&&start) drawPositionIcon(p,screen(*start),colors.position,dark);
-    // Simulated true position: hollow ring, joined to the matched vehicle by a dotted line.
-    // Hidden while it sits on the vehicle icon, so the heading arrow stays visible.
-    if(truth&&!(markerScreen&&QLineF(screen(*truth),*markerScreen).length()<14)){const auto t=screen(*truth);
-        if(markerScreen&&QLineF(t,*markerScreen).length()>20){QColor link=colors.label;link.setAlpha(150);
-            p.setPen(QPen(link,1.5,Qt::DotLine,Qt::RoundCap));const QLineF line(t,*markerScreen);const double end=c.vehicle?22:0; // up to the edge of the 3D icon
-            if(line.length()>end+9)p.drawLine(line.pointAt(9/line.length()),line.pointAt(1-end/line.length()));}
-        p.setPen(QPen(colors.label,2.5));p.setBrush(QColor(255,255,255,200));p.drawEllipse(t,7,7);
-        p.setPen(Qt::NoPen);p.setBrush(colors.label);p.drawEllipse(t,2,2);}
-    // POI search results: purple map pins (tip on the POI), then the start of
-    // each name beside its pin. Names never cover another name or pin head:
-    // the selected one is placed first, then nearest-first; a name tries the
-    // right side, then the left, and is left out when both collide.
-    QVector<QRectF> heads;
-    for(int pass=0;pass<2;++pass)for(int i=0;i<pois.size();++i){
-        if((i==selectedPoi)!=(pass==1)) continue; // selected pin on top
-        const double scale=i==selectedPoi?1.3:1.;const auto tip=screen(pois[i].first);
-        p.setPen(QPen(colors.labelHalo,1.5));p.setBrush(i==selectedPoi?colors.poiSelected:colors.poi);p.drawPath(poiPinPath(tip,scale));
-    }
-    for(int i=0;i<pois.size();++i){const double scale=i==selectedPoi?1.3:1.;const auto tip=screen(pois[i].first);
-        heads.append(QRectF(tip.x()-9*scale,tip.y()-(kPoiPinHeadY+9)*scale,18*scale,(kPoiPinHeadY+9)*scale));}
-    QVector<QRectF> names;QVector<int> order;if(selectedPoi>=0&&selectedPoi<pois.size())order.append(selectedPoi);
-    for(int i=0;i<pois.size();++i)if(i!=selectedPoi)order.append(i);
-    for(int i:order){
-        const double scale=i==selectedPoi?1.3:1.;const auto tip=screen(pois[i].first);
-        QFont font=p.font();font.setPixelSize(12);font.setBold(i==selectedPoi);const QFontMetricsF fm(font);
-        const auto label=poiShortName(pois[i].second);const double w=fm.horizontalAdvance(label),h=fm.height(),baseline=tip.y()-kPoiPinHeadY*scale+fm.ascent()/2-1;
-        std::optional<QRectF> spot;
-        for(double x:{tip.x()+9*scale+3,tip.x()-9*scale-3-w}){
-            const QRectF box(x-2,baseline-fm.ascent()-2,w+4,h+4);bool free=true;
-            for(const auto& r:names)if(r.intersects(box)){free=false;break;}
-            for(int j=0;free&&j<heads.size();++j)if(j!=i&&heads[j].intersects(box))free=false;
-            if(free){spot=box;break;}
-        }
-        if(!spot) continue;
-        names.append(*spot);QPainterPath text;text.addText(QPointF(spot->left()+2,baseline),font,label);
-        p.setBrush(Qt::NoBrush);p.setPen(QPen(colors.labelHalo,3,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));p.drawPath(text);
-        p.setPen(Qt::NoPen);p.setBrush(i==selectedPoi?colors.poiSelected:colors.poi);p.drawPath(text);
-    }
-    // Track points: numbered dots on top of the matched path.
-    for(int i=0;i<track.size();++i){
-        const auto c=screen(track[i]);const QString number=QString::number(i+1);const double r=number.size()>2?11:9;
-        p.setPen(QPen(colors.labelHalo,1.5));p.setBrush(colors.track);p.drawEllipse(c,r,r);
-        QFont font=p.font();font.setPixelSize(number.size()>2?9:11);font.setBold(true);p.setFont(font);p.setPen(colors.land);
-        p.drawText(QRectF(c.x()-r,c.y()-r,2*r,2*r),Qt::AlignCenter,number);
-    }
-    p.setFont(QFont());
-    // Legend (bottom-right) while track points or a matched path are shown.
-    if(track.size()>0||state.matched.size()>1||!gps.isEmpty()||truth||mine||(startIsMine&&start)){
-        QFont font=p.font();font.setPixelSize(12);p.setFont(font);const QFontMetricsF fm(font);
-        // Marker kinds: 0 line, 1 dot, 2 ring.
-        QVector<std::tuple<QColor,QString,int>> rows;
-        if(!track.isEmpty()) rows.append({colors.track,QString("轨迹点（%1 个）").arg(track.size()),1});
-        if(state.matched.size()>1) rows.append({colors.matched,QStringLiteral("地图匹配路径（FMM/HMM）"),0});
-        if(!gps.isEmpty()) rows.append({colors.gps,realGps?QString("真实定位点（GeoClue2，最近 %1 个）").arg(gps.size())
-                                                         :QString("GPS 模拟点（含漂移，最近 %1 个）").arg(gps.size()),1});
-        if(truth) rows.append({colors.label,QStringLiteral("模拟真实位置（可拖动）"),2});
-        if(mine) rows.append({colors.position,QStringLiteral("我的位置（系统定位）"),1});
-        if(startIsMine&&start) rows.append({colors.position,QStringLiteral("我的位置（IP 定位，起点）"),1});
-        double y=size.height()-16-(rows.size()-1)*20.;
-        for(const auto& [color,text,kind]:rows){
-            const double x=size.width()-74-fm.horizontalAdvance(text);const QPointF mark(x-14,y-fm.ascent()/2+1);
-            if(kind==1){p.setPen(QPen(colors.labelHalo,1.5));p.setBrush(color);p.drawEllipse(mark,5,5);}
-            else if(kind==2){p.setPen(QPen(color,2));p.setBrush(colors.labelHalo);p.drawEllipse(mark,5,5);}
-            else{p.setPen(QPen(color,4,Qt::SolidLine,Qt::RoundCap));p.drawLine(QPointF(x-24,mark.y()),QPointF(x-6,mark.y()));}
-            QPainterPath path;path.addText(QPointF(x,y),font,text);
-            p.setBrush(Qt::NoBrush);p.setPen(QPen(colors.labelHalo,3,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));p.drawPath(path);
-            p.setPen(Qt::NoPen);p.setBrush(colors.label);p.drawPath(path);y+=20;
-        }
-        p.setFont(QFont());
-    }
-    p.setBrush(Qt::NoBrush);p.setPen(QPen(colors.label,2));
-    const double target=metresPerPixel*100;const double unit=std::pow(10.,std::floor(std::log10(std::max(.001,target))));double distance=unit;
-    for(double step:{1.,2.,5.})if(step*unit<=target)distance=step*unit;
-    const double width=distance/metresPerPixel;
-    p.drawLine(QPointF(20,size.height()-38),QPointF(20+width,size.height()-38));
-    p.drawText(QPointF(20,size.height()-48),distance>=1000?QString("%1 km").arg(distance/1000):QString("%1 m").arg(distance));
-    p.drawText(QPointF(20,size.height()-16),camera.pitch<1?c.map->info().attribution:QStringLiteral("© OpenStreetMap contributors · 部分建筑高度据 3D-GloBFP 估算"));
-}
-// GPU rendering: base map, routes, markers and foreground for the current view.
-// A tilted view already has its ground and buildings below.
-void paintMap(QPainter& p,const MapContent& c,const QImage& base,QRectF baseView,const MapCamera& camera,SceneLabels& labels,double now) {
-    const auto view=camera.view;const auto size=camera.size;
-    if(camera.flat())p.fillRect(QRectF(QPointF(),size),c.colors.land);
-    if(!c.map){p.setPen(c.colors.label);p.drawText(QRectF(QPointF(),size),Qt::AlignCenter,kEmptyMapText);return;}
-    if(camera.flat()&&!base.isNull()&&baseView.isValid())p.drawImage(mapFrameTargetRect(baseView,view,size),base);
-    std::optional<QPointF> markerScreen;const auto scene=buildScene(c,camera,markerScreen);
-    renderer::LinuxRenderer::paintOverlays(p,scene,c.navigation?&*c.navigation:nullptr);
-    if(!camera.flat()) {
-        QVector<QRectF> blocked;if(const auto card=guidanceCard(c,size))blocked.append(*card);
-        for(const auto& marker:scene.markers){const double r=marker.radius+4;blocked.append(QRectF(marker.position-QPointF(r,r),QSizeF(2*r,2*r)));}
-        // Scale bar with attribution, and the legend.
-        blocked.append(QRectF(0,size.height()-68,470,68));blocked.append(QRectF(size.width()-370,size.height()-60,370,60));
-        labels.setColors(c.colors);labels.setBuildingNames(!c.vehicle);labels.paint(p,camera,blocked,now);
-    }
-    paintForeground(p,c,camera,markerScreen);
-}
 class MapPage final : public QWidget {
     Q_OBJECT
 public:
     MapPage(Theme& theme,app::NavigationWorkflow* flow,QString directory,QWidget* parent)
         :QWidget(parent),theme_(theme),flow_(flow),directory_(std::move(directory)),pyramid_(this,directory_.isEmpty()?QString():QDir(directory_).filePath("map-pyramids")) {
-        setObjectName("mapPage");auto* layout=new QGridLayout(this);layout->setContentsMargins(0,0,0,0);
-        canvas_=new MapCanvas;layout->addWidget(canvas_,0,0);
-        auto* tools=new QWidget;tools->setObjectName("mapFloatingTools");
-        auto* buttons=new QHBoxLayout(tools);buttons->setContentsMargins(16,16,16,0);buttons->setSpacing(8);
-        auto* menuButton=button("菜单");menuButton->setObjectName("mapMenuButton");menuButton->setAccessibleName("地图菜单");buttons->addWidget(menuButton);
-        plan_=button("计算路线");plan_->setObjectName("calculateRoute");buttons->addWidget(plan_);plan_->hide();
-        // 导航: plans the A-B route when needed, then starts the simulated navigation.
-        navigate_=button("导航",true);navigate_->setObjectName("startMapNavigation");navigate_->setAccessibleName("规划路线并开始导航");
-        navigate_->setToolTip("规划起点到终点的路线并开始导航（定位来源在底部导航栏选择：模拟或真实 GeoClue2）");buttons->addWidget(navigate_);navigate_->hide();
-        layout->addWidget(tools,0,0,Qt::AlignTop|Qt::AlignLeft);
-        // POI search: a small button top-right that expands into a top-centre bar.
-        auto* searchArea=new QWidget;searchArea->setObjectName("poiSearchArea");auto* searchLayout=new QHBoxLayout(searchArea);searchLayout->setContentsMargins(16,16,16,0);
-        searchButton_=button(QString());searchButton_->setObjectName("poiSearchButton");searchButton_->setIconSize(QSize(24,24));searchButton_->setAccessibleName("搜索兴趣点");
-        searchButton_->setToolTip("搜索兴趣点（需先右键地图设置起点）");searchLayout->addWidget(searchButton_);
-        layout->addWidget(searchArea,0,0,Qt::AlignTop|Qt::AlignRight);
-        // 定位到我的位置 (bottom-right): GeoClue2 first, IP lookup when the system has no location.
-        auto* locateArea=new QWidget;locateArea->setObjectName("locateArea");auto* locateLayout=new QVBoxLayout(locateArea);locateLayout->setContentsMargins(0,0,16,16);locateLayout->setSpacing(8);
-        // 1 号（第 4 次作业）：语音控制按钮，位于“定位”上方。地图页只发意图信号，语音服务由应用层接入；
-        // 构建不含语音时应用层不启用，按钮保持隐藏。
-        voiceButton_=button(QString());voiceButton_->setObjectName("voiceControlButton");voiceButton_->setIconSize(QSize(24,24));
-        voiceButton_->setAccessibleName("语音控制");voiceButton_->setToolTip(voiceIdleTip());voiceButton_->hide();locateLayout->addWidget(voiceButton_);
-        // Shown in 3D navigation after the map was moved away from the vehicle.
-        recenter_=button(QString());recenter_->setObjectName("recenterVehicle");recenter_->setIconSize(QSize(24,24));recenter_->setAccessibleName("回到车辆");
-        recenter_->setToolTip("回到车辆位置并继续跟随");recenter_->hide();locateLayout->addWidget(recenter_);
-        // Map layer: flat, or a 3D city that shows its buildings once the map is close enough.
-        layerButton_=button(QString());layerButton_->setObjectName("mapLayerButton");layerButton_->setIconSize(QSize(24,24));locateLayout->addWidget(layerButton_);
-        locate_=button(QString());locate_->setObjectName("locateMeButton");locate_->setIconSize(QSize(24,24));locate_->setAccessibleName("定位到我的位置");
-        locate_->setToolTip("定位到我的位置（系统定位不可用时用 IP 定位，城市级）");locateLayout->addWidget(locate_);
-        layout->addWidget(locateArea,0,0,Qt::AlignBottom|Qt::AlignRight);
+        setObjectName("mapPage");auto* layout=new QVBoxLayout(this);layout->setContentsMargins(0,0,0,0);layout->setSpacing(0);
+        canvas_=new MapCanvas;layout->addWidget(canvas_,1);setFocusProxy(canvas_);
+        trip_=new TripBar;layout->addWidget(trip_);trip_->hide();
+        createOverlays();
         locator_=new app::CurrentLocation(this);locator_->setObjectName("currentLocation");
-        searchBar_=new QFrame;searchBar_->setObjectName("poiSearchBar");searchBar_->setFrameShape(QFrame::NoFrame);
-        auto* bar=new QHBoxLayout(searchBar_);bar->setContentsMargins(0,0,0,0);bar->setSpacing(8);
-        searchInput_=new QLineEdit;searchInput_->setObjectName("poiSearchInput");searchInput_->setPlaceholderText("输入兴趣点名称，回车搜索（离起点最近的 20 个）");
-        searchInput_->setMinimumWidth(360);searchInput_->setClearButtonEnabled(true);bar->addWidget(searchInput_);
-        auto* close=new QToolButton;close->setObjectName("poiSearchClose");close->setText("关闭");close->setAccessibleName("关闭搜索并清除结果");bar->addWidget(close);
-        auto* barHolder=new QWidget;auto* holderLayout=new QHBoxLayout(barHolder);holderLayout->setContentsMargins(0,16,0,0);holderLayout->addWidget(searchBar_);
-        layout->addWidget(barHolder,0,0,Qt::AlignTop|Qt::AlignHCenter);searchBar_->hide();
-        poiInfo_=new QLabel(canvas_);poiInfo_->setObjectName("poiInfo");poiInfo_->setAutoFillBackground(true);poiInfo_->setFrameShape(QFrame::StyledPanel);
-        poiInfo_->setMargin(8);poiInfo_->setTextFormat(Qt::RichText);poiInfo_->hide();
-        navPanel_=new QFrame(canvas_);navPanel_->setObjectName("navigationPanel");navPanel_->setFrameShape(QFrame::NoFrame);
-        navPanel_->setAttribute(Qt::WA_StyledBackground,true);navPanel_->setSizePolicy(QSizePolicy::Maximum,QSizePolicy::Fixed);
-        auto* navLayout=new QHBoxLayout(navPanel_);navLayout->setContentsMargins(14,10,14,10);navLayout->setSpacing(8);
-        navSource_=new QLabel("模拟导航");navSource_->setObjectName("navigationSource");navLayout->addWidget(navSource_);
-        // Location source: simulated GPS (truth + drift) or real positioning (4 号 GeoClue2 LocationAdapter).
-        navLocation_=new QComboBox;navLocation_->setObjectName("navigationLocationSource");navLocation_->setAccessibleName("定位来源");
-        navLocation_->addItem("模拟定位",false);navLocation_->addItem("真实定位（GeoClue2）",true);
-        navLocation_->setToolTip("模拟定位：沿路线行驶并加漂移，可拖动；真实定位：系统 GeoClue2 定位服务");
-#ifndef P1_GEOCLUE2_AVAILABLE
-        if(auto* model=qobject_cast<QStandardItemModel*>(navLocation_->model())) {auto* item=model->item(1);item->setEnabled(false);
-            item->setToolTip("本程序构建时缺少 Qt6::DBus，未包含 GeoClue2 定位");}
-#endif
-        navLayout->addWidget(navLocation_);
-        navState_=new QLabel("路线已就绪");navState_->setObjectName("navigationState");navState_->setMinimumWidth(145);navLayout->addWidget(navState_);
-        navStart_=button("开始导航",true);navStart_->setObjectName("navigationStart");navLayout->addWidget(navStart_);
-        navPause_=button("暂停");navPause_->setObjectName("navigationPause");navPause_->setEnabled(false);navLayout->addWidget(navPause_);
-        navStop_=button("停止");navStop_->setObjectName("navigationStop");navStop_->setEnabled(false);navLayout->addWidget(navStop_);
-        navSpeed_=new QComboBox;navSpeed_->setObjectName("navigationSpeed");navSpeed_->setAccessibleName("模拟回放速度");
-        navSpeed_->addItem("1×",1.0);navSpeed_->addItem("2×",2.0);navSpeed_->addItem("4×",4.0);
-        navSpeed_->setFixedWidth(76);navLayout->addWidget(navSpeed_);
-        // Voice guidance on/off for this navigation page (announcements go to the voice bridge).
-        navVoice_=button("播报：开");navVoice_->setObjectName("navigationVoice");navVoice_->setCheckable(true);navVoice_->setChecked(true);
-        navVoice_->setAccessibleName("导航语音播报开关");navVoice_->setToolTip("转弯、限速与到达提示的语音播报");navLayout->addWidget(navVoice_);
-        navPanel_->hide();
-        // Asked before a voice command replaces the destination or clears the route.
-        confirm_=new QFrame(canvas_);confirm_->setObjectName("voiceConfirm");confirm_->setFrameShape(QFrame::NoFrame);confirm_->setAttribute(Qt::WA_StyledBackground,true);
-        auto* confirmLayout=new QHBoxLayout(confirm_);confirmLayout->setContentsMargins(18,10,14,10);confirmLayout->setSpacing(8);
-        confirmText_=new QLabel;confirmText_->setObjectName("voiceConfirmText");confirmText_->setTextFormat(Qt::PlainText);confirmLayout->addWidget(confirmText_);confirmLayout->addSpacing(8);
-        auto* refuse=button("取消");refuse->setObjectName("voiceConfirmNo");confirmLayout->addWidget(refuse);
-        auto* agree=button("确认",true);agree->setObjectName("voiceConfirmYes");confirmLayout->addWidget(agree);confirm_->hide();
-        connect(refuse,&QPushButton::clicked,this,[this]{emit confirmationAnswered(false);});
-        connect(agree,&QPushButton::clicked,this,[this]{emit confirmationAnswered(true);});
-        auto stylePopups=[this]{const auto& c=theme_.colors();
-            confirm_->setStyleSheet(QString("QFrame#voiceConfirm{background:%1;border:1px solid %2;border-radius:18px;}QLabel#voiceConfirmText{color:%3;font-weight:600;}").arg(c.raised,c.border,c.text));
-            poiInfo_->setStyleSheet(QString("QLabel#poiInfo{background:%1;color:%2;border:1px solid %3;border-radius:10px;}").arg(c.raised,c.text,c.border));
-            navPanel_->setStyleSheet(QString(
-                "QFrame#navigationPanel{background:%1;border:1px solid %2;border-radius:18px;}"
-                "QLabel#navigationSource{color:%3;background:%4;border-radius:8px;padding:5px 9px;font-weight:600;}"
-                "QLabel#navigationState{color:%5;font-weight:500;}")
-                .arg(c.raised,c.border,c.info,c.infoBg,c.text));
-            // Only the input and close button are visible; the bar around them stays transparent over the map.
-            searchBar_->setStyleSheet(QString("QFrame#poiSearchBar{background:transparent;border:none;}"
-                "QToolButton#poiSearchClose{background:%1;color:%2;border:none;border-radius:12px;min-height:42px;padding:0 18px;font-weight:500;}"
-                "QToolButton#poiSearchClose:hover{background:%3;}QToolButton#poiSearchClose:pressed{background:%4;}"
-                "QToolButton#poiSearchClose:focus{border:2px solid %5;}").arg(c.primary,c.onPrimary,c.primaryHover,c.primaryPressed,c.focus));
-            // Blue magnifier (state.info) replaces the "搜索" text on the collapsed search button.
-            QIcon magnifier;
-            for(int size:{24,48}) {
-                QPixmap pixmap(size*2,size*2);pixmap.setDevicePixelRatio(2);pixmap.fill(Qt::transparent);
-                QPainter p(&pixmap);p.setRenderHint(QPainter::Antialiasing);p.scale(size/24.,size/24.);
-                p.setPen(QPen(QColor(c.info),2.4,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
-                p.drawEllipse(QPointF(10.5,10.5),6.5,6.5);p.drawLine(QPointF(15.3,15.3),QPointF(20.5,20.5));
-                p.end();magnifier.addPixmap(pixmap);
-            }
-            searchButton_->setIcon(magnifier);
-            searchButton_->setStyleSheet("QPushButton#poiSearchButton{padding:0;min-width:42px;max-width:42px;min-height:42px;max-height:42px;}");
-            // Crosshair "locate me" icon in map.position.
-            QIcon crosshair;const QColor ink=mapColors(theme_.isDark()).position;
-            for(int size:{24,48}) {
-                QPixmap pixmap(size*2,size*2);pixmap.setDevicePixelRatio(2);pixmap.fill(Qt::transparent);
-                QPainter p(&pixmap);p.setRenderHint(QPainter::Antialiasing);p.scale(size/24.,size/24.);
-                p.setPen(QPen(ink,2.2,Qt::SolidLine,Qt::RoundCap));p.setBrush(Qt::NoBrush);p.drawEllipse(QPointF(12,12),6.5,6.5);
-                for(const auto& [a,b]:{std::pair{QPointF(12,2.5),QPointF(12,5.5)},std::pair{QPointF(12,18.5),QPointF(12,21.5)},
-                                       std::pair{QPointF(2.5,12),QPointF(5.5,12)},std::pair{QPointF(18.5,12),QPointF(21.5,12)}}) p.drawLine(a,b);
-                p.setPen(Qt::NoPen);p.setBrush(ink);p.drawEllipse(QPointF(12,12),2.6,2.6);
-                p.end();crosshair.addPixmap(pixmap);
-            }
-            locate_->setIcon(crosshair);
-            locate_->setStyleSheet("QPushButton#locateMeButton{padding:0;min-width:42px;max-width:42px;min-height:42px;max-height:42px;}");
-            // Navigation arrow, like the vehicle icon.
-            QIcon arrow;
-            for(int size:{24,48}) {
-                QPixmap pixmap(size*2,size*2);pixmap.setDevicePixelRatio(2);pixmap.fill(Qt::transparent);
-                QPainter p(&pixmap);p.setRenderHint(QPainter::Antialiasing);p.scale(size/24.,size/24.);
-                p.setPen(QPen(QColor(c.primary),1.5,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));p.setBrush(QColor(c.primary));
-                p.drawPolygon(QPolygonF({{12,3},{19,20},{12,16},{5,20}}));p.end();arrow.addPixmap(pixmap);
-            }
-            recenter_->setIcon(arrow);
-            recenter_->setStyleSheet("QPushButton#recenterVehicle{padding:0;min-width:42px;max-width:42px;min-height:42px;max-height:42px;}");
-            styleLayerButton();
-            styleVoiceButton();};
-        stylePopups();connect(&theme_,&Theme::changed,this,stylePopups);
-        connect(searchButton_,&QPushButton::clicked,this,&MapPage::openSearch);
-        connect(locate_,&QPushButton::clicked,this,&MapPage::locateMe);
-        connect(voiceButton_,&QPushButton::clicked,this,&MapPage::voiceControlRequested);
-        connect(recenter_,&QPushButton::clicked,this,&MapPage::startFollow);
         connect(locator_,&app::CurrentLocation::progress,this,[this](const QString& text){workflowStatus_=text;noticeTimer_.stop();updateNotice();});
         connect(locator_,&app::CurrentLocation::located,this,&MapPage::showMyLocation);
         connect(locator_,&app::CurrentLocation::failed,this,[this](const QString& reason){
+            const bool planning=std::exchange(planAfterLocate_,false);
             if(std::exchange(locateAsStart_,false)) emit myLocationFailed(reason);
             locate_->setEnabled(true);canvas_->setProperty("myLocationError",reason);
-            workflowStatus_=reason;noticeTimer_.stop();updateNotice();});
-        connect(close,&QToolButton::clicked,this,&MapPage::closeSearch);
-        connect(searchInput_,&QLineEdit::returnPressed,this,&MapPage::searchPois);
+            workflowStatus_=planning?reason+QStringLiteral("。也可以右键地图，选“设为起点”"):reason;noticeTimer_.stop();updateNotice();refreshPanels();});
         // Truth -> simulated GPS -> FMM matching -> displayed vehicle (SimulatedDrive).
         drive_=new SimulatedDrive(flow_,this);drive_->setObjectName("simulatedDrive");
-        connect(navVoice_,&QPushButton::toggled,this,[this](bool on){drive_->setVoiceEnabled(on);navVoice_->setText(on?QStringLiteral("播报：开"):QStringLiteral("播报：关"));});
-        connect(drive_,&SimulatedDrive::announcement,this,[this](const QString& text){canvas_->setProperty("lastAnnouncement",text);});
+        connect(trip_->sound,&QPushButton::toggled,this,[this](bool on){drive_->setVoiceEnabled(on);trip_->sound->setIconName(on?"sound":"mute");
+            trip_->sound->setToolTip(on?QStringLiteral("语音播报：开"):QStringLiteral("语音播报：关"));});
+        connect(drive_,&SimulatedDrive::announcement,this,[this](const QString& text){canvas_->setProperty("lastAnnouncement",text);spoken_=text;spokenTimer_.start();refreshToast();});
         connect(drive_,&SimulatedDrive::failed,this,[this](const QString& reason){workflowStatus_=reason;noticeTimer_.stop();updateNotice();});
         connect(drive_,&SimulatedDrive::notice,this,&MapPage::showVoiceStatus);
         connect(drive_,&SimulatedDrive::changed,this,[this]{updateNavigationControls();updateVehicle();schedule();});
-        connect(navStart_,&QPushButton::clicked,this,&MapPage::startNavigation);
-        connect(navPause_,&QPushButton::clicked,this,[this]{drive_->setPaused(!drive_->paused());});
-        connect(navStop_,&QPushButton::clicked,this,&MapPage::stopNavigation);
-        connect(navigate_,&QPushButton::clicked,this,&MapPage::navigate);
+        connect(routes_->start,&QPushButton::clicked,this,&MapPage::startNavigation);
+        connect(trip_->pause,&QPushButton::clicked,this,[this]{drive_->setPaused(!drive_->paused());});
+        connect(trip_->stop,&QPushButton::clicked,this,&MapPage::stopNavigation);
+        connect(trip_->overview,&QPushButton::clicked,this,[this]{if(following_||!city_||!fitted_)fitResults();else startFollow();});
+        connect(trip_->speed,&QPushButton::clicked,this,[this]{setSpeed(multiplier_>=4?1:multiplier_*2);});
         connect(canvas_,&MapCanvas::markerDragStarted,this,[this]{canvas_->setProperty("markerDragging",true);drive_->beginDrag();});
         connect(canvas_,&MapCanvas::markerDragged,this,[this](QPointF fraction){drive_->dragTo(geoPoint(fraction));});
         connect(canvas_,&MapCanvas::markerDragFinished,this,[this]{canvas_->setProperty("markerDragging",false);drive_->endDrag();});
-        connect(navSpeed_,&QComboBox::currentIndexChanged,this,[this](int){drive_->setSpeedMultiplier(navSpeed_->currentData().toDouble());});
-        connect(navLocation_,&QComboBox::currentIndexChanged,this,[this](int){updateNavigationControls();});
-        menu_=new QMenu(this);menu_->setObjectName("mapMainMenu");menuButton->setMenu(menu_);
-        datasets_=menu_->addMenu("选择已导入地图");datasets_->setObjectName("mapDatasetsMenu");
+        connect(routes_->source,&QComboBox::currentIndexChanged,this,[this](int){updateNavigationControls();});
+        // The layers button opens this menu; everything that is not needed while driving sits below 更多操作.
+        layerMenu_=new QMenu(this);layerMenu_->setObjectName("mapLayerMenu");layerMenu_->setToolTipsVisible(true);
+        menu_=new QMenu(QStringLiteral("更多操作"),this);menu_->setObjectName("mapMainMenu");
+        datasets_=new QMenu(QStringLiteral("选择已导入地图"),this);datasets_->setObjectName("mapDatasetsMenu");
+        menu_->addMenu(datasets_);
         auto* server=menu_->addAction("离线地图与在线地图…");server->setObjectName("mapServerPage");connect(server,&QAction::triggered,this,[this]{emit pageRequested("offline");});
         connect(menu_->addAction("导入地图…"),&QAction::triggered,this,[this]{emit pageRequested("import");});
         connect(menu_->addAction("算法与详细信息…"),&QAction::triggered,this,[this]{emit pageRequested("algorithms");});
@@ -620,10 +236,10 @@ public:
         // Route mode: General (all routable ways) / Driving (Navit car profile roads).
         auto* routeMode=menu_->addMenu("路线模式");routeMode->setObjectName("mapRouteModeMenu");
         auto* routeGroup=new QActionGroup(routeMode);routeGroup->setExclusive(true);
-        for(const auto& [label,name,mode]:{std::tuple{"一般模式","routeModeGeneral",app::RouteMode::General},std::tuple{"行车模式","routeModeDriving",app::RouteMode::Driving}}){
-            auto* action=routeMode->addAction(QString::fromUtf8(label));action->setObjectName(name);action->setCheckable(true);
+        for(const auto mode:app::kRouteModes){
+            auto* action=routeMode->addAction(app::routeModeName(mode));action->setObjectName(routeModeActionName(mode));action->setCheckable(true);
             action->setChecked(mode==flow_->routeMode());routeGroup->addAction(action);
-            connect(action,&QAction::triggered,this,[this,mode=mode]{
+            connect(action,&QAction::triggered,this,[this,mode]{
                 flow_->setRouteMode(mode);
                 // An existing A-B pair is re-planned under the new mode.
                 if(map_&&flow_->startPoint()&&flow_->endPoint()&&!flow_->busy())plan();
@@ -647,24 +263,27 @@ public:
         }
         connect(flow_,&app::NavigationWorkflow::routeKernelFinished,this,[this](bool ready){if(std::exchange(replanWhenReady_,false)&&ready)replan();});
         // Clarity = tile render density (1x / 1.5x / 2x); kept for this session.
-        auto* clarity=menu_->addMenu("地图清晰度");clarity->setObjectName("mapClarityMenu");
+        auto* clarity=new QMenu("地图清晰度",this);clarity->setObjectName("mapClarityMenu");
         auto* clarityGroup=new QActionGroup(clarity);clarityGroup->setExclusive(true);
         for(const auto& [label,name,level]:{std::tuple{"高",  "mapClarityHigh",MapClarity::High},std::tuple{"中","mapClarityMedium",MapClarity::Medium},std::tuple{"低","mapClarityLow",MapClarity::Low}}){
             auto* action=clarity->addAction(QString::fromUtf8(label));action->setObjectName(name);action->setCheckable(true);
             action->setChecked(level==pyramid_.clarity());clarityGroup->addAction(action);
             connect(action,&QAction::triggered,this,[this,level=level]{pyramid_.setClarity(level);if(map_)loadVisible();});
         }
-        gpuAction_=menu_->addAction("GPU 渲染");gpuAction_->setObjectName("mapGpuRendering");gpuAction_->setCheckable(true);
+        gpuAction_=new QAction("GPU 渲染",this);gpuAction_->setObjectName("mapGpuRendering");gpuAction_->setCheckable(true);
         connect(gpuAction_,&QAction::triggered,this,[this](bool on){applyGpu(on);emit gpuRenderingChanged(on);});
-        layerMenu_=menu_->addMenu("图层");layerMenu_->setObjectName("mapLayerMenu");layerMenu_->setToolTipsVisible(true);
         auto* layers=new QActionGroup(layerMenu_);layers->setExclusive(true);
         flatLayer_=layerMenu_->addAction("平面图层");flatLayer_->setObjectName("mapFlatLayer");
         cityLayer_=layerMenu_->addAction("3D 城市图层");cityLayer_->setObjectName("map3dLayer");
         cityLayer_->setToolTip("放大到街区后显示 3D 建筑，缩小时显示平面地图。按住 Ctrl 拖动（或 Shift+方向键）可旋转和倾斜");
         for(auto* layer:{flatLayer_,cityLayer_}){layer->setCheckable(true);layers->addAction(layer);connect(layer,&QAction::triggered,this,[this,layer]{chooseCity(layer==cityLayer_);});}
-        flatLayer_->setChecked(true);styleLayerButton();
+        flatLayer_->setChecked(true);
+        gpsAction_=new QAction("显示 GPS 点与图例",this);gpsAction_->setObjectName("mapShowGps");gpsAction_->setCheckable(true);
+        gpsAction_->setToolTip("导航时显示定位点、精度圈和模拟的真实位置，用于检查地图匹配");connect(gpsAction_,&QAction::toggled,this,[this]{schedule();});
+        layerMenu_->addSeparator();layerMenu_->addAction(gpsAction_);layerMenu_->addMenu(clarity);layerMenu_->addAction(gpuAction_);
+        layerMenu_->addSeparator();layerMenu_->addMenu(menu_);
         connect(layerButton_,&QPushButton::clicked,this,[this]{
-            const auto size=layerMenu_->sizeHint();layerMenu_->popup(layerButton_->mapToGlobal(QPoint(-size.width()-8,layerButton_->height()-size.height())));});
+            layerMenu_->popup(layerButton_->mapToGlobal(QPoint(-layerMenu_->sizeHint().width()-8,0)));});
         connect(menu_->addAction("清除起终点与路线"),&QAction::triggered,flow_,&app::NavigationWorkflow::clearEndpoints);
         // Track points (right-click "设为轨迹点"): export as CSV, or FMM/HMM map matching.
         menu_->addSeparator();
@@ -679,9 +298,12 @@ public:
         connect(onlyMap_,&QAction::triggered,this,&MapPage::toggleMapOnlyRequested);
         connect(menu_->addAction("切换明暗主题"),&QAction::triggered,this,[this]{theme_.setDark(!theme_.isDark());});
         connect(menu_,&QMenu::aboutToShow,this,[this]{onlyMap_->setChecked(window()->property("mapOnly").toBool());refreshDatasets();updateTrackActions();});
-        connect(plan_,&QPushButton::clicked,this,&MapPage::plan);
+        connect(place_->plan,&QPushButton::clicked,this,&MapPage::planFromCard);
         auto* planShortcut=new QShortcut(QKeySequence("Ctrl+Return"),this);planShortcut->setContext(Qt::WidgetWithChildrenShortcut);
         connect(planShortcut,&QShortcut::activated,this,&MapPage::plan);
+        auto* escape=new QShortcut(QKeySequence(Qt::Key_Escape),this);escape->setContext(Qt::WidgetWithChildrenShortcut);
+        connect(escape,&QShortcut::activated,this,[this]{
+            if(resultsOpen_) closeResults();else if(adjusting_) setAdjusting(false);else if(stage()==Stage::Route) leaveRoute();else if(stage()==Stage::Place) clearDestination();});
         connect(canvas_,&MapCanvas::zoomed,this,&MapPage::zoom);
         connect(canvas_,&MapCanvas::panned,this,[this](QPointF delta,QPointF at) {
             if(!map_) return;
@@ -706,16 +328,22 @@ public:
             if(!map_) return;
             const int hit=poiAt({f.x()*canvas_->width(),f.y()*canvas_->height()});
             if(hit>=0){selectPoi(hit);return;}
-            if(selectedPoi_>=0){selectedPoi_=-1;poiInfo_->hide();schedule();}
-            flow_->acceptMapPoint(geoPoint(f));});
+            canvas_->setFocus();flow_->acceptMapPoint(geoPoint(f));});
+        connect(canvas_,&MapCanvas::dropped,this,[this]{if(adjusting_)movePlaceToCrosshair();});
         connect(canvas_,&MapCanvas::menuRequested,this,[this](QPoint position){
             const int hit=poiAt(position);
             if(hit>=0) showPoiMenu(hit); else showPointMenu(position);});
-        connect(canvas_,&MapCanvas::resized,this,[this]{clampView();placeNavigationPanel();schedule();regionTimer_.start();});
+        connect(canvas_,&MapCanvas::resized,this,[this]{
+            // An untouched route overview follows the window size; a view the user chose stays.
+            const bool overview=stage()==Stage::Route&&!following_&&(flyTimer_.isActive()||(fitTarget_.isValid()&&view_==fitTarget_));
+            clampView();placeOverlays();if(overview) fitResults();schedule();regionTimer_.start();});
         connect(flow_,&app::NavigationWorkflow::changed,this,&MapPage::sync);
         connect(&pyramid_,&TilePyramid::statusChanged,this,[this](const QString& text){
             if(following_&&text==TilePyramid::preparingText()) return; // reloads all the time while driving
             regionStatus_=text;updateNotice();});
+        connect(flow_,&app::NavigationWorkflow::completed,this,[this](const QString& kind,bool ok){
+            // The screen itself shows these results.
+            if(ok&&(kind==QStringLiteral("加载路网")||kind==QStringLiteral("路线规划"))) {quietStatus_=flow_->status();updateNotice();}});
         connect(&pyramid_,&TilePyramid::labelsReady,this,[this](QVector<SceneLabel> labels){canvas_->setProperty("sceneLabelCount",int(labels.size()));labels_.setLabels(std::move(labels));schedule();});
         connect(&pyramid_,&TilePyramid::frameReady,this,[this](QImage image,QRectF view,PyramidStats stats){
             pyramidBase_=image;pyramidView_=view;++pyramidRevision_;pyramidComplete_=stats.complete;
@@ -725,7 +353,7 @@ public:
             canvas_->setProperty("tileCacheHits",stats.hits);canvas_->setProperty("parentTiles",stats.parents);
             schedule();
         });
-        connect(&theme_,&Theme::changed,this,[this]{pyramidBase_={};schedule();regionTimer_.start();});
+        connect(&theme_,&Theme::changed,this,[this]{pyramidBase_={};if(stage()==Stage::Route) refreshRoutes();schedule();regionTimer_.start();});
         debounce_.setSingleShot(true);debounce_.setInterval(30);connect(&debounce_,&QTimer::timeout,this,&MapPage::render);
         regionTimer_.setSingleShot(true);regionTimer_.setInterval(180);connect(&regionTimer_,&QTimer::timeout,this,&MapPage::loadVisible);
         clock_.start();followTimer_.setInterval(33);followTimer_.setTimerType(Qt::PreciseTimer);connect(&followTimer_,&QTimer::timeout,this,&MapPage::followStep);
@@ -733,14 +361,20 @@ public:
         labelTimer_.setSingleShot(true);labelTimer_.setInterval(int(SceneLabels::kReplaceSeconds*1000)+20);
         connect(&labelTimer_,&QTimer::timeout,this,[this]{if(!camera().flat())canvas_->setViewport(camera(),mapColors(theme_.isDark()).land);});
         noticeTimer_.setSingleShot(true);noticeTimer_.setInterval(6000);connect(&noticeTimer_,&QTimer::timeout,this,[this]{workflowStatus_.clear();updateNotice();});
+        spokenTimer_.setSingleShot(true);spokenTimer_.setInterval(6000);connect(&spokenTimer_,&QTimer::timeout,this,[this]{spoken_.clear();refreshToast();});
+        // Loading the next tiles takes a moment on every movement; only a longer wait is worth a message.
+        toastDelay_.setSingleShot(true);toastDelay_.setInterval(700);connect(&toastDelay_,&QTimer::timeout,this,[this]{slowLoading_=true;refreshToast();});
+        flyTimer_.setInterval(16);flyTimer_.setTimerType(Qt::PreciseTimer);connect(&flyTimer_,&QTimer::timeout,this,&MapPage::flyStep);
+        searchDelay_.setSingleShot(true);searchDelay_.setInterval(320);connect(&searchDelay_,&QTimer::timeout,this,[this]{searchPois(false);});
         setupGpu();
-        sync();refreshDatasets();schedule();
+        {const QScopedValueRollback quiet(quiet_,true);sync();}refreshDatasets();schedule();
     }
     ~MapPage() override {
         delete drive_;drive_=nullptr;
         if(watcher_) watcher_->waitForFinished();
         if(catalog_) catalog_->waitForFinished();
         if(poiSearch_) {poiCancel_->store(true);poiSearch_->waitForFinished();}
+        if(compare_) {compareCancel_->store(true);compare_->waitForFinished();}
     }
 public slots:
     // 1 号（第 4 次作业）：供应用层（收藏/历史/语音指令）调用的入口；与地图按钮走同一流程。
@@ -771,16 +405,16 @@ public slots:
     bool hasMap() const {return map_!=nullptr;}
     // 语音控制按钮（应用层接入语音服务后调用）：available=false 时按钮禁用并以 reason 作提示。
     void setVoiceControlAvailable(bool available, const QString& reason=QString()) {
-        voiceButton_->show();voiceButton_->setEnabled(available);
-        voiceButton_->setToolTip(available?voiceIdleTip():QStringLiteral("语音控制不可用：")+reason);
+        search_->setVoiceShown(true);trip_->mic->show();
+        for(auto* b:{search_->voice,trip_->mic}) {b->setEnabled(available);b->setToolTip(available?voiceIdleTip():QStringLiteral("语音控制不可用：")+reason);}
     }
     // 聆听中按钮改为品牌色实底，再点一下结束聆听。
     void setVoiceListening(bool listening) {
         if(voiceListening_==listening) return;
         voiceListening_=listening;
-        voiceButton_->setAccessibleName(listening?QStringLiteral("结束语音输入"):QStringLiteral("语音控制"));
-        voiceButton_->setToolTip(listening?QStringLiteral("正在聆听，说完后再点一下结束"):voiceIdleTip());
-        styleVoiceButton();
+        for(auto* b:{search_->voice,trip_->mic}) {
+            b->setAccessibleName(listening?QStringLiteral("结束语音输入"):QStringLiteral("语音控制"));
+            b->setToolTip(listening?QStringLiteral("正在聆听，说完后再点一下结束"):voiceIdleTip());b->setFilled(listening);}
     }
     bool voiceListening() const {return voiceListening_;}
     // 语音地点指令用的查询与操作（1 号，第 4 次作业）。
@@ -798,7 +432,7 @@ public slots:
     bool navigationPaused() const {return drive_->paused();}
     QString navigationHandle() const {return drive_->navigationHandle();}
     // 语音确认条；回答经 confirmationAnswered 发出。
-    void askConfirmation(const QString& question) {confirmText_->setToolTip(question);confirmText_->setAccessibleName(question);confirm_->show();placeNavigationPanel();}
+    void askConfirmation(const QString& question) {confirm_->ask(question);confirm_->show();placeOverlays();}
     void closeConfirmation() {confirm_->hide();}
     // 定位到我的位置；asStart=true 时把结果设为起点（导航中不改），结果经 myLocationFound/myLocationFailed 通知。
     bool locateMeNow(bool asStart) {if(!map_) return false;locateAsStart_=asStart;locateMe();return true;}
@@ -806,15 +440,33 @@ public slots:
     bool planNow() {if(!map_||flow_->busy()||!flow_->startPoint()||!flow_->endPoint()) return false;plan();return true;}
     bool showRoute() {if(!routeReady()) return false;fitResults();return true;}
     // 与菜单“路线模式”相同：更新选中项、工作流模式，并按新模式重新规划已有起终点。
+    // 已经是某种行车路线时，“行车模式”不改变它。
     void applyRouteMode(bool driving) {
-        if(auto* action=findChild<QAction*>(driving?"routeModeDriving":"routeModeGeneral")) action->trigger();
+        const auto mode=!driving?app::RouteMode::General:app::isDriving(flow_->routeMode())?flow_->routeMode():app::RouteMode::Driving;
+        if(auto* action=routeModeAction(mode)) action->trigger();
     }
     // 语音状态/识别结果显示在地图提示区，6 秒后消退。
-    void showVoiceStatus(const QString& text) {workflowStatus_=text;noticeTimer_.stop();updateNotice();noticeTimer_.start();}
+    void showVoiceStatus(const QString& text) {voiceStatus_=workflowStatus_=text;noticeTimer_.stop();updateNotice();noticeTimer_.start();}
+    // 应用层给端点起的名称（收藏、历史、语音地点）。
+    void setEndpointName(bool start,QPointF geo,const QString& name) {
+        (start?departure_:destination_)=NamedPlace{geo,name.isEmpty()?pickedName():name,start?QString():describe(geo)};refreshPanels();
+    }
+    // 收藏的位置（QPointF），目的地卡片的星标据此显示。
+    void setFavorites(const QVariantList& places) {favorites_.clear();for(const auto& p:places)favorites_.append(p.toPointF());refreshPanels();}
+    // 只显示地图：隐藏所有浮层和行程条。
+    void setBare(bool on) {if(bare_==on) return;bare_=on;refreshPanels();}
+    // 正在恢复上次的地图时不显示“还没有打开地图”。
+    void setRestoring(bool on) {restoring_=on;refreshPanels();}
+    void popupDatasets(QPoint at) {refreshDatasets();datasets_->popup(at-QPoint(0,datasets_->sizeHint().height()));}
+    void focusSearch() {if(!search_->isHidden()) {search_->input->setFocus();search_->input->selectAll();}}
     // 已保存的 GPU 渲染偏好；没有 GPU 时保持关闭，不改写偏好。
     void setGpuRendering(bool on) {applyGpu(on);}
 signals:
     void confirmationAnswered(bool yes);
+    // 导航开始或结束：导航时由行程条代替底部导航栏。
+    void navigatingChanged(bool navigating);
+    // 用户在搜索结果或地图上选定了有名称的端点，供历史记录使用。
+    void endpointNamed(bool start,QPointF geo,const QString& name);
     // 用户在地图菜单切换 GPU 渲染。
     void gpuRenderingChanged(bool on);
     // 点击地图语音按钮（开始或结束一次语音输入）。
@@ -829,46 +481,432 @@ signals:
     // 1 号（第 4 次作业）：右键“收藏此地点”/兴趣点“收藏”；x=经度, y=纬度。名称由应用层对话框确认。
     void favoriteRequested(QPointF geo, const QString& suggestedName);
 private:
+    enum class Stage {Empty,Browse,Place,Route,Drive};
+    // 路线比较：同一对起终点在各种模式下的路线，与 RoutePanel::cards 顺序相同。
+    static constexpr int kChoices=RoutePanel::kCards;
+    static constexpr std::array<app::RouteMode,kChoices> kCardModes{app::RouteMode::Fastest,app::RouteMode::FewerSignals,app::RouteMode::Driving,app::RouteMode::General};
+    struct Choice {app::WorkflowResult result;app::guidance::RouteGuidance guidance;bool ready=false;QString problem;};
+    using Choices=std::array<Choice,kChoices>;
+    struct NamedPlace {QPointF geo;QString name,address;bool picked() const {return name==pickedName();}};
+    static int choiceOf(app::RouteMode mode) {return int(std::find(kCardModes.begin(),kCardModes.end(),mode)-kCardModes.begin());}
+    static QString routeModeActionName(app::RouteMode mode) {auto key=app::routeModeKey(mode);key[0]=key[0].toUpper();return QStringLiteral("routeMode")+key;}
+    QAction* routeModeAction(app::RouteMode mode) const {return findChild<QAction*>(routeModeActionName(mode));}
     static QString voiceIdleTip() {return QStringLiteral("语音控制：点一下后说出指令，如“开始导航”“导航到公司”“重新规划”“放大”“还有多远”");}
-    // 麦克风图标：空闲为品牌色线条；聆听中为品牌色实底 + onPrimary 线条。
-    void styleVoiceButton() {
-        const auto& c=theme_.colors();const QColor ink(voiceListening_?c.onPrimary:c.primary);
-        QIcon mic;
-        for(int size:{24,48}) {
-            QPixmap pixmap(size*2,size*2);pixmap.setDevicePixelRatio(2);pixmap.fill(Qt::transparent);
-            QPainter p(&pixmap);p.setRenderHint(QPainter::Antialiasing);p.scale(size/24.,size/24.);
-            p.setPen(QPen(ink,2.2,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));p.setBrush(Qt::NoBrush);
-            p.drawRoundedRect(QRectF(8.5,2.5,7,12),3.5,3.5);
-            p.drawArc(QRectF(5,6,14,12),180*16,180*16);
-            p.drawLine(QPointF(12,18),QPointF(12,21.5));p.drawLine(QPointF(8.5,21.5),QPointF(15.5,21.5));
-            p.end();mic.addPixmap(pixmap);
-        }
-        voiceButton_->setIcon(mic);
-        const QString box="padding:0;min-width:42px;max-width:42px;min-height:42px;max-height:42px;";
-        voiceButton_->setStyleSheet(voiceListening_
-            ?QString("QPushButton#voiceControlButton{%1background:%2;border:1px solid %2;}QPushButton#voiceControlButton:hover{background:%3;}"
-                     "QPushButton#voiceControlButton:focus{border:2px solid %4;}").arg(box,c.primary,c.primaryHover,c.focus)
-            :QString("QPushButton#voiceControlButton{%1}").arg(box));
+    void createOverlays() {
+        brand_=new BrandChip(canvas_);search_=new SearchBox(canvas_);results_=new ResultsPanel(canvas_);place_=new PlaceCard(canvas_);routes_=new RoutePanel(canvas_);
+        guide_=new GuidanceCard(canvas_);speed_=new SpeedCard(canvas_);lanes_=new LanePanel(canvas_);road_=new RoadChip(canvas_);
+        compass_=new CompassButton(canvas_);layersPanel_=new ToolPanel(canvas_);zoomPanel_=new ToolPanel(canvas_);locatePanel_=new ToolPanel(canvas_);
+        layerButton_=layersPanel_->add("layers",QStringLiteral("图层与更多操作"));layerButton_->setObjectName("mapLayerButton");
+        auto* in=zoomPanel_->add("plus",QStringLiteral("放大"));in->setObjectName("mapZoomIn");connect(in,&QPushButton::clicked,this,&MapPage::zoomIn);
+        auto* out=zoomPanel_->add("minus",QStringLiteral("缩小"));out->setObjectName("mapZoomOut");connect(out,&QPushButton::clicked,this,&MapPage::zoomOut);
+        // GeoClue2 first, IP lookup when the system has no location.
+        locate_=locatePanel_->add("locate",QStringLiteral("定位到我的位置"));locate_->setObjectName("locateMeButton");locate_->setAccented(true);
+        locate_->setToolTip("定位到我的位置（系统定位不可用时用 IP 定位，城市级）");connect(locate_,&QPushButton::clicked,this,&MapPage::locateMe);
+        // Shown in 3D navigation after the map was moved away from the vehicle.
+        recenter_=new CutButton(QStringLiteral("回到车辆"),canvas_);recenter_->setObjectName("recenterVehicle");recenter_->setIconName("navigate");
+        recenter_->setToolTip("回到车辆位置并继续跟随");connect(recenter_,&QPushButton::clicked,this,&MapPage::startFollow);
+        toast_=new Toast(canvas_);confirm_=new ConfirmBar(canvas_);empty_=new EmptyMapCard(canvas_);
+        for(QWidget* w:std::initializer_list<QWidget*>{results_,place_,routes_,guide_,speed_,lanes_,road_,recenter_,toast_,confirm_,empty_}) w->hide();
+        connect(confirm_->no,&QPushButton::clicked,this,[this]{emit confirmationAnswered(false);});
+        connect(confirm_->yes,&QPushButton::clicked,this,[this]{emit confirmationAnswered(true);});
+        connect(compass_,&QPushButton::clicked,this,&MapPage::northUp);
+        connect(search_->voice,&QPushButton::clicked,this,&MapPage::voiceControlRequested);
+        connect(trip_->mic,&QPushButton::clicked,this,&MapPage::voiceControlRequested);trip_->mic->hide();
+        connect(search_->clear,&QPushButton::clicked,this,[this]{closeSearch();clearDestination();search_->input->setFocus();});
+        connect(search_->input,&QLineEdit::textEdited,this,[this](const QString& text){if(text.trimmed().isEmpty()) {closeResults();return;}searchDelay_.start();});
+        connect(search_->input,&QLineEdit::returnPressed,this,[this]{
+            searchDelay_.stop();if(resultsOpen_&&results_->list->currentRow()>=0&&searched_==search_->input->text().trimmed()) selectPoi(results_->list->currentRow());else searchPois(true);});
+        auto* down=new QShortcut(QKeySequence(Qt::Key_Down),search_->input);down->setContext(Qt::WidgetShortcut);
+        connect(down,&QShortcut::activated,this,[this]{if(resultsOpen_&&results_->list->count()){results_->list->setCurrentRow(0);results_->list->setFocus();}});
+        connect(results_->list,&QListWidget::itemClicked,this,[this](QListWidgetItem* item){selectPoi(results_->list->row(item));});
+        connect(results_->list,&QListWidget::itemActivated,this,[this](QListWidgetItem* item){selectPoi(results_->list->row(item));});
+        connect(place_->adjust,&QPushButton::clicked,this,[this]{setAdjusting(!adjusting_);});
+        connect(place_->star,&QPushButton::clicked,this,[this]{if(const auto& end=flow_->endPoint())emit favoriteRequested(*end,destination_&&destination_->picked()?QString():endText());});
+        connect(routes_->back,&QPushButton::clicked,this,&MapPage::leaveRoute);
+        for(int i=0;i<kChoices;++i)connect(routes_->cards[i],&QPushButton::clicked,this,[this,i]{chooseRoute(i);});
+        routes_->source->addItem("模拟定位",false);routes_->source->addItem("真实定位",true);
+        routes_->source->setToolTip("模拟定位：沿路线行驶并加漂移，可拖动；真实定位：系统 GeoClue2 定位服务");
+#ifndef P1_GEOCLUE2_AVAILABLE
+        if(auto* model=qobject_cast<QStandardItemModel*>(routes_->source->model())) {auto* item=model->item(1);item->setEnabled(false);
+            item->setToolTip("本程序构建时缺少 Qt6::DBus，未包含 GeoClue2 定位");}
+#endif
+        connect(empty_->download,&QPushButton::clicked,this,[this]{emit pageRequested("offline");});
+        connect(empty_->import,&QPushButton::clicked,this,[this]{emit pageRequested("import");});
+        connect(empty_->choose,&QPushButton::clicked,this,[this]{datasets_->popup(empty_->choose->mapToGlobal(QPoint(0,empty_->choose->height())));});
     }
-    // Stacked sheets; filled with the brand colour while the 3D city is chosen.
-    void styleLayerButton() {
-        const auto& c=theme_.colors();const QColor ink(city_?c.onPrimary:c.primary);
-        QIcon icon;
-        for(int size:{24,48}) {
-            QPixmap pixmap(size*2,size*2);pixmap.setDevicePixelRatio(2);pixmap.fill(Qt::transparent);
-            QPainter p(&pixmap);p.setRenderHint(QPainter::Antialiasing);p.scale(size/24.,size/24.);
-            p.setPen(QPen(ink,2,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
-            p.drawPolygon(QPolygonF({{12,3},{21,8},{12,13},{3,8}}));
-            p.drawPolyline(QPolygonF({{3,12.2},{12,17.2},{21,12.2}}));p.drawPolyline(QPolygonF({{3,16.4},{12,21.4},{21,16.4}}));
-            p.end();icon.addPixmap(pixmap);
+    Stage stage() const {
+        if(!map_) return Stage::Empty;
+        if(drive_&&drive_->active()) return Stage::Drive;
+        if(!flow_->startPoint()||!flow_->endPoint()) return flow_->endPoint()?Stage::Place:Stage::Browse;
+        return routeReady()?Stage::Route:Stage::Place;
+    }
+    static void reveal(QWidget* w,bool on) {if(w->isHidden()==on)w->setVisible(on);}
+    // Contents and visibility of every panel, from the current state.
+    void refreshPanels() {
+        if(!drive_) return;
+        const Stage now=stage();const bool shown=!bare_,driving=now==Stage::Drive;
+        if(now!=Stage::Place&&adjusting_) {adjusting_=false;place_->setAdjusting(false);}
+        reveal(brand_,shown);reveal(search_,shown&&(now==Stage::Browse||now==Stage::Place));
+        reveal(results_,shown&&resultsOpen_&&!search_->isHidden());reveal(place_,shown&&now==Stage::Place&&!resultsOpen_);
+        reveal(routes_,shown&&now==Stage::Route);reveal(guide_,shown&&driving);reveal(speed_,shown&&driving&&!drive_->arrived());
+        reveal(empty_,shown&&now==Stage::Empty&&!flow_->busy()&&!restoring_);
+        for(QWidget* w:std::initializer_list<QWidget*>{compass_,layersPanel_,zoomPanel_,locatePanel_}) reveal(w,shown&&(now!=Stage::Empty||w==layersPanel_));
+        reveal(trip_,shown&&driving);
+        if(now==Stage::Place) {
+            nameDestination();const QPointF end=*flow_->endPoint();QString distance;
+            if(const auto from=origin();from.second!=Origin::View) distance=(from.second==Origin::Mine?QStringLiteral("距我的位置 %1"):QStringLiteral("距起点 %1")).arg(distanceText(data::poiDistanceMeters(from.first.y(),from.first.x(),end.y(),end.x())));
+            else distance=QStringLiteral("起点：我的位置");
+            place_->setPlace(destination_->name,destination_->address,distance);place_->setPlanning(flow_->busy()||planAfterLocate_);
+            place_->setFavorite(isFavorite(end));
         }
-        layerButton_->setIcon(icon);
-        const QString box="padding:0;min-width:42px;max-width:42px;min-height:42px;max-height:42px;";
-        layerButton_->setStyleSheet(city_
-            ?QString("QPushButton#mapLayerButton{%1background:%2;border:1px solid %2;}QPushButton#mapLayerButton:hover{background:%3;}"
-                     "QPushButton#mapLayerButton:focus{border:2px solid %4;}").arg(box,c.primary,c.primaryHover,c.focus)
-            :QString("QPushButton#mapLayerButton{%1}").arg(box));
-        const auto name=city_?QStringLiteral("图层：3D 城市"):QStringLiteral("图层：平面");layerButton_->setAccessibleName(name);layerButton_->setToolTip(name+QStringLiteral("，点击切换"));
+        if(now==Stage::Route) refreshRoutes();
+        if(driving) refreshDrive();else {reveal(lanes_,false);reveal(road_,false);}
+        refreshSource();placeOverlays();
+        if(announced_!=driving) {announced_=driving;emit navigatingChanged(driving);}
+    }
+    // 端点名称：应用层或搜索给出；端点被改到别处后回到“地图选点”。
+    static bool same(QPointF a,QPointF b) {return QLineF(a,b).length()<1e-7;}
+    void nameDestination() {
+        const QPointF end=*flow_->endPoint();
+        if(destination_&&same(destination_->geo,end)) return;
+        destination_=NamedPlace{end,pickedName(),describe(end)};
+    }
+    QString endText() const {
+        if(!flow_->endPoint()) return {};
+        return destination_&&same(destination_->geo,*flow_->endPoint())?destination_->name:pickedName();
+    }
+    QString startText() const {
+        if(!flow_->startPoint()) return {};
+        if(startIsMine()) return QStringLiteral("我的位置");
+        return departure_&&same(departure_->geo,*flow_->startPoint())&&!departure_->name.isEmpty()?departure_->name:pickedName();
+    }
+    static QString pickedName() {return QStringLiteral("地图选点");}
+    bool startIsMine() const {return myStart_&&flow_->startPoint()&&*myStart_==*flow_->startPoint();}
+    // 附近道路名与坐标。
+    QString describe(QPointF geo) const {
+        const auto road=roadNear(geo);const QString at=QStringLiteral("%1, %2").arg(geo.y(),0,'f',5).arg(geo.x(),0,'f',5);
+        return road.isEmpty()?at:QStringLiteral("%1附近 · %2").arg(road,at);
+    }
+    QString roadNear(QPointF geo) const {
+        const auto& network=flow_->state().network;if(!network||!network->roads||!network->model) return {};
+        const auto node=network->model->snap({geo.y(),geo.x()},algorithms::roadmodel::Profile::General,false,120);if(!node) return {};
+        const auto& roads=*network->roads;const quint32 first=roads.outgoingEdgeFirst(quint32(*node)),count=roads.outgoingEdgeCount(quint32(*node));
+        for(quint32 k=0;k<count;++k) {const auto name=roads.displayName(roads.edgeAt(first+k).way);if(!name.isEmpty()) return name;}
+        return {};
+    }
+    static QString addressOf(const data::OsmPoi& poi) {
+        QString text;const auto tag=[&](const char* key){for(const auto& t:poi.tags)if(t.first==QLatin1String(key))return t.second;return QString();};
+        for(const char* key:{"addr:city","addr:district","addr:street"}) text+=tag(key);
+        if(const auto number=tag("addr:housenumber");!number.isEmpty()&&!tag("addr:street").isEmpty()) text+=number+(number.back().isDigit()&&text.back().unicode()>=0x2E80?QStringLiteral("号"):QString());
+        return text;
+    }
+    static QString kindName(const data::OsmPoi& poi) {
+        static const QHash<QString,QString> names{{"museum","博物馆"},{"gallery","美术馆"},{"library","图书馆"},{"theatre","剧院"},{"attraction","景点"},{"viewpoint","观景点"},{"park","公园"},{"garden","花园"},
+            {"hotel","酒店"},{"hostel","旅舍"},{"restaurant","餐厅"},{"cafe","咖啡馆"},{"fast_food","快餐"},{"bar","酒吧"},{"food_court","美食广场"},{"school","学校"},{"kindergarten","幼儿园"},{"university","大学"},{"college","学院"},
+            {"hospital","医院"},{"clinic","诊所"},{"pharmacy","药店"},{"doctors","诊所"},{"parking","停车场"},{"parking_entrance","停车场入口"},{"fuel","加油站"},{"charging_station","充电站"},{"bank","银行"},{"atm","取款机"},
+            {"supermarket","超市"},{"convenience","便利店"},{"mall","购物中心"},{"station","车站"},{"subway_entrance","地铁口"},{"bus_station","客运站"},{"bus_stop","公交站"},{"toilets","卫生间"},{"police","派出所"},{"post_office","邮局"},
+            {"townhall","政府机构"},{"place_of_worship","宗教场所"},{"sports_centre","体育中心"},{"stadium","体育场"},{"marketplace","市场"},{"cinema","电影院"},{"zoo","动物园"},{"information","信息点"}};
+        return names.value(poi.kind,poi.kind.isEmpty()||poi.kind=="yes"?poi.category:poi.kind);
+    }
+    static QString placeAddress(const data::OsmPoi& poi) {const auto address=addressOf(poi);return address.isEmpty()?kindName(poi):address;}
+    enum class Origin {Mine,Start,View};
+    // 距离与搜索排序的参照点。
+    std::pair<QPointF,Origin> origin() const {
+        if(flow_->startPoint()) return {*flow_->startPoint(),startIsMine()?Origin::Mine:Origin::Start};
+        if(mine_) return {mine_->geo,Origin::Mine};
+        return {geoPoint({.5,.5}),Origin::View};
+    }
+    bool isFavorite(QPointF geo) const {return std::any_of(favorites_.cbegin(),favorites_.cend(),[geo](QPointF f){return QLineF(f,geo).length()<2e-4;});}
+    // Sets an endpoint without the workflow's own prompt: the card says what to do next.
+    void setEndpointQuietly(bool start,QPointF geo) {const QScopedValueRollback quiet(quiet_,true);flow_->setEndpoint(start,geo);}
+    void choosePlace(QPointF geo,const QString& name,const QString& address,bool fly=true) {
+        resultsOpen_=false;pois_.clear();selectedPoi_=-1;canvas_->setProperty("poiCount",0);
+        destination_=NamedPlace{geo,name,address};setEndpointQuietly(false,geo);emit endpointNamed(false,geo,name);
+        search_->input->setText(name);canvas_->setFocus();refreshPanels();
+        if(fly) flyTo(mapProject(geo),std::min(view_.width(),canvas_->width()*1.3));
+    }
+    void clearDestination() {
+        if(!flow_->endPoint()) {refreshPanels();return;}
+        const auto start=flow_->startPoint();const QScopedValueRollback quiet(quiet_,true);
+        flow_->clearEndpoints();destination_.reset();search_->input->clear();if(start) flow_->setEndpoint(true,*start);
+        refreshPanels();schedule();
+    }
+    // Back to the destination card: the endpoints stay, the route goes.
+    void leaveRoute() {if(flow_->busy()) flow_->cancel();if(flow_->endPoint()) setEndpointQuietly(false,*flow_->endPoint());refreshPanels();}
+    void setAdjusting(bool on) {
+        if(on==adjusting_||(on&&stage()!=Stage::Place)) return;
+        adjusting_=on;place_->setAdjusting(on);
+        if(on) flyTo(mapProject(*flow_->endPoint()),view_.width());
+        schedule();
+    }
+    void movePlaceToCrosshair() {
+        const QPointF at=focus(),geo=geoPoint({at.x()/canvas_->width(),at.y()/canvas_->height()});
+        // Close to the chosen place it is still that place, further away a point on the map.
+        const auto before=destination_;const bool near=before&&!before->picked()&&data::poiDistanceMeters(before->geo.y(),before->geo.x(),geo.y(),geo.x())<=300;
+        const QString name=near?(before->name.endsWith(QStringLiteral("附近"))?before->name:before->name+QStringLiteral("附近")):pickedName();
+        destination_=NamedPlace{geo,name,describe(geo)};setEndpointQuietly(false,geo);
+        if(near) emit endpointNamed(false,geo,name);
+        search_->input->setText(name);refreshPanels();
+    }
+    void planFromCard() {
+        if(flow_->busy()||!flow_->endPoint()) return;
+        setAdjusting(false);
+        // Without a chosen start the route begins at the user's own location.
+        if(mine_&&(!flow_->startPoint()||startIsMine())) {myStart_=mine_->geo;setEndpointQuietly(true,mine_->geo);}
+        if(flow_->startPoint()) {plan();return;}
+        planAfterLocate_=true;locateAsStart_=true;locateMe();refreshPanels();
+    }
+    // ── 路线方案 ──
+    // 同一对起终点在各种模式下的路线；路网相同时共用。
+    void compareRoutes() {
+        const auto& state=flow_->state();const int shown=choiceOf(state.routeMode);
+        if(choices_[shown].ready&&choices_[shown].result.route==state.route) return;
+        compareCancel_->store(true);auto token=std::make_shared<std::atomic_bool>(false);compareCancel_=token;
+        choices_={};Choice& current=choices_[shown];current.result=state;current.ready=true;
+        current.result.origin=flow_->startPoint();current.result.destination=flow_->endPoint();current.result.ok=true;current.result.message=flow_->status();
+        app::RoutePlanRequest request{*flow_->startPoint(),*flow_->endPoint(),{},flow_->routeAlgorithm(),{}};
+        if(const auto network=flow_->networkForOtherModes()) request.known=app::RoutePlanRequest::Known{network,state.loadedArea,false,0};
+        auto* watcher=new QFutureWatcher<Choices>(this);if(compare_) {compare_->disconnect(this);connect(compare_,&QFutureWatcherBase::finished,compare_,&QObject::deleteLater);}compare_=watcher;
+        connect(watcher,&QFutureWatcherBase::finished,this,[this,watcher,token]{
+            watcher->deleteLater();if(compare_==watcher)compare_=nullptr;if(token->load()) return;
+            const auto done=watcher->result();int ready=0;
+            for(int i=0;i<kChoices;++i) {if(!choices_[i].ready) choices_[i]=done[i];else choices_[i].guidance=done[i].guidance;ready+=choices_[i].ready;}
+            canvas_->setProperty("routeChoices",ready);
+            if(stage()==Stage::Route) {refreshRoutes();placeOverlays();if(!following_&&routeGroups().size()>1)fitResults();schedule();}
+        });
+        watcher->setFuture(QtConcurrent::run([map=map_,request,shown,current=current.result,token]() mutable {
+            Choices out;out[shown].guidance=map->describe(current);
+            for(int i=0;i<kChoices&&!token->load();++i) {
+                if(i==shown||!map->info().routeModes.contains(kCardModes[i])) continue;
+                Choice& other=out[i];request.mode=kCardModes[i];
+                try {other.result=map->planRoute(request,token);other.ready=other.result.ok&&other.result.route.size()>=2;
+                     if(other.ready) other.guidance=map->describe(other.result);}
+                catch(const std::exception& e) {other.problem=QString::fromUtf8(e.what());}
+            }
+            return out;
+        }));
+    }
+    // 可选的路线，下标同 kCardModes；走同一条路的模式合为一组，每组一张卡片。
+    QVector<QVector<int>> routeGroups() const {
+        QVector<QVector<int>> groups;
+        if(const auto& now=choices_[choiceOf(flow_->state().routeMode)];!now.ready||now.result.route!=flow_->state().route) return groups;
+        const auto same=[this](int a,int b){const auto &x=choices_[a].result,&y=choices_[b].result;return std::abs(x.distanceM-y.distanceM)<1&&x.route.size()==y.route.size();};
+        for(int i=0;i<kChoices;++i) {
+            if(!choices_[i].ready) continue;
+            const auto known=std::find_if(groups.begin(),groups.end(),[&](const auto& group){return same(group.front(),i);});
+            if(known==groups.end()) groups.append(QVector<int>{i});else known->append(i);
+        }
+        return groups;
+    }
+    static QString viaRoads(const app::guidance::RouteGuidance& guidance) {
+        QStringList order;QHash<QString,double> length;
+        for(const auto& road:guidance.roads) if(!road.name.isEmpty()) {if(!length.contains(road.name))order.append(road.name);length[road.name]+=road.toM-road.fromM;}
+        QStringList longest=order;std::stable_sort(longest.begin(),longest.end(),[&](const QString& a,const QString& b){return length[a]>length[b];});
+        longest=longest.mid(0,3);order.removeIf([&](const QString& name){return !longest.contains(name);});return order.join(QStringLiteral(" · "));
+    }
+    static double driveSeconds(double metres) {return metres/8.33;}  // 平均 30 km/h，没有按限速的估算时使用
+    static double secondsOf(const Choice& choice) {
+        if(choice.result.travelSeconds>=0) return choice.result.travelSeconds;
+        return choice.guidance.vertexS.isEmpty()?driveSeconds(choice.result.distanceM):choice.guidance.vertexS.back();
+    }
+    static QColor routeColour(const MapColors& colors,int choice) {return choice==0?colors.route:choice==1?colors.routeAlt:choice==2?colors.routeShort:colors.routeAny;}
+    void refreshRoutes() {
+        routes_->setEndpoints(startText(),endText());
+        const int shown=choiceOf(flow_->state().routeMode);const auto groups=routeGroups();const auto colors=mapColors(theme_.isDark());
+        for(auto* card:routes_->cards) card->hide();
+        for(const auto& group:groups) {
+            const int i=group.front();const auto& choice=choices_[i];auto* widget=routes_->cards[i];
+            RouteChoice card;QStringList titles;for(const int k:group) if(app::isDriving(kCardModes[k])||group.size()==1) titles.append(app::routeModeTitle(kCardModes[k]));
+            card.title=titles.join(QStringLiteral(" · "));card.colour=routeColour(colors,i);
+            card.recommended=group==groups.front()&&groups.size()>1&&titles.size()<3&&app::isDriving(kCardModes[i]);card.metres=choice.result.distanceM;card.seconds=secondsOf(choice);
+            card.via=viaRoads(choice.guidance);if(card.via.isEmpty()) card.via=app::isDriving(kCardModes[i])?QStringLiteral("只走机动车道路"):QStringLiteral("含步行和骑行道路");
+            const int turns=int(std::count_if(choice.guidance.maneuvers.cbegin(),choice.guidance.maneuvers.cend(),[](const auto& m){return !app::guidance::maneuverAction(m.kind).isEmpty();}));
+            const QString turning=choice.guidance.roads.isEmpty()?QString():QStringLiteral("转向 %1 次").arg(turns);
+            if(choice.result.signalJunctions>=0) {card.note=QStringLiteral("红绿灯 %1 个").arg(choice.result.signalJunctions);card.detail=turning;} else card.note=turning;
+            widget->setCompact(groups.size()>2);widget->setChecked(group.contains(shown));widget->setChoice(card);widget->show();
+        }
+        QString problem;for(int i=0;i<kChoices&&problem.isEmpty();++i) if(!choices_[i].problem.isEmpty()) problem=QStringLiteral("没有“%1”：%2").arg(app::routeModeTitle(kCardModes[i]),choices_[i].problem);
+        const bool byLimit=std::any_of(groups.cbegin(),groups.cend(),[this](const auto& group){return choices_[group.front()].result.travelSeconds>=0;});
+        routes_->setNote(!flow_->state().notice.isEmpty()?flow_->state().notice:byLimit?QStringLiteral("时间按限速估算，不含等红绿灯和实时路况"):QStringLiteral("时间按平均 30 km/h 估算，不含实时路况"),
+                         problem.isEmpty()?map_->info().routeModeLimitation:problem);
+        const bool allowed=canNavigate();routes_->start->setEnabled(allowed&&!flow_->busy());
+        routes_->start->setToolTip(allowed?QString():map_->info().limitation);
+    }
+    void chooseRoute(int index) {
+        const auto groups=routeGroups();
+        const auto group=std::find_if(groups.cbegin(),groups.cend(),[index](const auto& g){return g.contains(index);});
+        if(flow_->busy()||group==groups.cend()||group->contains(choiceOf(flow_->state().routeMode))) {refreshRoutes();return;}
+        const auto result=choices_[index].result;
+        {const QSignalBlocker block(flow_);flow_->setRouteMode(kCardModes[index]);} // openRoute() reports both changes
+        const QScopedValueRollback quiet(quiet_,true);flow_->openRoute(result);
+        if(auto* action=routeModeAction(kCardModes[index])) action->setChecked(true);
+        refreshPanels();schedule();
+    }
+    // ── 导航中的面板 ──
+    void refreshDrive() {
+        using contracts::GuidanceKind;
+        const auto& snapshot=drive_->snapshot();const auto& plan=drive_->guidance();const bool arrived=drive_->arrived();
+        const QString phase=drive_->phase(),name=endText();
+        const double total=plan.totalM>0?plan.totalM:flow_->state().distanceM;
+        const auto remaining=snapshot?snapshot->remainingDistanceM:std::nullopt;
+        const auto along=remaining?std::optional(std::clamp(total-*remaining,0.,total)):std::nullopt;
+        const app::guidance::RoadSpan* approach=nullptr;auto kind=GuidanceKind::Unknown;double ahead=0;
+        if(arrived) guide_->setGuidance(GuidanceKind::ArriveDestination,std::nullopt,QStringLiteral("已到达\n")+name,1);
+        else if(!along||!snapshot->guidance) guide_->setGuidance(GuidanceKind::ContinueStraight,std::nullopt,phase,0);
+        else {
+            kind=snapshot->guidance->kind;ahead=snapshot->guidance->distanceToManeuverM;
+            const QString action=app::guidance::maneuverAction(kind);const double at=*along+ahead;
+            int index=-1;for(int i=0;i<plan.maneuvers.size();++i) if(index<0||std::abs(plan.maneuvers[i].atM-at)<std::abs(plan.maneuvers[index].atM-at)) index=i;
+            if(action.isEmpty()||index<0) {
+                const bool close=ahead<=100;kind=close?GuidanceKind::ArriveDestination:GuidanceKind::ContinueStraight;
+                const double from=plan.maneuvers.isEmpty()||!action.isEmpty()?0:plan.maneuvers.back().atM;
+                guide_->setGuidance(kind,ahead,close?QStringLiteral("即将到达")+name:QStringLiteral("直行，到达目的地"),1-ahead/std::max(1.,total-from));
+            } else {
+                const auto& m=plan.maneuvers[index];const double from=index>0?plan.maneuvers[index-1].atM:0;
+                const QString into=m.roadName.isEmpty()?QString():QStringLiteral("进入")+m.roadName;
+                if(ahead<=35) guide_->setGuidance(kind,std::nullopt,QStringLiteral("现在%1\n%2").arg(action,into).trimmed(),1);
+                else guide_->setGuidance(kind,ahead,action+into,1-ahead/std::max(1.,m.atM-from));
+                approach=app::guidance::roadAt(plan,std::max(0.,m.atM-1));
+            }
+        }
+        guide_->setState(phase,along&&!arrived&&!phase.startsWith(QStringLiteral("导航中"))&&!drive_->paused());
+        const bool lanes=approach&&!approach->turnLanes.isEmpty()&&ahead<=400&&*along>=approach->fromM-80&&approach->turnLanes.size()<=9
+            &&std::any_of(approach->turnLanes.cbegin(),approach->turnLanes.cend(),[&](const QString& lane){return app::guidance::laneServes(lane,kind);});
+        if(lanes) lanes_->setLanes(approach->turnLanes,kind);
+        reveal(lanes_,lanes&&!bare_);
+        int limit=0;if(along) for(const auto& span:plan.speedLimits) if(*along>=span.fromM&&*along<span.toM) limit=span.kmh;
+        speed_->setSpeed(snapshot&&snapshot->currentPosition&&snapshot->currentPosition->speedMps?std::optional(*snapshot->currentPosition->speedMps*3.6):std::nullopt,limit);
+        const auto* road=along?app::guidance::roadAt(plan,*along):nullptr;
+        road_->setRoad(road?road->name:QString());reveal(road_,!bare_&&!arrived&&road&&!road->name.isEmpty()&&recenter_->isHidden());
+        trip_->setDestination(name);
+        const auto seconds=arrived?std::optional(0.):remaining?std::optional(snapshot->remainingDurationSec.value_or(driveSeconds(*remaining))):std::nullopt;
+        trip_->setProgress(arrived?std::optional(0.):remaining,seconds,arrived?1:along?*along/std::max(1.,total):0);
+        // Pause and speed only apply to the simulation.
+        const bool real=drive_->real()||(arrived&&realSelected());
+        trip_->pause->setVisible(!real&&!arrived);trip_->speed->setVisible(!real&&!arrived);
+        trip_->pause->setIconName(drive_->paused()?"play":"pause");trip_->pause->setToolTip(drive_->paused()?QStringLiteral("继续行驶"):QStringLiteral("暂停行驶"));trip_->pause->setAccessibleName(trip_->pause->toolTip());
+        trip_->stop->setText(arrived?QStringLiteral("完成"):QStringLiteral("结束导航"));
+        updateSurfaces(along);
+    }
+    // 前后一小段路上标注了车道数的路面，3D 视角里画在路线下面。
+    void updateSurfaces(std::optional<double> along) {
+        surfaces_.clear();const auto& plan=drive_->guidance();const auto& route=flow_->state().route;
+        if(!along||!city_||plan.vertexM.size()!=route.size()) return;
+        const double from=std::max(0.,*along-60),to=std::min(plan.totalM,*along+500);
+        const auto at=[&](double m){const int k=std::clamp(int(std::upper_bound(plan.vertexM.cbegin(),plan.vertexM.cend(),m)-plan.vertexM.cbegin())-1,0,int(route.size())-2);
+            const double length=plan.vertexM[k+1]-plan.vertexM[k];return mapProject(route[k]+(route[k+1]-route[k])*(length>0?std::clamp((m-plan.vertexM[k])/length,0.,1.):0.));};
+        for(const auto& road:plan.roads) {
+            const double a=std::max(from,road.fromM),b=std::min(to,road.toM);if(road.lanes<1||road.lanes>12||b-a<1) continue;
+            RoadSurface surface{{at(a)},road.lanes};
+            for(int i=0;i<route.size();++i) if(plan.vertexM[i]>a&&plan.vertexM[i]<b) surface.world.append(mapProject(route[i]));
+            surface.world.append(at(b));surfaces_.append(surface);
+        }
+    }
+    void refreshSource() {
+        const auto bars=[](double accuracy){return accuracy<=0?2:accuracy<=15?4:accuracy<=40?3:accuracy<=150?2:1;};
+        if(drive_->active()) {
+            // Simulated vs real must stay explicit (design.md).
+            const bool real=drive_->real()||(drive_->arrived()&&realSelected());
+            if(!real) brand_->setSource(QStringLiteral("模拟定位"),4);
+            else brand_->setSource(QStringLiteral("真实定位"),drive_->recentFixes().isEmpty()?0:bars(drive_->recentFixes().back().horizontalAccuracyM));
+            brand_->setToolTip(drive_->sourceError());return;
+        }
+        brand_->setToolTip({});
+        if(mine_) brand_->setSource(QStringLiteral("系统定位"),bars(mine_->accuracyM));
+        else if(myStart_) brand_->setSource(QStringLiteral("IP 定位"),1);
+        else brand_->setSource(QStringLiteral("未定位"),0);
+    }
+    void setSpeed(double multiplier) {multiplier_=multiplier;trip_->speed->setText(QStringLiteral("%1×").arg(multiplier));drive_->setSpeedMultiplier(multiplier);}
+    // ── 摆放 ──
+    // 左侧面板占去的宽度；没有面板时为 0。
+    int leftEdge() const {
+        const Panel* panel=!routes_->isHidden()?static_cast<Panel*>(routes_):!place_->isHidden()?static_cast<Panel*>(place_):!guide_->isHidden()?static_cast<Panel*>(guide_):nullptr;
+        return panel?panel->visible().right():0;
+    }
+    // 屏幕上没有被左侧面板盖住的部分的中心。
+    QPointF focus() const {return {(leftEdge()+canvas_->width())/2.,canvas_->height()/2.};}
+    void placeOverlays() {
+        const int W=canvas_->width(),H=canvas_->height();if(W<80||H<80||!drive_) return;
+        const int left=W<1100?16:overlay::kLeft,top=H<600?14:overlay::kTop,column=std::min(overlay::kColumn,W-2*left);
+        brand_->place({left,top,brand_->width()-2*kPanelShadow,46});
+        int y=top+46+20;
+        search_->place({left,y,column,64});
+        const int below=y+64+14;
+        results_->place({left,below,column,results_->heightFor(H-below-20)});
+        place_->place({left,below,column,place_->sizeHint().height()-2*kPanelShadow});
+        {const int want=routes_->sizeHint().height()-2*kPanelShadow;const bool tight=want>H-y-16;
+         if(!routes_->isHidden()) brand_->setHidden(tight||bare_);
+         const int from=tight?top:y;routes_->place({left,from,column,std::min(want,H-from-12)});}
+        const int guideWidth=std::min(overlay::kGuidance,W-2*left);
+        guide_->place({left,y,guideWidth,153});speed_->place({left,y+153+17,speed_->widthNeeded(),92});
+        const int laneWidth=lanes_->widthNeeded();
+        lanes_->place({std::max((W-laneWidth)/2+30,left+guideWidth+16),top+6,laneWidth,87});
+        const int right=W-left,roadWidth=road_->widthNeeded();
+        road_->place({(W-roadWidth)/2,H-27-46,roadWidth,46});
+        recenter_->setGeometry((W-160)/2,H-27-48,160,48);
+        const int compass=63+2*kPanelShadow;compass_->setGeometry(right-63-kPanelShadow+3,top+4-kPanelShadow,compass,compass);
+        layersPanel_->place({right-57,top+86,57,57});
+        const int locateTop=H-64-57;locatePanel_->place({right-57,locateTop,57,57});zoomPanel_->place({right-57,locateTop-14-114,57,114});
+        empty_->resize(420+2*kPanelShadow,empty_->sizeHint().height());empty_->move((W-empty_->width())/2,std::max(0,(H-empty_->height())/2));
+        if(!toast_->isHidden()) {
+            // Below the left column, or beside it when that is too tall.
+            const Panel* panel=!routes_->isHidden()?static_cast<Panel*>(routes_):!place_->isHidden()?static_cast<Panel*>(place_):!results_->isHidden()?static_cast<Panel*>(results_):nullptr;
+            const int middle=!road_->isHidden()?road_->visible().left():!recenter_->isHidden()?recenter_->x():W-340;
+            int x=left;auto size=toast_->sizeFor(std::max(240,std::min(620,middle-x-16)));
+            if(panel&&panel->visible().bottom()+10>H-24-size.height()) {x=panel->visible().right()+16;size=toast_->sizeFor(std::max(240,std::min(620,W-x-340)));}
+            toast_->place({x,H-26-size.height(),size.width(),size.height()});
+        }
+        if(!confirm_->isHidden()) {
+            confirm_->fit(std::min(W,900));const int bottom=!road_->isHidden()?road_->visible().top()-12:H-24;
+            confirm_->move((W-confirm_->width())/2,bottom-confirm_->height()+kPanelShadow);confirm_->raise();
+        }
+        canvas_->setProperty("mapStage",int(stage()));
+    }
+    QVector<QRectF> coveredAreas() const {
+        QVector<QRectF> out;
+        for(const Panel* p:std::initializer_list<const Panel*>{brand_,search_,results_,place_,routes_,guide_,speed_,lanes_,road_,toast_,layersPanel_,zoomPanel_,locatePanel_}) if(!p->isHidden()) out.append(p->visible());
+        return out;
+    }
+    // ── 视图移动 ──
+    void flyTo(QPointF centre,double width) {
+        stopFollow();const QSizeF size=canvas_->size();if(size.width()<2) return;
+        const QPointF shift(width*(focus().x()/size.width()-.5),0);const double height=width*size.height()/size.width();
+        flyTo(QRectF(centre-shift-QPointF(width/2,height/2),QSizeF(width,height)));
+    }
+    void flyTo(QRectF target) {
+        stopFollow();flyTimer_.stop();
+        const auto from=camera().view;
+        // Animated only where every frame is drawn by the GPU, and only over distances that stay readable.
+        const bool near=QLineF(from.center(),target.center()).length()<6*std::max(from.width(),target.width())&&target.width()/from.width()<30&&from.width()/target.width()<30;
+        if(!canvas_->gpuActive()||!isVisible()||!near||!pyramidBase_.width()) {view_=target;clampView();schedule();regionTimer_.start();return;}
+        flyFrom_=from;flyTarget_=target;flyStart_=now();flyTimer_.start();
+    }
+    void flyStep() {
+        const double x=std::min(1.,(now()-flyStart_)/.45),t=x*x*(3-2*x);
+        const double width=flyFrom_.width()*std::pow(flyTarget_.width()/flyFrom_.width(),t),height=flyFrom_.height()*std::pow(flyTarget_.height()/flyFrom_.height(),t);
+        // The centre moves with the scale, so that a point both views share stays in place.
+        const double k=std::abs(flyTarget_.width()-flyFrom_.width())<1e-6*flyFrom_.width()?t:(width-flyFrom_.width())/(flyTarget_.width()-flyFrom_.width());
+        const QPointF centre=flyFrom_.center()+(flyTarget_.center()-flyFrom_.center())*k;
+        view_=QRectF(centre-QPointF(width/2,height/2),QSizeF(width,height));
+        if(x>=1) {flyTimer_.stop();view_=flyTarget_;clampView();schedule();regionTimer_.start();return;}
+        updateTilt();showView();render();
+    }
+    void northUp() {
+        if(!map_) return;
+        if(following_) stopFollow();
+        tiltFrom_=pitch_;turnFrom_=bearing_;cityBearing_=0;
+        if(tilted_) startTilt();else {bearing_=0;schedule();}
+    }
+    // ── 提示 ──
+    void refreshToast() {
+        const QString text=canvas_->property("mapNotice").toString();
+        QString shown,icon="info";
+        if(!spoken_.isEmpty()) {shown=spoken_;icon="sound";}
+        else if(text==regionStatus_&&text==TilePyramid::preparingText()&&!slowLoading_) shown=toast_->isHidden()?QString():shownToast_==text?text:QString();
+        else if(text!=quietStatus_||text.isEmpty()) {shown=text;if(!voiceStatus_.isEmpty()&&text==voiceStatus_) icon="mic";}
+        if(flow_->busy()&&!place_->isHidden()&&shown==flow_->status()) shown.clear(); // the button shows it
+        shownToast_=shown;if(!shown.isEmpty()) toast_->setMessage(icon,shown);
+        reveal(toast_,!shown.isEmpty());placeOverlays();
     }
     QPointF geoPoint(QPointF fraction) const {
         const auto view=camera();return mapUnproject(view.ground({fraction.x()*view.size.width(),fraction.y()*view.size.height()}));
@@ -892,13 +930,14 @@ private:
         // IP (city level): the located point becomes the route start (A marker), no position dot or
         // range circle. Not while navigating: changing the start would stop the navigation.
         const bool navigating=drive_->active()&&!drive_->arrived();
-        if(ip) {mine_.reset();if(!navigating){flow_->setEndpoint(true,geo);myStart_=geo;}}
+        if(ip) {mine_.reset();if(!navigating){setEndpointQuietly(true,geo);myStart_=geo;}}
         else mine_=UserFix{geo,p.accuracyM.value_or(0.0),false};
         // 语音“定位我的位置/从这里出发”：系统定位结果也设为起点（导航中不改起点）。
         const bool asStart=std::exchange(locateAsStart_,false);
-        if(asStart&&!ip&&!navigating) flow_->setEndpoint(true,geo);
+        if(asStart&&!ip&&!navigating) {setEndpointQuietly(true,geo);myStart_=geo;}
         canvas_->setProperty("myLocationIsStart",ip&&!navigating);
-        stopFollow();view_.moveCenter(mapProject(geo));clampView();schedule();regionTimer_.start();
+        const bool planning=std::exchange(planAfterLocate_,false);
+        flyTo(mapProject(geo),view_.width());
         const QString accuracy=p.accuracyM?(*p.accuracyM>=1000?QStringLiteral("%1 km").arg(*p.accuracyM/1000,0,'f',1):QStringLiteral("%1 m").arg(*p.accuracyM,0,'f',0)):QStringLiteral("未知");
         workflowStatus_=ip?QStringLiteral("已按 IP 定位%1（%2，城市级，可能偏差数公里）%3").arg(p.place.isEmpty()?QString():QStringLiteral("到 ")+p.place,p.provider,
                                navigating?QStringLiteral("；导航中，未修改起点"):QStringLiteral("，已设为起点"))
@@ -906,9 +945,17 @@ private:
         if(ip&&!locator_->systemProblem().isEmpty()) workflowStatus_+=QStringLiteral("；系统定位：")+locator_->systemProblem();
         lastStatus_=flow_->status();  // keep this message instead of the workflow's endpoint prompt
         noticeTimer_.stop();updateNotice();noticeTimer_.start();
+        refreshPanels();
+        if(planning&&!navigating) plan();
         if(asStart) emit myLocationFound(geo,!navigating,ip);
     }
-    void updateNotice() {canvas_->setNotice(!regionStatus_.isEmpty()?regionStatus_:!buildingStatus_.isEmpty()?buildingStatus_:workflowStatus_);}
+    void updateNotice() {
+        // Buildings that are being tried again must not hide what the user has to act on.
+        const bool buildingsFirst=city_&&!buildingStatus_.isEmpty()&&(workflowStatus_.isEmpty()||!buildings_.retrying());
+        const QString text=!regionStatus_.isEmpty()?regionStatus_:buildingsFirst?buildingStatus_:workflowStatus_;
+        if(regionStatus_!=TilePyramid::preparingText()) {toastDelay_.stop();slowLoading_=false;}else if(!toastDelay_.isActive()&&!slowLoading_) toastDelay_.start();
+        canvas_->setProperty("mapNotice",text);refreshToast();
+    }
     MapCamera camera() const {
         return {aspectView(view_.isValid()?view_:QRectF(-500,-500,1000,1000),canvas_->size()),canvas_->size(),pitch_,bearing_};
     }
@@ -923,7 +970,7 @@ private:
         on=on&&canvas_->gpuActive()&&(!map_||map_->info().buildings3d);const bool changed=on!=city_;if(!on)stopFollow();
         city_=on;(on?cityLayer_:flatLayer_)->setChecked(true);canvas_->setProperty("map3d",on);
         if(changed) {
-            styleLayerButton();cityPitch_=followPitch_=kStartTilt;cityBearing_=0;labels_.invalidate();updateVehicle();
+            layerButton_->setAccented(on);cityPitch_=followPitch_=kStartTilt;cityBearing_=0;labels_.invalidate();updateVehicle();updateNotice();
             if(on&&drive_&&drive_->active()){startFollow();return;}
             if(on&&map_&&!closeEnough()){workflowStatus_="放大地图后显示 3D 建筑";noticeTimer_.start();updateNotice();}
         }
@@ -965,14 +1012,16 @@ private:
 #endif
         return realLocation_;
     }
-    bool realSelected() const {return navLocation_->currentData().toBool();}
+    bool realSelected() const {return routes_->source->currentData().toBool();}
     // Buttons follow what the open map supports; the tooltip gives the reason.
     void applyCapabilities() {
         const auto info=map_?map_->info():app::MapInfo{};const auto reason=info.limitation;
         algorithmMenu_->setEnabled(info.routeAlgorithms);algorithmMenu_->menuAction()->setToolTip(info.routeAlgorithms?QString():reason);
+        for(const auto mode:app::kRouteModes) if(auto* action=routeModeAction(mode)) {
+            const bool on=info.routeModes.contains(mode);action->setEnabled(on);action->setToolTip(on?QString():info.routeModeLimitation);}
         if(!info.buildings3d) setCity(false,true);
         cityLayer_->setEnabled(canvas_->gpuActive()&&info.buildings3d);
-        cityLayer_->setText(!info.buildings3d?QStringLiteral("3D 城市图层（%1）").arg(reason):canvas_->gpuActive()?QStringLiteral("3D 城市图层"):QStringLiteral("3D 城市图层（需要 GPU 渲染）"));
+        cityLayer_->setText(!info.buildings3d?QStringLiteral("3D 城市图层（%1）").arg(info.buildings3dLimitation):canvas_->gpuActive()?QStringLiteral("3D 城市图层"):QStringLiteral("3D 城市图层（需要 GPU 渲染）"));
         canvas_->setProperty("mapName",info.name);
         updateNavigationControls();updateTrackActions();
     }
@@ -980,7 +1029,7 @@ private:
     void startNavigation() {
         if(!routeReady()) return;
         if(!canNavigate()) {fitResults();workflowStatus_=map_?map_->info().limitation:QString();noticeTimer_.stop();updateNotice();noticeTimer_.start();return;}
-        drive_->setSpeedMultiplier(navSpeed_->currentData().toDouble());
+        drive_->setSpeedMultiplier(multiplier_);fitted_=false;
         const bool started=realSelected()?drive_->startReal(realLocation()):drive_->start();
         if(!started) {workflowStatus_=drive_->lastError();noticeTimer_.stop();updateNotice();}
         else if(!city_&&autoTilt_&&canvas_->gpuActive()){follow_.resetZoom();setCity(true);} // glides from the current view
@@ -988,7 +1037,11 @@ private:
         else fitResults();
         updateNavigationControls();schedule();
     }
-    void stopNavigation() {drive_->stop();updateNavigationControls();schedule();}
+    void stopNavigation() {
+        drive_->stop();spokenTimer_.stop();spoken_.clear();updateNavigationControls();refreshToast();
+        if(stage()==Stage::Route) fitResults(); // back to the route overview
+        schedule();
+    }
     double now() const {return clock_.nsecsElapsed()/1e9;}
     // 3D navigation: the icon moves smoothly, and the camera follows it until the user moves the map.
     void updateVehicle() {
@@ -1013,7 +1066,9 @@ private:
         startTilt(); // settles an unfinished movement
     }
     void updateFollowButton() {
-        recenter_->setVisible(city_&&drive_&&drive_->active()&&!following_);canvas_->setProperty("navigationFollowing",following_);
+        reveal(recenter_,!bare_&&city_&&drive_&&drive_->active()&&!drive_->arrived()&&!following_);canvas_->setProperty("navigationFollowing",following_);
+        if(!recenter_->isHidden()) reveal(road_,false);
+        placeOverlays();
     }
     void followStep() {
         if(!map_||!canvas_->isVisible()||canvas_->width()<2) return;
@@ -1048,16 +1103,8 @@ private:
         add(drive_->truePosition());
         canvas_->setDragHandles(handles);
     }
-    void placeNavigationPanel() {
-        const auto centre=[this](QWidget* panel,int bottom){panel->adjustSize();panel->move(std::max(8,(canvas_->width()-panel->width())/2),std::max(8,bottom-panel->height()));};
-        const bool navigation=navPanel_&&navPanel_->isVisible();
-        if(navigation) centre(navPanel_,canvas_->height()-24);
-        if(confirm_&&!confirm_->isHidden()) {
-            confirmText_->setText(confirmText_->fontMetrics().elidedText(confirmText_->toolTip(),Qt::ElideMiddle,std::max(160,canvas_->width()-280)));centre(confirm_,navigation?navPanel_->y()-12:canvas_->height()-24);confirm_->raise();}
-    }
     void updateNavigationControls() {
         const bool active=drive_->active();
-        navPanel_->setVisible(active||routeReady());
         canvas_->setProperty("navigationActive",active);
         const auto& fixes=drive_->recentFixes();
         canvas_->setProperty("gpsFixCount",int(fixes.size()));
@@ -1073,25 +1120,9 @@ private:
         canvas_->setProperty("matchedDistanceToRouteM",drive_->matchedDistanceToRouteM().value_or(qQNaN()));
         canvas_->setProperty("rerouteCount",drive_->rerouteCount());
         canvas_->setProperty("navigationPhase",drive_->phase());
-        if(!navPanel_->isVisible()) {placeNavigationPanel();return;}
         const bool arrived=drive_->arrived();
-        // Simulated vs real must stay explicit (design.md); pause/speed only apply to the simulation.
-        const bool real=active?drive_->real()||(arrived&&realSelected()):realSelected();
-        navSource_->setText(real?QStringLiteral("真实定位"):QStringLiteral("模拟导航"));
-        // Choose the source while idle/arrived; during navigation the badge names it instead.
-        const bool choosing=!active||arrived;
-        navLocation_->setEnabled(choosing);navLocation_->setVisible(choosing);navSource_->setVisible(!choosing);
-        navPause_->setVisible(!real);navSpeed_->setVisible(!real);
-        canvas_->setProperty("navigationRealLocation",real);
+        canvas_->setProperty("navigationRealLocation",active?drive_->real()||(arrived&&realSelected()):realSelected());
         if(const auto status=drive_->sourceStatus()) canvas_->setProperty("locationStatus",int(*status));
-        navState_->setToolTip(drive_->sourceError());
-        navStart_->setText(arrived?QStringLiteral("重新导航"):QStringLiteral("开始导航"));
-        navStart_->setEnabled(canNavigate()&&!flow_->busy()&&routeReady()&&(!active||arrived));
-        navStart_->setToolTip(canNavigate()||!map_?QString():map_->info().limitation);
-        navPause_->setEnabled(active&&!arrived);
-        navStop_->setEnabled(active);
-        navPause_->setText(drive_->paused()?QStringLiteral("继续"):QStringLiteral("暂停"));
-        navState_->setText(canNavigate()||!map_?drive_->phase():QStringLiteral("只能查看路线"));
         const auto& snapshot=drive_->snapshot();
         canvas_->setProperty("navigationPaused",drive_->paused());
         canvas_->setProperty("navigationArrived",arrived);
@@ -1102,16 +1133,15 @@ private:
             canvas_->setProperty("navigationLatitude",snapshot->currentPosition->coordinate.latitudeDeg);
             canvas_->setProperty("navigationSpeedMps",snapshot->currentPosition->speedMps.value_or(0.0));
         }
-        placeNavigationPanel();
+        refreshPanels();
     }
     void sync() {
         // A map was opened, replaced or closed (its dataset deleted).
         if(map_!=flow_->map()) {
-            map_=flow_->map();labels_.clear();pyramidBase_={};regionStatus_.clear();
+            map_=flow_->map();labels_.clear();destination_.reset();departure_.reset();mine_.reset();myStart_.reset();choices_={};compareCancel_->store(true);pyramidBase_={};regionStatus_.clear();
             if(map_) {
                 pyramid_.setSource([map=map_](const QString& root,double density){return map->openTiles(root,density);});
-                const auto local=map_->localData();
-                if(local) buildings_.setDataset(local->dataset,local->roads,pyramid_.cacheDirectory(local->dataset));else buildings_.clear();
+                buildings_.setSource(map_->openBuildings(pyramid_.cacheRoot()));
                 closeSearch();applyCapabilities();fit();
             } else {
                 navigateAfterPlan_=false;
@@ -1119,18 +1149,19 @@ private:
                 pyramid_.clearDataset();buildings_.clear();++pyramidRevision_;regionTimer_.stop();closeSearch();applyCapabilities();
             }
         }
-        const auto route=flow_->state().route;
         updateNavigationControls();
+        if(!flow_->busy()&&stage()==Stage::Route) {
+            const bool fresh=!choices_[choiceOf(flow_->state().routeMode)].ready;compareRoutes();
+            if(fresh&&!navigateAfterPlan_) {refreshPanels();fitResults();}
+        }
         if(navigateAfterPlan_&&!flow_->busy()) {
             navigateAfterPlan_=false;
             if(flow_->lastResult().ok&&routeReady()) startNavigation();
         }
-        const bool endpoints=flow_->startPoint().has_value()&&flow_->endPoint().has_value();
-        plan_->setVisible(endpoints);navigate_->setVisible(endpoints&&!drive_->active());
-        plan_->setEnabled(!flow_->busy());navigate_->setEnabled(!flow_->busy());cancel_->setEnabled(flow_->busy());updateTrackActions();
+        cancel_->setEnabled(flow_->busy());updateTrackActions();
         canvas_->setProperty("trackPointCount",int(flow_->trackPoints().size()));
         if(lastStatus_!=flow_->status()) {
-            lastStatus_=flow_->status();workflowStatus_=lastStatus_;noticeTimer_.stop();
+            lastStatus_=flow_->status();workflowStatus_=lastStatus_;noticeTimer_.stop();if(quiet_||drive_->active()) quietStatus_=lastStatus_; // driving: the guidance card shows the state
             if(!flow_->busy()&&flow_->lastResult().ok) noticeTimer_.start();
             updateNotice();
         }
@@ -1188,38 +1219,42 @@ private:
             if(d<bestDistance){bestDistance=d;best=i;}}
         return best;
     }
-    void openSearch() {
-        if(!map_) {workflowStatus_="请先从菜单选择已导入地图";updateNotice();return;}
-        if(!flow_->startPoint()) {workflowStatus_="请先右键地图设置起点，再搜索兴趣点";noticeTimer_.start();updateNotice();return;}
-        searchButton_->hide();searchBar_->show();searchInput_->setFocus();
+    void closeResults() {
+        searchDelay_.stop();if(poiSearch_) poiCancel_->store(true);
+        resultsOpen_=false;searched_.clear();pois_.clear();selectedPoi_=-1;canvas_->setProperty("poiCount",0);refreshPanels();schedule();
     }
-    void closeSearch() {
-        if(poiSearch_) poiCancel_->store(true);
-        searchBar_->hide();searchButton_->show();pois_.clear();selectedPoi_=-1;poiInfo_->hide();
-        canvas_->setProperty("poiCount",0);schedule();
-    }
-    void searchPois() {
-        const auto text=searchInput_->text().trimmed();const auto map=map_;
+    void closeSearch() {search_->input->clear();closeResults();}
+    // While typing only the list changes; Enter also brings every result into view.
+    void searchPois(bool showOnMap) {
+        const auto text=search_->input->text().trimmed();const auto map=map_;
         if(text.isEmpty()) return;
-        if(!flow_->startPoint()) {workflowStatus_="请先右键地图设置起点，再搜索兴趣点";updateNotice();return;}
-        if(!map||!map->info().places) {workflowStatus_=map?map->info().limitation:QStringLiteral("请先从菜单选择已导入地图");updateNotice();return;}
+        if(!map||!map->info().places) {workflowStatus_=map?map->info().limitation:QStringLiteral("请先打开地图");updateNotice();return;}
         if(poiSearch_) poiCancel_->store(true);
         auto token=std::make_shared<std::atomic_bool>(false);poiCancel_=token;
-        const auto origin=*flow_->startPoint();
-        workflowStatus_=QString("正在搜索“%1”…").arg(text);updateNotice();
+        const auto from=origin();
+        if(showOnMap) {workflowStatus_=QString("正在搜索“%1”…").arg(text);updateNotice();}
         auto* watcher=new QFutureWatcher<std::pair<QVector<data::PoiHit>,QString>>(this);poiSearch_=watcher;
-        connect(watcher,&QFutureWatcher<std::pair<QVector<data::PoiHit>,QString>>::finished,this,[this,watcher,token,text,origin]{
+        connect(watcher,&QFutureWatcher<std::pair<QVector<data::PoiHit>,QString>>::finished,this,[this,watcher,token,text,from,showOnMap]{
             const auto [hits,error]=watcher->result();watcher->deleteLater();if(poiSearch_==watcher) poiSearch_=nullptr;
             if(token->load()) return;
             if(!error.isEmpty()) {workflowStatus_="兴趣点搜索失败："+error;updateNotice();return;}
-            pois_=hits;selectedPoi_=-1;poiInfo_->hide();canvas_->setProperty("poiCount",int(hits.size()));
-            workflowStatus_=hits.isEmpty()?QString("没有找到名称包含“%1”的兴趣点").arg(text)
-                :hits.size()>=20?QString("“%1”：显示离起点最近的 20 个兴趣点").arg(text):QString("“%1”：找到 %2 个兴趣点").arg(text).arg(hits.size());
-            noticeTimer_.start();updateNotice();
-            if(!hits.isEmpty()) showAll(origin);
+            pois_=hits;selectedPoi_=-1;searched_=text;resultsOpen_=true;canvas_->setProperty("poiCount",int(hits.size()));
+            auto* list=results_->list;list->clear();
+            for(const auto& hit:hits) {
+                auto* item=new QListWidgetItem(hit.poi.name+QLatin1Char('\n')+placeAddress(hit.poi),list);
+                item->setData(RowDelegate::kIconRole,placeIcon(hit.poi.category,hit.poi.kind));item->setData(RowDelegate::kMetaRole,distanceText(hit.distanceM));
+            }
+            results_->setSummary(from.second==Origin::Mine?QStringLiteral("按离我的位置远近"):from.second==Origin::Start?QStringLiteral("按离起点远近"):QStringLiteral("按离地图中心远近"),
+                hits.isEmpty()?QStringLiteral("没有找到名称包含“%1”的地点").arg(text):QString());
+            if(showOnMap||workflowStatus_.startsWith(QStringLiteral("兴趣点搜索失败"))) {
+                workflowStatus_=hits.isEmpty()?QString("没有找到名称包含“%1”的兴趣点").arg(text)
+                    :hits.size()>=20?QString("“%1”：显示最近的 20 个兴趣点").arg(text):QString("“%1”：找到 %2 个兴趣点").arg(text).arg(hits.size());
+                quietStatus_=workflowStatus_;noticeTimer_.start();updateNotice();
+            }
+            refreshPanels();if(showOnMap&&!hits.isEmpty()) showAll(from.first);
             schedule();emit poiResultsReady();
         });
-        watcher->setFuture(QtConcurrent::run([map,text,origin,token]()->std::pair<QVector<data::PoiHit>,QString>{
+        watcher->setFuture(QtConcurrent::run([map,text,origin=from.first,token]()->std::pair<QVector<data::PoiHit>,QString>{
             try{return {map->searchPlaces(text,origin,20,token),{}};}
             catch(const std::exception& e){return {{},QString::fromUtf8(e.what())};}}));
     }
@@ -1229,29 +1264,19 @@ private:
         QRectF box(mapProject(origin),QSizeF());bool outside=false;
         for(const auto& hit:pois_){const auto p=mapProject({hit.poi.longitude,hit.poi.latitude});box=box.united(QRectF(p,QSizeF()));if(!inner.contains(p))outside=true;}
         if(!outside) return;
-        stopFollow();const double pad=std::max(80.,std::max(box.width(),box.height())*.15);view_=box.adjusted(-pad,-pad,pad,pad);clampView();regionTimer_.start();
+        flyTo(framed(box,.15,results_->visible().right()));
     }
     void selectPoi(int i) {
-        selectedPoi_=i;const auto& hit=pois_[i];
-        const auto kind=hit.poi.kind.isEmpty()?hit.poi.category:hit.poi.category+" / "+hit.poi.kind;
-        poiInfo_->setText(QString("<b>%1</b><br>类别：%2<br>距起点：%3<br>%4, %5<br><span style='color:gray'>右键该点可“到这去”</span>")
-            .arg(hit.poi.name.toHtmlEscaped(),kind.toHtmlEscaped(),hit.distanceM>=1000?QString("%1 km").arg(hit.distanceM/1000,0,'f',2):QString("%1 m").arg(hit.distanceM,0,'f',0))
-            .arg(hit.poi.latitude,0,'f',6).arg(hit.poi.longitude,0,'f',6));
-        poiInfo_->adjustSize();placePoiInfo();poiInfo_->show();poiInfo_->raise();canvas_->setProperty("selectedPoi",i);schedule();
-    }
-    void placePoiInfo() {
-        if(selectedPoi_<0||selectedPoi_>=pois_.size()) return;
-        const auto p=poiScreen(selectedPoi_).toPoint();
-        poiInfo_->move(std::clamp(p.x()-poiInfo_->width()/2,4,std::max(4,canvas_->width()-poiInfo_->width()-4)),
-                       std::clamp(p.y()-poiInfo_->height()-int(kPoiPinHeadY*1.3+16),4,std::max(4,canvas_->height()-poiInfo_->height()-4)));
+        if(i<0||i>=pois_.size()) return;
+        canvas_->setProperty("selectedPoi",i);const auto poi=pois_[i].poi;
+        choosePlace({poi.longitude,poi.latitude},poi.name,placeAddress(poi));
     }
     void showPoiMenu(int i) {
         auto* menu=new QMenu(canvas_);menu->setObjectName("poiMenu");menu->setAttribute(Qt::WA_DeleteOnClose);
         auto* go=menu->addAction("到这去");go->setObjectName("poiGoHere");
         const QPointF target(pois_[i].poi.longitude,pois_[i].poi.latitude);const auto name=pois_[i].poi.name;
-        connect(go,&QAction::triggered,this,[this,target,name]{
-            flow_->setEndpoint(false,target);workflowStatus_=QString("终点：%1").arg(name);
-            if(flow_->startPoint()) plan();});
+        const auto address=placeAddress(pois_[i].poi);
+        connect(go,&QAction::triggered,this,[this,target,name,address]{choosePlace(target,name,address,false);if(flow_->startPoint()) plan();});
         auto* favorite=menu->addAction("收藏…");favorite->setObjectName("poiFavorite");
         connect(favorite,&QAction::triggered,this,[this,target,name]{emit favoriteRequested(target,name);});
         // Opens right next to the point.
@@ -1271,14 +1296,14 @@ private:
 
     void zoom(double factor) {
         if(!map_) return;
-        if(following_){follow_.zoom(factor);return;}
+        flyTimer_.stop();if(following_){follow_.zoom(factor);return;}
         const auto center=view_.center();
         const double width=std::clamp(view_.width()*factor,50.,100000.);const double height=width*view_.height()/view_.width();
         view_=QRectF(center-QPointF(width/2,height/2),QSizeF(width,height));clampView();schedule();regionTimer_.start();
     }
     void fit() {
         if(!map_) return;
-        stopFollow();
+        stopFollow();flyTimer_.stop();
         const auto bounds=map_->info().initialView;
         view_=QRectF(mapProject({bounds.minLon,bounds.minLat}),mapProject({bounds.maxLon,bounds.maxLat})).normalized();
         if(view_.width()<100) view_.adjust(-50,0,50,0);
@@ -1286,14 +1311,24 @@ private:
         view_.adjust(-view_.width()*.05,-view_.height()*.05,view_.width()*.05,view_.height()*.05);
         clampView();schedule();regionTimer_.start();
     }
+    // The view that shows a box in the part of the canvas right of `left` pixels.
+    QRectF framed(QRectF box,double margin,int left) const {
+        const double W=canvas_->width(),H=canvas_->height();
+        // Beside the panel there is room for the tools on the right and the scale below.
+        const QRectF room=W-left>420&&H>300?QRectF(left+40,70,W-left-150,H-140):QRectF(0,0,W,H);
+        const double pad=std::max(80.,std::max(box.width(),box.height())*margin);box.adjust(-pad,-pad,pad,pad);
+        const double scale=std::max(box.width()/room.width(),box.height()/room.height()); // world metres per pixel
+        const QPointF centre=box.center()+QPointF(W/2-room.center().x(),room.center().y()-H/2)*scale;
+        return {centre-QPointF(W,H)*scale/2,QSizeF(W,H)*scale};
+    }
     void fitResults() {
         if(!map_) return;
         QVector<QPointF> points=flow_->state().route;points+=flow_->state().matched;points+=flow_->trackPoints();
+        if(stage()==Stage::Route) for(const auto& group:routeGroups()) points+=choices_[group.front()].result.route;
         if(points.isEmpty()) return;
-        stopFollow();const auto first=mapProject(points.front());double left=first.x(),right=left,top=first.y(),bottom=top;
+        const auto first=mapProject(points.front());double left=first.x(),right=left,top=first.y(),bottom=top;
         for(const auto& geo:points) {const auto p=mapProject(geo);left=std::min(left,p.x());right=std::max(right,p.x());top=std::min(top,p.y());bottom=std::max(bottom,p.y());}
-        const double padding=std::max(80.,std::max(right-left,bottom-top)*.2);
-        view_=QRectF(QPointF(left-padding,top-padding),QPointF(right+padding,bottom+padding));clampView();schedule();regionTimer_.start();
+        fitted_=true;fitTarget_=framed(QRectF(QPointF(left,top),QPointF(right,bottom)),.06,leftEdge());flyTo(fitTarget_);
     }
     void loadVisible() {
         if(!map_) return;
@@ -1333,13 +1368,12 @@ private:
         }));
     }
     void schedule() {
-        navigate_->setVisible(flow_->startPoint()&&flow_->endPoint()&&!(drive_&&drive_->active()));
         updateTilt();
         if(followTimer_.isActive()&&canvas_->isVisible()&&pose_){stale_=true;return;} // the next step draws it
         showView();if(!debounce_.isActive()) debounce_.start();
     }
     void showView() {
-        ++revision_;placePoiInfo();updateDragHandle();const auto view=camera();
+        ++revision_;updateDragHandle();const auto view=camera();compass_->setBearing(view.bearing);
         canvas_->setViewport(view,mapColors(theme_.isDark()).land);
         if(!view.flat()&&!labelTimer_.isActive())labelTimer_.start(); // settle the names after the last movement
     }
@@ -1354,9 +1388,21 @@ private:
             canvas_->setProperty("centerLongitude",center.x());canvas_->setProperty("centerLatitude",center.y());
             canvas_->setProperty("viewWidthMetres",view.width());canvas_->setProperty("viewHeightMetres",view.height());}
         auto content=std::make_shared<MapContent>();auto& c=*content;
-        c.state=state;c.map=map_;c.dark=theme_.isDark();c.colors=mapColors(c.dark);c.start=flow_->startPoint();c.end=flow_->endPoint();
+        c.state=state;c.map=map_;c.dark=theme_.isDark();c.colors=mapColors(c.dark);c.ui=theme_.colors();c.start=flow_->startPoint();c.end=flow_->endPoint();
         c.navigation=drive_->snapshot();c.truth=drive_->truePosition();c.realGps=drive_->real();c.mine=mine_;
-        c.startIsMine=myStart_&&c.start&&*c.start==*myStart_;canvas_->setProperty("startIsMyLocation",c.startIsMine);
+        c.startIsMine=startIsMine();c.showGps=gpsAction_->isChecked();c.covered=coveredAreas();c.surfaces=surfaces_;
+        if(adjusting_) c.picking=focus();
+        if(stage()==Stage::Place&&!adjusting_&&destination_) c.endName=destination_->name;
+        if(stage()==Stage::Route) {
+            const int shown=choiceOf(state.routeMode);const auto groups=routeGroups();
+            const auto label=[](const Choice& choice){return minutesText(secondsOf(choice))+QLatin1Char('|')+distanceText(choice.result.distanceM);};
+            c.routeColour=routeColour(c.colors,shown);
+            for(const auto& group:groups) {
+                const auto& choice=choices_[group.front()];const auto colour=routeColour(c.colors,group.front());
+                if(group.contains(shown)) {c.routeColour=colour;c.routeLabel=label(choice);} else c.others.append({choice.result.route,colour,label(choice)});
+            }
+        }
+canvas_->setProperty("startIsMyLocation",c.startIsMine);
         for(const auto& hit:pois_)c.pois.append({QPointF(hit.poi.longitude,hit.poi.latitude),hit.poi.name});
         c.selectedPoi=selectedPoi_;c.track=flow_->trackPoints();
         if(c.navigation&&c.navigation->currentPosition&&c.navigation->remainingDistanceM){
@@ -1404,12 +1450,12 @@ private:
                     canvas_->setProperty("renderFrameBytes",qulonglong(result.render.stats.frameBytes));
                     canvas_->setProperty("renderBaseCacheBytes",qulonglong(result.render.stats.baseCacheBytes));
                     emit framePublished();
-                } else canvas_->setNotice(result.render.error);
+                } else {workflowStatus_=result.render.error;updateNotice();}
             }
             if(pending_||revision!=revision_) {pending_=false;debounce_.start();}
         });
         watcher->setFuture(QtConcurrent::run([content,roadsRevision,view,size,image,key,tile,tileKey,pyramidBase,pyramidView] {
-            return draw(*content,roadsRevision,view,size,image,key,tile,tileKey,pyramidBase,pyramidView);
+            return drawFrame(*content,roadsRevision,view,size,image,key,tile,tileKey,pyramidBase,pyramidView);
         }));
     }
     // GPU switch in the map menu. Without a GPU it stays off and disabled; with
@@ -1431,34 +1477,40 @@ private:
         cache_=tile_=QImage();key_.clear();tileKey_.clear();schedule();
     }
     Theme& theme_;app::NavigationWorkflow* flow_;QString directory_;
-    MapCanvas* canvas_;QPushButton* plan_;QPushButton* navigate_=nullptr;bool navigateAfterPlan_=false,replanWhenReady_=false;QMenu *menu_,*datasets_;QAction *gpuAction_=nullptr,*onlyMap_,*cancel_,*exportTrack_=nullptr,*matchTrack_=nullptr,*clearTrack_=nullptr;
-    static constexpr double kMinTilt=20,kStartTilt=50; // degrees; the flat map is the untilted view
+    MapCanvas* canvas_;bool navigateAfterPlan_=false,replanWhenReady_=false;QMenu *menu_,*datasets_;QAction *gpuAction_=nullptr,*onlyMap_,*cancel_,*exportTrack_=nullptr,*matchTrack_=nullptr,*clearTrack_=nullptr;
+    static constexpr double kMinTilt=20,kStartTilt=54; // degrees; the flat map is the untilted view
     static constexpr double kLevelSlack=.1;            // keeps the view from changing back and forth at the limit
     bool city_=false,tilted_=false;                    // chosen layer; whether it is shown tilted at this scale
     double pitch_=0,bearing_=0,cityPitch_=kStartTilt,cityBearing_=0; // of the view; to return to when close again
     QTimer tiltTimer_;double tiltFrom_=0,turnFrom_=0,tiltStart_=0;
-    QMenu *layerMenu_=nullptr,*algorithmMenu_=nullptr;QAction *flatLayer_=nullptr,*cityLayer_=nullptr;QPushButton* layerButton_=nullptr;
+    QMenu *layerMenu_=nullptr,*algorithmMenu_=nullptr;QAction *flatLayer_=nullptr,*cityLayer_=nullptr;QAction* gpsAction_=nullptr;IconButton* layerButton_=nullptr;
     BuildingStore buildings_;QString buildingStatus_;
     // 3D navigation.
     VehicleTrack vehicle_;FollowCamera follow_;std::optional<VehiclePose> pose_;std::optional<QPointF> vehicleAt_;QElapsedTimer clock_;
     QTimer followTimer_,labelTimer_;bool following_=false,stale_=false,autoTilt_=true,closeUp_=true;double followPitch_=kStartTilt,followTilt_=kStartTilt,steppedAt_=0,coveredScale_=1,loadedAt_=-1e9;QRectF covered_;
-    QPushButton* recenter_=nullptr;SceneLabels labels_;
+    SceneLabels labels_;
     TilePyramid pyramid_;QImage pyramidBase_;QRectF pyramidView_;quint64 pyramidRevision_=0;bool pyramidComplete_=false;
     std::shared_ptr<const app::MapDataSource> map_; // the open map; empty before one is chosen
     QRectF view_;QTimer debounce_,regionTimer_,noticeTimer_;
     quint64 revision_=0;bool pending_=false;
     QFutureWatcher<Prepared>* watcher_=nullptr;QFutureWatcher<QVector<app::ImportResult>>* catalog_=nullptr;
     QImage cache_,tile_;QString key_,tileKey_,regionStatus_,workflowStatus_,lastStatus_;
-    QPushButton* voiceButton_=nullptr;bool voiceListening_=false;bool locateAsStart_=false;
-    QPushButton* searchButton_=nullptr;QFrame* searchBar_=nullptr;QLineEdit* searchInput_=nullptr;QLabel* poiInfo_=nullptr;
+    bool voiceListening_=false,locateAsStart_=false,planAfterLocate_=false;
+    // Panels over the map, children of the canvas; the trip bar sits below it.
+    BrandChip* brand_=nullptr;SearchBox* search_=nullptr;ResultsPanel* results_=nullptr;PlaceCard* place_=nullptr;RoutePanel* routes_=nullptr;
+    GuidanceCard* guide_=nullptr;SpeedCard* speed_=nullptr;LanePanel* lanes_=nullptr;RoadChip* road_=nullptr;Toast* toast_=nullptr;ConfirmBar* confirm_=nullptr;EmptyMapCard* empty_=nullptr;
+    CompassButton* compass_=nullptr;ToolPanel *layersPanel_=nullptr,*zoomPanel_=nullptr,*locatePanel_=nullptr;CutButton* recenter_=nullptr;TripBar* trip_=nullptr;
+    bool resultsOpen_=false,adjusting_=false,bare_=false,restoring_=false,announced_=false,quiet_=false,slowLoading_=false,fitted_=false;
+    QString searched_,spoken_,voiceStatus_,quietStatus_,shownToast_;QRectF fitTarget_;QTimer searchDelay_,spokenTimer_,toastDelay_;
+    std::optional<NamedPlace> destination_,departure_;QVector<QPointF> favorites_;double multiplier_=1;
+    Choices choices_;QFutureWatcher<Choices>* compare_=nullptr;std::shared_ptr<std::atomic_bool> compareCancel_=std::make_shared<std::atomic_bool>(false);
+    QVector<RoadSurface> surfaces_;
+    QTimer flyTimer_;QRectF flyFrom_,flyTarget_;double flyStart_=0;
     QVector<data::PoiHit> pois_;int selectedPoi_=-1;
     QFutureWatcher<std::pair<QVector<data::PoiHit>,QString>>* poiSearch_=nullptr;std::shared_ptr<std::atomic_bool> poiCancel_=std::make_shared<std::atomic_bool>(false);
     SimulatedDrive* drive_=nullptr;
-    QFrame* navPanel_=nullptr;QLabel* navSource_=nullptr;QLabel* navState_=nullptr;
-    QPushButton* navStart_=nullptr;QPushButton* navPause_=nullptr;QPushButton* navStop_=nullptr;QComboBox* navSpeed_=nullptr;QPushButton* navVoice_=nullptr;
-    QComboBox* navLocation_=nullptr;contracts::LocationSource* realLocation_=nullptr;
-    QFrame* confirm_=nullptr;QLabel* confirmText_=nullptr;
-    QPushButton* locate_=nullptr;app::CurrentLocation* locator_=nullptr;std::optional<UserFix> mine_;
+    contracts::LocationSource* realLocation_=nullptr;
+    IconButton* locate_=nullptr;app::CurrentLocation* locator_=nullptr;std::optional<UserFix> mine_;
     std::optional<QPointF> myStart_;  // start point set by 定位到我的位置 (drawn as the blue position icon)
 };
 }

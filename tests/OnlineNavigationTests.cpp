@@ -6,6 +6,7 @@
 #include "app/NavigationRun.h"
 #include "app/NavigationWorkflow.h"
 #include "app/RoutePlanning.h"
+#include "app/guidance/RouteGuidance.h"
 #include "app/user/OfflinePage.h"
 #include "remote/RemoteNavigationRun.h"
 #include "server/DatasetCatalog.h"
@@ -17,9 +18,12 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QOpenGLWidget>
+#include <QPainter>
 #include <QPushButton>
 #include <QRandomGenerator>
 
+#include <array>
 #include <cmath>
 #include <functional>
 #include <thread>
@@ -156,7 +160,30 @@ bool settle(const std::function<bool()>& done, int timeoutMs) {
     while (!done() && t.elapsed() < timeoutMs) QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents | QEventLoop::AllEvents, 2);
     return done();
 }
-protocol::NavigationStart from(QPointF a, QPointF b, bool driving = true, const QString& key = {}) { return {key, {}, protocol::RouteQuery{QStringLiteral("city"), a, b, driving}}; }
+// 每条路标注车道数和行驶方向上的车道标线。
+QByteArray cityWithLanes() {
+    return cityOsm(40).replace("<tag k=\"maxspeed\" v=\"40\"/>", "<tag k=\"maxspeed\" v=\"40\"/><tag k=\"lanes\" v=\"5\"/><tag k=\"turn:lanes:forward\" v=\"left|through;right|\"/>");
+}
+// 道路、车道、限速和转弯；返回第一处不同。里程在接口中保留 0.1 米。
+QString difference(const app::guidance::RouteGuidance& a, const app::guidance::RouteGuidance& b) {
+    const auto same = [](double x, double y) { return std::abs(x - y) < 0.2; };
+    if (a.vertexM.size() != b.vertexM.size() || !same(a.totalM, b.totalM)) return QStringLiteral("总长 %1 / %2").arg(a.totalM).arg(b.totalM);
+    for (int i = 0; i < a.vertexM.size(); ++i) if (!same(a.vertexM[i], b.vertexM[i])) return QStringLiteral("第 %1 点的里程").arg(i);
+    if (a.roads.size() != b.roads.size()) return QStringLiteral("道路 %1 / %2 段").arg(a.roads.size()).arg(b.roads.size());
+    for (int i = 0; i < a.roads.size(); ++i) {
+        const auto &x = a.roads[i], &y = b.roads[i];
+        if (!same(x.fromM, y.fromM) || !same(x.toM, y.toM) || x.name != y.name || x.lanes != y.lanes || x.turnLanes != y.turnLanes) return QStringLiteral("第 %1 段道路：%2 / %3").arg(i).arg(x.name, y.name);
+    }
+    if (a.speedLimits.size() != b.speedLimits.size() || a.maneuvers.size() != b.maneuvers.size()) return QStringLiteral("限速或转弯数量不同");
+    for (int i = 0; i < a.speedLimits.size(); ++i) {
+        const auto &x = a.speedLimits[i], &y = b.speedLimits[i];
+        if (!same(x.fromM, y.fromM) || !same(x.toM, y.toM) || x.kmh != y.kmh) return QStringLiteral("第 %1 段限速").arg(i);
+    }
+    for (int i = 0; i < a.maneuvers.size(); ++i)
+        if (!same(a.maneuvers[i].atM, b.maneuvers[i].atM) || a.maneuvers[i].kind != b.maneuvers[i].kind || a.maneuvers[i].roadName != b.maneuvers[i].roadName) return QStringLiteral("第 %1 个转弯").arg(i);
+    return {};
+}
+protocol::NavigationStart from(QPointF a, QPointF b, bool driving = true, const QString& key = {}) { return {key, {}, protocol::RouteQuery{QStringLiteral("city"), a, b, driving ? "driving" : "general"}}; }
 
 }  // namespace
 
@@ -238,6 +265,54 @@ private slots:
         qInfo() << local.size() << "步逐步相同，路线版本" << revision << "，播报" << spoken.size() << "条";
     }
 
+    // 道路名、车道、限速和转弯与离线相同：规划后、导航一开始和重算后都有。
+    void roadsAndLanes() {
+        const QString file = importCity(cityWithLanes());
+        QVERIFY(publish(file) && start());
+        const auto map = openRemote();
+        QVERIFY(map);
+        const auto entry = data::ImportedDataset(file).summary();
+        const auto local = [&](QPointF a, QPointF b, app::RouteMode mode) {
+            const auto r = app::planRoute(entry, nullptr, {a, b, mode, app::RouteAlgorithm::AStar, {}}, noCancel());
+            return app::guidance::buildRouteGuidance(r.network.get(), r.route, mode);
+        };
+        for (const auto mode : {app::RouteMode::Driving, app::RouteMode::Fastest}) {
+            const auto here = local(cross(1, 0), cross(12, 16), mode);
+            const auto there = offThread([&] { return map->describe(map->planRoute({cross(1, 0), cross(12, 16), mode, {}, {}}, noCancel())); });
+            const auto problem = difference(here, there);
+            QVERIFY2(problem.isEmpty(), qPrintable(problem));
+            QVERIFY(std::any_of(there.roads.cbegin(), there.roads.cend(), [](const auto& r) { return r.lanes == 5 && r.turnLanes == QStringList({"left", "through;right", ""}); }));
+        }
+
+        app::NavigationWorkflow flow;
+        flow.openMap(map);
+        flow.setRouteMode(app::RouteMode::Driving);
+        flow.plan(cross(1, 0), cross(1, 20));
+        QTRY_VERIFY2_WITH_TIMEOUT(!flow.busy() && flow.lastResult().ok, qPrintable(flow.status()), 10000);
+        Feed feed;
+        feed.start();
+        const auto run = map->createNavigation(&flow);
+        QVERIFY(run->start(&feed));
+        QVERIFY(difference(local(cross(1, 0), cross(1, 20), app::RouteMode::Driving), run->guidance()).isEmpty());  // 会话还没建好就已经有了
+        int replaced = 0;
+        connect(run.get(), &app::NavigationRun::routeReplaced, this, [&] { ++replaced; });
+        Driver truth({cross(1, 0), cross(1, 7), cross(9, 7)});  // 第 7 个路口拐错
+        for (int i = 0; i < 300 && !replaced; ++i) {
+            feed.publish(truth.next());
+            settle([&] { return replaced || run->matchedSeq() >= feed.seq; }, run->matched() ? 3000 : 100);
+        }
+        QVERIFY(replaced > 0);
+        const auto& after = run->guidance();
+        double covered = 0;
+        for (const auto& r : after.roads) { QVERIFY(!r.name.isEmpty() && std::abs(r.fromM - covered) < 0.2); covered = r.toM; }
+        QVERIFY(std::abs(covered - after.totalM) < 0.2);
+        QCOMPARE(after.roads.last().name, QStringLiteral("东西1路"));
+        QCOMPARE(after.vertexM.size(), run->route().size());
+        QVERIFY(std::any_of(after.roads.cbegin(), after.roads.cend(), [](const auto& r) { return r.lanes == 5 && r.turnLanes.size() == 3; }));
+        run->stop();
+        QVERIFY(run->guidance().roads.isEmpty());
+    }
+
     // 参数检查、重复请求、暂停与继续、停止之后不再有事件。
     void sessionRules() {
         QVERIFY(startCity());
@@ -253,7 +328,7 @@ private slots:
         QCOMPARE(activeSessions(), 0);
 
         // 用规划接口返回的 routeId 创建；快照不重复附上路线。
-        const auto planned = QJsonDocument::fromJson(post("/routes", protocol::routeQueryBody({"city", cross(1, 0), cross(1, 20), true})).body).object();
+        const auto planned = QJsonDocument::fromJson(post("/routes", protocol::routeQueryBody({"city", cross(1, 0), cross(1, 20), "driving"})).body).object();
         const QString routeId = planned["routeId"].toString();
         QVERIFY(routeId.size() > 20 && planned["expiresAtMs"].toDouble() > QDateTime::currentMSecsSinceEpoch() + 9 * 60000);
         Client c(address());
@@ -441,7 +516,7 @@ private slots:
     // 用同一个 routeId 开始的几个会话共用一份路网，同时偏航重算，结果相同。
     void sessionsShareRoads() {
         QVERIFY(startCity());
-        const auto body = send(port_, "POST", "/routes", protocol::routeQueryBody({"city", cross(1, 0), cross(1, 20), true})).body;
+        const auto body = send(port_, "POST", "/routes", protocol::routeQueryBody({"city", cross(1, 0), cross(1, 20), "driving"})).body;
         const QString routeId = QJsonDocument::fromJson(body).object()["routeId"].toString();
         constexpr int n = 6;
         QStringList problems[n], spoken[n];
@@ -692,7 +767,9 @@ private slots:
         flow->setEndpoint(false, cross(1, 21));
         auto* drive = window.findChild<ui::SimulatedDrive*>("simulatedDrive");
         drive->setAutoTick(false);
-        window.findChild<QPushButton*>("startMapNavigation")->click();
+        window.findChild<QPushButton*>("calculateRoute")->click();
+        QTRY_VERIFY2_WITH_TIMEOUT(window.findChild<QPushButton*>("navigationStart")->isVisible(), qPrintable(flow->status()), 20000);
+        window.findChild<QPushButton*>("navigationStart")->click();
         QTRY_VERIFY2_WITH_TIMEOUT(drive->active(), qPrintable(flow->status()), 20000);
         QVERIFY(!drive->real() && canvas->property("navigationActive").toBool());
         const auto second = [&] {
@@ -706,6 +783,7 @@ private slots:
         QVERIFY(drive->snapshot()->guidance && !drive->snapshot()->guidance->text.isEmpty());
         QTRY_VERIFY(drive->spokenLog().first().startsWith(QStringLiteral("开始导航")));
         const auto save = [&](const char* name) { if (const QString d = qEnvironmentVariable("P1_CAPTURE_DIR"); !d.isEmpty()) { QTest::qWait(400); window.grab().save(d + "/" + name); } };
+        QVERIFY(window.findChild<QWidget*>("roadChip")->isVisible());  // 当前道路名
         save("online-navigation-test.png");
         // 暂停和继续
         auto* pause = window.findChild<QPushButton*>("navigationPause");
@@ -762,7 +840,9 @@ private slots:
         flow->setRouteMode(app::RouteMode::Driving);
         flow->setEndpoint(true, {114.3050, 30.5930});
         flow->setEndpoint(false, {114.3600, 30.5500});
-        window.findChild<QPushButton*>("startMapNavigation")->click();
+        window.findChild<QPushButton*>("calculateRoute")->click();
+        QTRY_VERIFY2_WITH_TIMEOUT(window.findChild<QPushButton*>("navigationStart")->isVisible(), qPrintable(flow->status()), 20000);
+        window.findChild<QPushButton*>("navigationStart")->click();
         QElapsedTimer t; t.start();
         QTRY_VERIFY2_WITH_TIMEOUT(drive->matchedPosition().has_value(), qPrintable(flow->status()), 20000);
         const double shown = t.elapsed() / 1000.;
@@ -788,6 +868,105 @@ private slots:
         QVERIFY(!drive->active());
     }
 
+    // 真实数据的在线 3D（默认跳过）：3D 城市图层与 3D 导航。需要有 OpenGL 的显示器；没有显卡时设 P1_MAP_GPU=software。
+    // 设置 P1_CAPTURE_DIR 时截图。
+    void realWindow3d_data() {
+        QTest::addColumn<QString>("name");
+        QTest::addColumn<QPointF>("from");
+        QTest::addColumn<QPointF>("to");
+        QTest::newRow("hubei") << "湖北" << QPointF(114.3160, 30.5290) << QPointF(114.3560, 30.5370);
+        QTest::newRow("singapore") << "新加坡" << QPointF(103.8500, 1.2900) << QPointF(103.8650, 1.3100);
+    }
+    void realWindow3d() {
+        QFETCH(QString, name);
+        QFETCH(QPointF, from);
+        QFETCH(QPointF, to);
+        const QString published = qEnvironmentVariable("P1_REAL_DATASET_DIR");
+        if (published.isEmpty()) QSKIP("未设置 P1_REAL_DATASET_DIR");
+        ui::Theme theme;
+        theme.apply(*qApp);
+        app::MainWindow window(theme, nullptr, dir_->filePath("empty-imports"));
+        window.resize(1280, 800);
+        window.show();
+        window.setCurrentPage("map");
+        auto* canvas = window.findChild<QWidget*>("mapRenderCanvas");
+        if (!canvas->property("gpuAvailable").toBool()) QSKIP("没有可用的 OpenGL");
+        QVERIFY(startProcess(published, {"--quiet"}));
+        openInWindow(window, QTest::currentDataTag() == QLatin1String("hubei") ? 0 : 1);
+        if (QTest::currentTestFailed()) return;
+        const QString tag = QString::fromLatin1(QTest::currentDataTag());
+        const auto save = [&](const char* what) {
+            const QString d = qEnvironmentVariable("P1_CAPTURE_DIR");
+            if (d.isEmpty()) return;
+            // 地图上的文字由 QPainter 画在 OpenGL 层里，只有该层自己的帧缓冲里有；再把浮层画上去。
+            auto* layer = window.findChild<QOpenGLWidget*>("mapGlLayer");
+            QImage image = window.grab().toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+            QPainter p(&image);
+            p.drawImage(QRect(layer->mapTo(&window, QPoint()), layer->size()), layer->grabFramebuffer());
+            for (auto* panel : canvas->findChildren<QWidget*>(Qt::FindDirectChildrenOnly))
+                if (panel != layer && panel->isVisible()) panel->render(&p, panel->mapTo(&window, QPoint()), {}, QWidget::DrawChildren);
+            image.save(d + "/online-3d-" + tag + "-" + what + ".png");
+        };
+        auto* flow = window.workflow();
+        auto* page = window.findChild<QWidget*>("mapPage");
+        auto* drive = window.findChild<ui::SimulatedDrive*>("simulatedDrive");
+        auto* city = window.findChild<QAction*>("map3dLayer");
+        QVERIFY(city->isEnabled());
+        flow->setRouteMode(app::RouteMode::Driving);
+        flow->setEndpoint(true, from);
+        flow->setEndpoint(false, to);
+        window.findChild<QPushButton*>("calculateRoute")->click();
+        QTRY_VERIFY2_WITH_TIMEOUT(window.findChild<QPushButton*>("navigationStart")->isVisible(), qPrintable(flow->status()), 20000);
+        // 3D 城市图层：放大到看得到建筑。
+        QTest::qWait(500);
+        city->trigger();
+        for (int i = 0; i < 12 && canvas->property("mapPitch").toDouble() < 1; ++i) {
+            QMetaObject::invokeMethod(page, "zoomIn");
+            QTest::qWait(400);
+        }
+        QElapsedTimer t;
+        t.start();
+        const auto complete = [&] { return canvas->property("buildingCount").toInt() > 0 && canvas->property("buildingsComplete").toBool() && canvas->property("tilesComplete").toBool(); };
+        QTRY_VERIFY2_WITH_TIMEOUT(complete(), qPrintable(canvas->property("mapNotice").toString()), 20000);
+        const double cityMs = t.elapsed();
+        const int buildings = canvas->property("buildingCount").toInt();
+        QTest::qWait(1000);
+        save("city");
+        // 3D 导航：自动进入，车辆在镜头固定的位置，显示当前道路和车道。
+        city->setChecked(false);
+        window.findChild<QAction*>("mapFlatLayer")->trigger();
+        window.findChild<QPushButton*>("navigationStart")->click();
+        QVERIFY(drive->active() && city->isChecked());
+        QTRY_VERIFY2_WITH_TIMEOUT(drive->matchedPosition().has_value(), qPrintable(drive->phase()), 20000);
+        const auto frames = canvas->property("gpuFrames").toULongLong();
+        t.start();
+        bool road = false, lanes = false;
+        while (t.elapsed() < 45000 && drive->active() && !drive->arrived() && !(lanes && t.elapsed() > 15000)) {
+            QTest::qWait(250);
+            road |= window.findChild<QWidget*>("roadChip")->isVisible();
+            if (!lanes && window.findChild<QWidget*>("lanePanel")->isVisible()) {
+                lanes = true;
+                QTest::qWait(600);
+                save("lanes");
+            }
+        }
+        const double fps = double(canvas->property("gpuFrames").toULongLong() - frames) * 1000 / t.elapsed();
+        QVERIFY(drive->active() && canvas->property("map3dShown").toBool() && canvas->property("navigationFollowing").toBool());
+        QCOMPARE(canvas->property("mapPitch").toDouble(), 54.);
+        QVERIFY(road);
+        QVERIFY2(!canvas->property("mapNotice").toString().contains(QStringLiteral("3D 建筑")), qPrintable(canvas->property("mapNotice").toString()));
+        save("drive");
+        const auto rss = [](const QString& process) {
+            QFile f("/proc/" + process + "/status");
+            if (f.open(QIODevice::ReadOnly)) for (const auto& line : f.readAll().split('\n')) if (line.startsWith("VmHWM:")) return line.simplified().split(' ').value(1).toInt() / 1024;
+            return 0;
+        };
+        qInfo().noquote() << name << "：3D 建筑" << buildings << "栋，倾斜后" << cityMs << "毫秒内载入完；导航" << t.elapsed() / 1000 << "秒，平均每秒" << QString::number(fps, 'f', 1) << "帧；车道面板"
+                          << (lanes ? "出现过" : "没有出现（这一段没有标注）") << "；内存峰值：客户端" << rss("self") << "MB，服务端" << rss(QString::number(process_->processId())) << "MB";
+        window.findChild<QPushButton*>("navigationStop")->click();
+        QVERIFY(!drive->active());
+    }
+
     // 没有令牌不能使用任何导航接口。
     void needsToken() {
         QVERIFY(publish(importCity(cityOsm(12))));
@@ -802,6 +981,43 @@ private slots:
         for (const char* path : {"/locations", "/actions"}) QCOMPARE(send(port_, "POST", base + path, "{}").status, 401);
         QCOMPARE(send(port_, "POST", base + "/actions", "action=stop", "application/x-www-form-urlencoded").status, 401);
         QCOMPARE(c.snapshot().status, QStringLiteral("navigating"));
+    }
+
+    // 真实数据（默认跳过）：在线与离线的道路名、车道、限速和转弯逐项比较。
+    void realRoadsAndLanes_data() { realRoads_data(); }
+    void realRoadsAndLanes() {
+        QFETCH(QString, id);
+        QFETCH(QPointF, centre);
+        const QString published = qEnvironmentVariable("P1_REAL_DATASET_DIR");
+        if (published.isEmpty()) QSKIP("未设置 P1_REAL_DATASET_DIR");
+        const auto offer = server::DatasetCatalog(published).find(id);
+        QVERIFY(offer);
+        const auto entry = data::ImportedDataset(offer->path).summary();
+        QVERIFY(startProcess(published, {"--quiet"}));
+        const auto map = openRemote(id, kToken);
+        QVERIFY(map);
+        QRandomGenerator random(23);
+        const auto near = [&] { return centre + QPointF((random.generateDouble() * 2 - 1) * .04, (random.generateDouble() * 2 - 1) * .04); };
+        int routes = 0, named = 0, roads = 0, lanes = 0;
+        QStringList problems;
+        for (int i = 0; i < 60 && routes < 30; ++i) {
+            const auto a = near(), b = near();
+            const auto mode = std::array{app::RouteMode::Driving, app::RouteMode::Fastest, app::RouteMode::General}[std::size_t(i % 3)];
+            app::guidance::RouteGuidance here;
+            try {
+                const auto r = app::planRoute(entry, nullptr, {a, b, mode, app::RouteAlgorithm::AStar, {}}, noCancel());
+                here = app::guidance::buildRouteGuidance(r.network.get(), r.route, mode);
+            } catch (const std::exception&) { continue; }  // 附近没有可走的路
+            const auto there = offThread([&] { return map->describe(map->planRoute({a, b, mode, {}, {}}, noCancel())); });
+            if (mode == app::RouteMode::General) here.speedLimits.clear();  // 接口约定：一般路线不返回限速
+            const auto problem = difference(here, there);
+            if (!problem.isEmpty()) problems += QStringLiteral("第 %1 对：%2").arg(i).arg(problem);
+            ++routes;
+            for (const auto& r : here.roads) { ++roads; named += !r.name.isEmpty(); lanes += !r.turnLanes.isEmpty(); }
+        }
+        qInfo().noquote() << id << "路线" << routes << "条，道路" << roads << "段（有名称" << named << "，有车道方向" << lanes << "），不同" << problems.size();
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join("\n")));
+        QVERIFY(routes >= 20 && named > 0);
     }
 
     // 真实数据（默认跳过）：P1_REAL_DATASET_DIR 为发布目录。启动真正的服务端程序，在真实道路上
@@ -851,7 +1067,7 @@ private slots:
             QVERIFY(run.start(&feed));
             feed.start();
             Client client(address(), kToken);
-            const auto refused = failure([&] { client.create({{}, {}, protocol::RouteQuery{id, trip.a, trip.b, true}}); });
+            const auto refused = failure([&] { client.create({{}, {}, protocol::RouteQuery{id, trip.a, trip.b, "driving"}}); });
             QVERIFY2(refused.isEmpty(), qPrintable(refused));
             QVector<QPointF> wrong = planned.route.mid(0, planned.route.size() / 3 + 1);
             wrong += astray.route;
@@ -900,7 +1116,7 @@ private slots:
             if (const auto e = failure([&] {
                 Client c(address(), kToken);
                 QElapsedTimer t; t.start();
-                c.create({{}, {}, protocol::RouteQuery{id, trip.a, trip.b, true}});
+                c.create({{}, {}, protocol::RouteQuery{id, trip.a, trip.b, "driving"}});
                 createMs[i] = t.nsecsElapsed() / 1e6;
                 for (const auto& p : trip.track) {
                     t.restart();

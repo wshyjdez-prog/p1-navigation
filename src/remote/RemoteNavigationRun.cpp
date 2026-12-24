@@ -23,6 +23,19 @@ QString newRequestId(const char* prefix) { return QLatin1String(prefix) + QUuid:
 }
 }  // namespace
 
+app::guidance::RouteGuidance guidanceOf(const protocol::RouteResult& route) {
+    // 各顶点的里程按同样的算法重新计算；其余都用服务端的，本机没有路网。
+    auto g = app::guidance::buildRouteGuidance(nullptr, route.polyline, app::RouteMode::General);
+    g.maneuvers.clear();
+    for (const auto& m : route.maneuvers) {
+        const auto kind = protocol::maneuverKind(m.type);
+        if (!app::guidance::maneuverAction(kind).isEmpty()) g.maneuvers.append({m.distanceFromStartMeters, kind, 0, m.roadName, m.polylineIndex});
+    }
+    for (const auto& s : route.speedLimits) g.speedLimits.append({s.fromMeters, s.toMeters, s.limitKmh, s.roadName});
+    for (const auto& r : route.roads) g.roads.append({r.fromMeters, r.toMeters, r.name, r.lanes, r.turnLanes});
+    return g;
+}
+
 RemoteNavigationRun::RemoteNavigationRun(std::shared_ptr<ApiClient> client, QString datasetId, app::NavigationWorkflow* flow)
     : client_(std::move(client)), datasetId_(std::move(datasetId)), flow_(flow) {
     connect(flow_, &app::NavigationWorkflow::changed, this, [this] {
@@ -53,10 +66,11 @@ bool RemoteNavigationRun::start(contracts::LocationSource* input) {
         return false;
     }
     route_ = flow_->state().route;
+    if (const auto& known = flow_->state().guidance) guidance_ = *known;
     request_ = {newRequestId("c_"), flow_->state().routeHandle, {}};
     // 没有编号说明显示的是重算后的路线：从它的起点出发，而不是最初的起点。
     const bool rerouted = request_.routeId.isEmpty();
-    query_ = {datasetId_, rerouted ? route_.first() : *start, *destination, flow_->state().routeMode == app::RouteMode::Driving};
+    query_ = {datasetId_, rerouted ? route_.first() : *start, *destination, app::routeModeKey(flow_->state().routeMode)};
     if (rerouted) request_.route = query_;
     input_ = input;
     connect(input, &contracts::LocationSource::positionUpdated, this, &RemoteNavigationRun::onFix);
@@ -83,6 +97,7 @@ void RemoteNavigationRun::stop() {
     input_ = nullptr;
     if (wasOurs) flow_->stopNavigation();
     state_ = {};
+    guidance_ = {};
     link_.clear();
     snapshot_.reset();
     matched_.reset();
@@ -345,7 +360,9 @@ void RemoteNavigationRun::eventLoop() {
 
 void RemoteNavigationRun::apply(NavigationState state) {
     if (arrived_) return;
-    if (state.route && state.route->polyline != route_ && state.routeRevision >= state_.routeRevision) {
+    const bool newer = state.route && state.routeRevision >= state_.routeRevision;
+    if (newer) guidance_ = guidanceOf(*state.route);
+    if (newer && state.route->polyline != route_) {
         route_ = state.route->polyline;
         flow_->replaceExternalRoute(session_, route_, state.route->distanceMeters);
         if (!running_) return;

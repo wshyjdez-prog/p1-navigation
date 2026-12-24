@@ -11,8 +11,12 @@
 #endif
 #include "data/import/PoiSearch.h"
 #include <QLineEdit>
+#include <QListWidget>
+#include <QOpenGLWidget>
 #include <QLabel>
 #include <QComboBox>
+#include "SmallOsm.h"
+#include "data/import/Sqlite.h"
 #include "data/import/OsmImportParser.h"
 #include "contracts/ImportedDataset.h"
 #include "algorithms/core/BoostAStar.h"
@@ -134,7 +138,13 @@ private slots:
         QVERIFY(choose(false,{114.307,30.593}));QVERIFY(flow->endPoint());
         QTRY_COMPARE_WITH_TIMEOUT(canvas->property("markerCount").toInt(),2,10000);
         QTest::mouseClick(map->findChild<QPushButton*>("calculateRoute"),Qt::LeftButton);QTRY_COMPARE_WITH_TIMEOUT(done.count(),2,10000);QVERIFY(done[1][1].toBool());
-        QTRY_COMPARE_WITH_TIMEOUT(canvas->property("routeCount").toInt(),1,10000);QVERIFY(canvas->property("cacheHit").toBool());QVERIFY(ticks>2);QVERIFY(window.setCurrentPage("algorithms"));QVERIFY(window.findChild<QLabel*>("algorithmMetrics")->text().contains("耗时"));
+        QTRY_COMPARE_WITH_TIMEOUT(canvas->property("routeCount").toInt(),1,10000);
+        // Planning shows the whole route beside the panel; a frame of the same view then reuses the base map.
+        QTRY_VERIFY(map->findChild<QWidget*>("routePanel")->isVisible());
+        bool reused=false;for(int i=0;i<40&&!reused;++i){window.findChild<QAction*>("mapShowGps")->trigger();QTest::qWait(200);
+            reused=canvas->property("tilesComplete").toBool()&&canvas->property("cacheHit").toBool();}
+        QVERIFY(reused);
+        QVERIFY(ticks>2);QVERIFY(window.setCurrentPage("algorithms"));QVERIFY(window.findChild<QLabel*>("algorithmMetrics")->text().contains("耗时"));
         auto* algorithms=window.findChild<QWidget*>("algorithmsPage");algorithms->findChild<QTabWidget*>()->setCurrentIndex(1);
         QTest::mouseClick(algorithms->findChild<QPushButton*>("pickRouteStart"),Qt::LeftButton);QCOMPARE(window.currentPageId(),QString("map"));
         QTest::mouseClick(canvas,Qt::LeftButton,Qt::NoModifier,canvas->rect().center());
@@ -185,13 +195,17 @@ private slots:
         ui::Theme theme;theme.apply(*qApp);app::MainWindow window(theme,nullptr,dir_->filePath("cache"));window.resize(1200,800);window.show();window.setCurrentPage("map");
         auto* flow=window.findChild<app::NavigationWorkflow*>();QSignalSpy done(flow,&app::NavigationWorkflow::completed);
         flow->load(imported_,30.593,114.305,1);QTRY_COMPARE_WITH_TIMEOUT(done.count(),1,10000);
+        flow->setRouteMode(app::RouteMode::Driving); // the general route is drawn in another colour before the drive
         flow->setEndpoint(true,{114.305,30.593});flow->setEndpoint(false,{114.307,30.593});
         flow->plan({114.305,30.593},{114.307,30.593});QTRY_COMPARE_WITH_TIMEOUT(done.count(),2,10000);QVERIFY(done.last()[1].toBool());
         auto* canvas=window.findChild<QWidget*>("mapRenderCanvas");auto* drive=window.findChild<ui::SimulatedDrive*>("simulatedDrive");QVERIFY(canvas&&drive);
         window.findChild<QAction*>("fitNavigationResult")->trigger();
         // Route-blue pixels per metre of view, so that following the vehicle does not matter.
         auto blue=[&]{QTRY_VERIFY_WITH_TIMEOUT(canvas->property("tilesComplete").toBool(),10000);QTest::qWait(400);
-            const auto image=canvas->grab().toImage();const auto route=ui::mapColors(theme.isDark()).route;int n=0;
+            // The map alone, without the panels on it; with a GPU it is in the layer's own framebuffer.
+            QImage image(canvas->size(),QImage::Format_RGB32);canvas->render(&image,{},{},QWidget::DrawWindowBackground);
+            if(auto* layer=qobject_cast<QOpenGLWidget*>(window.findChild<QWidget*>("mapGlLayer"));layer&&layer->isVisible())image=layer->grabFramebuffer().scaled(canvas->size());
+            const auto route=ui::mapColors(theme.isDark()).route;int n=0;
             for(int y=0;y<image.height();++y)for(int x=0;x<image.width();++x){const QColor c=image.pixelColor(x,y);
                 if(std::abs(c.red()-route.red())+std::abs(c.green()-route.green())+std::abs(c.blue()-route.blue())<12)++n;}
             blue_=n*canvas->property("viewWidthMetres").toDouble();};
@@ -413,15 +427,16 @@ private slots:
         ui::Theme theme;theme.apply(*qApp);app::MainWindow window(theme,nullptr,dir_->filePath("cache"));window.resize(1200,800);window.show();window.setCurrentPage("map");
         qunsetenv("P1_IP_LOCATION_URL");
         auto* map=window.findChild<QWidget*>("mapPage");auto* canvas=window.findChild<QWidget*>("mapRenderCanvas");
-        auto* locate=map->findChild<QPushButton*>("locateMeButton");QVERIFY(locate);QTRY_VERIFY(locate->isVisible());
+        auto* locate=map->findChild<QPushButton*>("locateMeButton");QVERIFY(locate);QVERIFY(!locate->isVisible());QTRY_VERIFY(map->findChild<QWidget*>("emptyMapCard")->isVisible());
         QCOMPARE(locate->accessibleName(),QString("定位到我的位置"));
-        // Bottom-right corner of the map.
-        const auto corner=locate->mapTo(map,QPoint(locate->width(),locate->height()));
-        QVERIFY(map->width()-corner.x()<=24&&map->height()-corner.y()<=24);
         auto* flow=window.findChild<app::NavigationWorkflow*>();QSignalSpy done(flow,&app::NavigationWorkflow::completed);
         // Before any map is loaded: explained, nothing requested.
-        QTest::mouseClick(locate,Qt::LeftButton);QVERIFY(canvas->property("myLocationError").toString().contains(QStringLiteral("请先导入")));
+        QVERIFY(QMetaObject::invokeMethod(locate,"click"));QVERIFY(canvas->property("myLocationError").toString().contains(QStringLiteral("请先导入")));
         flow->load(imported_,30.593,114.305,1);QTRY_COMPARE_WITH_TIMEOUT(done.count(),1,10000);
+        // Bottom-right corner of the map, above the scale bar.
+        QTRY_VERIFY(locate->isVisible());QVERIFY(!map->findChild<QWidget*>("emptyMapCard")->isVisible());
+        const auto corner=locate->mapTo(map,QPoint(locate->width(),locate->height()));
+        QVERIFY(map->width()-corner.x()<=48&&map->height()-corner.y()<=80);
         flow->setEndpoint(false,{114.307,30.593});  // an end point already chosen stays
         QTRY_VERIFY_WITH_TIMEOUT(canvas->property("regionRevision").toULongLong()>1&&canvas->property("tilesComplete").toBool(),10000);
         canvas->setProperty("myLocationError",QString());
@@ -432,8 +447,9 @@ private slots:
         QVERIFY2(!method.isEmpty(),qPrintable(canvas->property("myLocationError").toString()));
         QVERIFY(locate->isEnabled());
         if(method=="ip"){
-            QTRY_VERIFY_WITH_TIMEOUT(std::abs(canvas->property("centerLongitude").toDouble()-114.3062)<1e-4&&
-                                     std::abs(canvas->property("centerLatitude").toDouble()-30.5931)<1e-4,5000);
+            // In the middle of the part of the map that the destination card leaves free.
+            const auto* card=map->findChild<QWidget*>("placeCard");QVERIFY(card->isVisible());
+            QTRY_VERIFY_WITH_TIMEOUT((mapPixel(canvas,*flow->state().network,{114.3062,30.5931})-QPoint((card->geometry().right()+canvas->width())/2,canvas->height()/2)).manhattanLength()<16,5000);
             // IP result = route start (A), no range circle; the view keeps its zoom.
             QVERIFY(flow->startPoint());QVERIFY(std::abs(flow->startPoint()->x()-114.3062)<1e-9&&std::abs(flow->startPoint()->y()-30.5931)<1e-9);
             QVERIFY(canvas->property("myLocationIsStart").toBool());
@@ -456,18 +472,17 @@ private slots:
         flow->setEndpoint(true,{114.305,30.593});flow->setEndpoint(false,{114.307,30.593});
         flow->plan({114.305,30.593},{114.307,30.593});QTRY_VERIFY_WITH_TIMEOUT(done.count()>=2,10000);QVERIFY(done.last()[1].toBool());
         auto* selector=map->findChild<QComboBox*>("navigationLocationSource");QVERIFY(selector);QCOMPARE(selector->count(),2);
-        auto* pause=map->findChild<QPushButton*>("navigationPause");auto* speed=map->findChild<QComboBox*>("navigationSpeed");
+        auto* pause=map->findChild<QPushButton*>("navigationPause");auto* speed=map->findChild<QPushButton*>("navigationSpeed");QVERIFY(pause&&speed);
         auto* source=map->findChild<QLabel*>("navigationSource");auto* state=map->findChild<QLabel*>("navigationState");
-        QTRY_VERIFY(selector->isVisible());QCOMPARE(source->text(),QString("模拟导航"));QVERIFY(pause->isVisible()&&speed->isVisible());
+        QTRY_VERIFY(selector->isVisible());QCOMPARE(selector->currentText(),QString("模拟定位"));QVERIFY(!pause->isVisible()&&!speed->isVisible());
 #ifndef P1_GEOCLUE2_AVAILABLE
         QSKIP("built without Qt6::DBus: only the simulated source is offered");
 #else
-        selector->setCurrentIndex(1);
-        QCOMPARE(source->text(),QString("真实定位"));QVERIFY(!pause->isVisible()&&!speed->isVisible());
+        selector->setCurrentIndex(1);QCOMPARE(selector->currentText(),QString("真实定位"));
         QTest::mouseClick(map->findChild<QPushButton*>("navigationStart"),Qt::LeftButton);
         QTRY_VERIFY_WITH_TIMEOUT(canvas->property("navigationActive").toBool(),5000);
-        auto* drive=window.findChild<ui::SimulatedDrive*>("simulatedDrive");QVERIFY(drive->real());QVERIFY(!selector->isEnabled()&&!selector->isVisible());
-        QVERIFY(source->isVisible());QCOMPARE(source->text(),QString("真实定位"));
+        auto* drive=window.findChild<ui::SimulatedDrive*>("simulatedDrive");QVERIFY(drive->real());QVERIFY(!selector->isVisible()); // cannot be changed while driving
+        QVERIFY(source->isVisible());QCOMPARE(source->text(),QString("真实定位"));QVERIFY(!pause->isVisible()&&!speed->isVisible()); // a real drive cannot be paused
         QVERIFY(map->findChild<QObject*>("geoclue2Location"));
         // Starting is bounded by the source's 10 s timeout; any outcome must be named in the bar.
         QTRY_VERIFY_WITH_TIMEOUT(drive->sourceStatus()&&*drive->sourceStatus()!=contracts::LocationStatus::Starting,12000);
@@ -478,7 +493,7 @@ private slots:
         const auto captures=qEnvironmentVariable("P1_BUSINESS_CAPTURE_DIR");
         if(!captures.isEmpty()){QTest::qWait(300);QVERIFY(QDir().mkpath(captures));QVERIFY(window.grab().save(QDir(captures).filePath("map-real-location.png")));}
         QTest::mouseClick(map->findChild<QPushButton*>("navigationStop"),Qt::LeftButton);
-        QVERIFY(!drive->active());QVERIFY(selector->isEnabled()&&selector->isVisible());QVERIFY(!source->isVisible());
+        QVERIFY(!drive->active());QVERIFY(selector->isEnabled()&&selector->isVisible());QVERIFY(source->text()!=QString("真实定位"));
         QCOMPARE(map->findChild<QObject*>("geoclue2Location")->property("objectName").toString(),QString("geoclue2Location"));
 #endif
     }
@@ -488,11 +503,12 @@ private slots:
         flow->load(imported_,30.593,114.305,1);QTRY_COMPARE_WITH_TIMEOUT(done.count(),1,10000);
         auto* canvas=window.findChild<QWidget*>("mapRenderCanvas");auto* map=window.findChild<QWidget*>("mapPage");
         QTRY_VERIFY_WITH_TIMEOUT(canvas->property("regionRevision").toULongLong()>1&&canvas->property("tilesComplete").toBool(),10000);
-        auto* navigate=map->findChild<QPushButton*>("startMapNavigation");QVERIFY(navigate);QCOMPARE(navigate->text(),QString("导航"));
-        QVERIFY(!navigate->isVisible());
-        flow->setEndpoint(true,{114.305,30.593});QVERIFY(!navigate->isVisible());
-        flow->setEndpoint(false,{114.307,30.593});QTRY_VERIFY(navigate->isVisible());QVERIFY(flow->state().route.isEmpty());
-        // No route yet: the button plans first, then starts the simulated drive and the continuous navigation.
+        // Browse -> destination card -> route panel -> navigation: each step shows only its own panel.
+        auto* plan=map->findChild<QPushButton*>("calculateRoute");auto* navigate=map->findChild<QPushButton*>("navigationStart");QVERIFY(plan&&navigate);
+        auto* search=map->findChild<QWidget*>("poiSearchBar");auto* trip=map->findChild<QWidget*>("tripBar");QVERIFY(search&&trip);
+        QVERIFY(search->isVisible()&&!plan->isVisible()&&!navigate->isVisible()&&!trip->isVisible());
+        flow->setEndpoint(true,{114.305,30.593});QVERIFY(!plan->isVisible());
+        flow->setEndpoint(false,{114.307,30.593});QTRY_VERIFY(plan->isVisible());QVERIFY(!navigate->isVisible());QVERIFY(flow->state().route.isEmpty());
 #ifdef P1_VOICE_AVAILABLE
         // Voice guidance reaches the real voice service (Piper writes a WAV; no sound card needed).
         auto* voice=window.findChild<app::VoiceService*>("voiceService");QVERIFY(voice);
@@ -500,19 +516,23 @@ private slots:
         voice->setOptions(voiceOptions);
         QSignalSpy spoken(window.findChild<app::VoiceNavigationBridge*>("voiceNavigationBridge"),&app::VoiceNavigationBridge::announcement);
 #endif
-        QTest::mouseClick(navigate,Qt::LeftButton);QTRY_VERIFY_WITH_TIMEOUT(done.count()>=2,10000);QVERIFY2(done[1][1].toBool(),qPrintable(flow->status()));
+        QTest::mouseClick(plan,Qt::LeftButton);QTRY_VERIFY_WITH_TIMEOUT(done.count()>=2,10000);QVERIFY2(done[1][1].toBool(),qPrintable(flow->status()));
+        QTRY_VERIFY(navigate->isVisible());QVERIFY(!plan->isVisible()&&!search->isVisible());
+        QTest::mouseClick(navigate,Qt::LeftButton);
         QTRY_VERIFY_WITH_TIMEOUT(canvas->property("navigationActive").toBool(),5000);QVERIFY(!navigate->isVisible());
+        QVERIFY(trip->isVisible()&&map->findChild<QWidget*>("guidanceCard")->isVisible());
+        QVERIFY(!window.findChild<QWidget*>("navigationBar")->isVisible()); // the trip bar takes its place
         QVERIFY(flow->liveNavigation().active);
         // With a GPU navigation opens in 3D; the pixel positions below are those of the flat map.
         window.findChild<QAction*>("mapFlatLayer")->trigger();
-        QCOMPARE(map->findChild<QLabel*>("navigationSource")->text(),QString("模拟导航"));
+        QCOMPARE(map->findChild<QLabel*>("navigationSource")->text(),QString("模拟定位"));
         // The start announcement does not wait for the first map match.
         QVERIFY2(canvas->property("lastAnnouncement").toString().startsWith(QStringLiteral("开始导航，全程")),qPrintable(canvas->property("lastAnnouncement").toString()));
-        auto* voiceToggle=map->findChild<QPushButton*>("navigationVoice");QVERIFY(voiceToggle&&voiceToggle->isChecked());QCOMPARE(voiceToggle->text(),QString("播报：开"));
+        auto* voiceToggle=map->findChild<QPushButton*>("navigationVoice");QVERIFY(voiceToggle&&voiceToggle->isChecked());QVERIFY(window.findChild<ui::SimulatedDrive*>("simulatedDrive")->voiceEnabled());
 #ifdef P1_VOICE_AVAILABLE
         QVERIFY(spoken.count()>=1);QVERIFY(spoken.first().first().toString().startsWith(QStringLiteral("开始导航")));
 #endif
-        QTest::mouseClick(voiceToggle,Qt::LeftButton);QCOMPARE(voiceToggle->text(),QString("播报：关"));
+        QTest::mouseClick(voiceToggle,Qt::LeftButton);QVERIFY(!voiceToggle->isChecked());
         QVERIFY(!window.findChild<ui::SimulatedDrive*>("simulatedDrive")->voiceEnabled());
         QTest::mouseClick(voiceToggle,Qt::LeftButton);
         QVERIFY(canvas->property("gpsFixCount").toInt()>=1);
@@ -565,6 +585,7 @@ private slots:
         QVERIFY(!canvas->property("navigationActive").toBool());QCOMPARE(canvas->property("gpsFixCount").toInt(),0);
         QVERIFY(!flow->liveNavigation().active);
         QVERIFY(!canvas->property("dragHandleVisible").toBool());QTRY_VERIFY(navigate->isVisible());
+        QVERIFY(!trip->isVisible()&&window.findChild<QWidget*>("navigationBar")->isVisible());
     }
     // The FMM distance table of a batch match must fit its storage limit on dense networks.
     void batchMatchingPlan(){
@@ -619,13 +640,48 @@ private slots:
         flow->load(imported_,30.593,114.305,1);QTRY_COMPARE_WITH_TIMEOUT(done.count(),1,10000);
         QCOMPARE(window.findChild<QMenu*>("mapRouteModeMenu")->title(),QString("路线模式"));
         auto* general=window.findChild<QAction*>("routeModeGeneral");auto* driving=window.findChild<QAction*>("routeModeDriving");QVERIFY(general&&driving);
-        QCOMPARE(general->text(),QString("一般模式"));QCOMPARE(driving->text(),QString("行车模式"));
+        QCOMPARE(general->text(),QString("一般模式"));QCOMPARE(driving->text(),QString("行车模式（路程最短）"));
         QVERIFY(general->isChecked()&&!driving->isChecked());
         flow->setEndpoint(true,{114.305,30.593});flow->setEndpoint(false,{114.307,30.593});
         driving->trigger();QVERIFY(driving->isChecked()&&!general->isChecked());QCOMPARE(flow->routeMode(),app::RouteMode::Driving);
         // Switching with both endpoints set re-plans under the new mode.
         QTRY_COMPARE_WITH_TIMEOUT(done.count(),2,10000);QVERIFY2(done.last()[1].toBool(),qPrintable(flow->status()));QVERIFY(flow->status().contains("行车模式"));
         general->trigger();QCOMPARE(flow->routeMode(),app::RouteMode::General);QTRY_COMPARE_WITH_TIMEOUT(done.count(),3,10000);QVERIFY(flow->status().contains("一般模式"));
+    }
+    // One card per different route; picking a card changes the route and the mode.
+    void routeCards(){
+        QFile file(dir_->filePath("three-roads.osm"));QVERIFY(file.open(QIODevice::WriteOnly));file.write(test::threeRoads(600));file.close();
+        const auto entry=data::OsmImportParser(dir_->filePath("cards-cache")).parse(file.fileName(),{},{},{});QVERIFY2(entry.ok,qPrintable(entry.error));
+        ui::Theme theme;theme.apply(*qApp);app::MainWindow window(theme,nullptr,dir_->filePath("cache"));window.resize(1280,800);window.show();window.setCurrentPage("map");
+        auto* flow=window.findChild<app::NavigationWorkflow*>();QSignalSpy done(flow,&app::NavigationWorkflow::completed);auto* canvas=window.findChild<QWidget*>("mapRenderCanvas");
+        const auto card=[&](const char* name){return window.findChild<QPushButton*>(name);};
+        const auto shown=[&]{QStringList names;for(const auto* n:{"routeCardFastest","routeCardFewerSignals","routeCardDriving","routeCardGeneral"})if(card(n)->isVisible())names.append(card(n)->property("routeTitle").toString()+(card(n)->isChecked()?"*":""));return names.join("|");};
+        flow->setRouteMode(app::RouteMode::Fastest);
+        flow->load(entry,test::kLat,test::kLon,3);QTRY_COMPARE_WITH_TIMEOUT(done.count(),1,10000);QVERIFY2(done.last()[1].toBool(),qPrintable(flow->status()));
+        flow->setEndpoint(true,test::at(0,0));flow->setEndpoint(false,test::at(2000,0));flow->plan(test::at(0,0),test::at(2000,0));
+        QTRY_COMPARE_WITH_TIMEOUT(canvas->property("routeChoices").toInt(),4,10000);
+        QCOMPARE(shown(),QString("时间最短*|少红绿灯|路程最短")); // the general route is the shortest one here
+        QVERIFY2(card("routeCardFastest")->accessibleName().contains("红绿灯 3 个"),qPrintable(card("routeCardFastest")->accessibleName()));
+        QVERIFY(card("routeCardFewerSignals")->accessibleName().contains("红绿灯 0 个"));
+        QVERIFY(window.findChild<QLabel*>("routeNote")->text().contains("按限速估算"));QVERIFY(!window.findChild<QLabel*>("routeMissing")->isVisible());
+        const auto network=flow->state().network;const auto fastest=flow->state().route;
+        card("routeCardFewerSignals")->click();
+        QCOMPARE(flow->routeMode(),app::RouteMode::FewerSignals);QCOMPARE(flow->state().routeMode,app::RouteMode::FewerSignals);QVERIFY(flow->state().route!=fastest);
+        QCOMPARE(flow->state().signalJunctions,0);QCOMPARE(flow->state().network,network); // planned on the same roads
+        QVERIFY(window.findChild<QAction*>("routeModeFewerSignals")->isChecked());
+        QTRY_COMPARE_WITH_TIMEOUT(shown(),QString("时间最短|少红绿灯*|路程最短"),10000);
+        const auto captures=qEnvironmentVariable("P1_BUSINESS_CAPTURE_DIR");
+        if(!captures.isEmpty()){QTest::qWait(900);QVERIFY(QDir().mkpath(captures));QVERIFY(window.grab().save(QDir(captures).filePath("route-cards.png")));}
+        // “行车模式” by voice keeps the kind of driving route that was chosen.
+        auto* map=window.findChild<QWidget*>("mapPage");QVERIFY(map);const int planned=done.count();
+        QVERIFY(QMetaObject::invokeMethod(map,"applyRouteMode",Q_ARG(bool,true)));QTRY_COMPARE_WITH_TIMEOUT(done.count(),planned+1,10000);QCOMPARE(flow->routeMode(),app::RouteMode::FewerSignals);
+        // A map without traffic lights says why a route is missing.
+        {data::detail::Db db(entry.cachePath);db.exec("DROP TABLE traffic_signals;");}
+        const int before=done.count();flow->load(entry,test::kLat,test::kLon,3);QTRY_COMPARE_WITH_TIMEOUT(done.count(),before+1,10000);
+        QVERIFY(!window.findChild<QAction*>("routeModeFewerSignals")->isEnabled());
+        flow->setEndpoint(true,test::at(0,0));flow->setEndpoint(false,test::at(2000,0));flow->plan(test::at(0,0),test::at(2000,0));
+        QTRY_COMPARE_WITH_TIMEOUT(shown(),QString("时间最短*|路程最短"),10000);
+        QVERIFY(window.findChild<QLabel*>("routeMissing")->text().contains("红绿灯数据"));QVERIFY(!card("routeCardFastest")->accessibleName().contains("红绿灯"));
     }
     // Menu "路径规划算法": an existing route is planned again once the algorithm
     // is ready; a running navigation is not interrupted.
@@ -673,14 +729,14 @@ private slots:
         flow->load(entry,30.593,114.305,1);QTRY_COMPARE_WITH_TIMEOUT(done.count(),1,10000);
         auto* canvas=window.findChild<QWidget*>("mapRenderCanvas");auto* map=window.findChild<QWidget*>("mapPage");
         QTRY_VERIFY_WITH_TIMEOUT(canvas->property("regionRevision").toULongLong()>1&&canvas->property("tilesComplete").toBool(),10000);
-        auto* button=window.findChild<QPushButton*>("poiSearchButton");auto* bar=window.findChild<QWidget*>("poiSearchBar");auto* input=window.findChild<QLineEdit*>("poiSearchInput");
-        QVERIFY(button&&bar&&input);QVERIFY(button->isVisible()&&!bar->isVisible());
-        QVERIFY(button->mapTo(map,QPoint(0,0)).x()>map->width()/2&&button->mapTo(map,QPoint(0,0)).y()<80); // top-right
-        button->click();QVERIFY(!bar->isVisible());QVERIFY(canvas->property("mapNotice").toString().contains("起点"));
-        const QPointF start(114.305,30.5925);flow->setEndpoint(true,start);
-        button->click();QVERIFY(bar->isVisible()&&!button->isVisible());
-        const auto barCentre=bar->mapTo(map,QPoint(bar->width()/2,0));QVERIFY(std::abs(barCentre.x()-map->width()/2)<40);QVERIFY(barCentre.y()<80);
+        auto* bar=window.findChild<QWidget*>("poiSearchBar");auto* input=window.findChild<QLineEdit*>("poiSearchInput");auto* list=window.findChild<QListWidget*>("poiResults");
+        auto* card=window.findChild<QWidget*>("placeCard");QVERIFY(bar&&input&&list&&card);
+        QVERIFY(bar->isVisible()&&!card->isVisible());QVERIFY(bar->mapTo(map,QPoint(0,0)).x()<40&&bar->mapTo(map,QPoint(0,0)).y()<120); // top-left
         QSignalSpy results(map,SIGNAL(poiResultsReady()));
+        // Typing searches by itself after a short pause; without a start the map centre counts.
+        input->setText("咖啡");QVERIFY(QMetaObject::invokeMethod(input,"textEdited",Q_ARG(QString,input->text())));
+        QTRY_COMPARE_WITH_TIMEOUT(results.count(),1,10000);QCOMPARE(list->count(),1);QVERIFY(list->isVisible());QVERIFY(list->item(0)->text().startsWith("其他咖啡"));
+        results.clear();const QPointF start(114.305,30.5925);flow->setEndpoint(true,start);
         input->setText("超市");QMetaObject::invokeMethod(input,"returnPressed");
         QTRY_COMPARE_WITH_TIMEOUT(results.count(),1,10000);QCOMPARE(canvas->property("poiCount").toInt(),20);
         QVERIFY(canvas->property("mapNotice").toString().contains("最近的 20"));
@@ -689,10 +745,6 @@ private slots:
         QTest::qWait(600); // view fitted to the results; let the frame settle
         const auto target=QPointF(expected.last().poi.longitude,expected.last().poi.latitude);
         const auto at=mapPixel(canvas,*flow->state().network,target);
-        QVERIFY(QMetaObject::invokeMethod(canvas,"clicked",Q_ARG(QPointF,QPointF(double(at.x())/canvas->width(),double(at.y())/canvas->height()))));
-        auto* info=window.findChild<QLabel*>("poiInfo");QVERIFY(info&&info->isVisible());QVERIFY(info->text().contains("测试超市19"));
-        const auto captures=qEnvironmentVariable("P1_BUSINESS_CAPTURE_DIR");
-        if(!captures.isEmpty()){QVERIFY(QDir().mkpath(captures));QVERIFY(window.grab().save(QDir(captures).filePath("poi-search-info.png")));}
         {   // The westernmost result lies inside the 800 px offscreen screen: the menu opens beside it.
             const auto west=mapPixel(canvas,*flow->state().network,{expected.first().poi.longitude,expected.first().poi.latitude});
             QVERIFY(canvas->mapToGlobal(west).x()<600);
@@ -701,13 +753,22 @@ private slots:
             QVERIFY2(QLineF(first->pos(),canvas->mapToGlobal(west)).length()<30,qPrintable(QString("%1,%2").arg(first->pos().x()).arg(first->pos().y())));
             first->close();QTRY_VERIFY_WITH_TIMEOUT(!window.findChild<QMenu*>("poiMenu"),3000);
         }
-        QVERIFY(QMetaObject::invokeMethod(canvas,"menuRequested",Q_ARG(QPoint,at)));
+        QVERIFY(QMetaObject::invokeMethod(canvas,"clicked",Q_ARG(QPointF,QPointF(double(at.x())/canvas->width(),double(at.y())/canvas->height()))));
+        // The place becomes the destination and its card opens in place of the list.
+        QTRY_VERIFY(card->isVisible());QVERIFY(!list->isVisible());QCOMPARE(window.findChild<QLabel*>("placeName")->text(),QString("测试超市19"));QCOMPARE(*flow->endPoint(),target);
+        QVERIFY(window.findChild<QLabel*>("placeDistance")->text().startsWith("距起点"));
+        const auto captures=qEnvironmentVariable("P1_BUSINESS_CAPTURE_DIR");
+        if(!captures.isEmpty()){QVERIFY(QDir().mkpath(captures));QVERIFY(window.grab().save(QDir(captures).filePath("poi-search-info.png")));}
+        // Searching again shows the pins once more; the menu of a pin plans a route to it.
+        results.clear();input->setText("超市");QMetaObject::invokeMethod(input,"returnPressed");QTRY_COMPARE_WITH_TIMEOUT(results.count(),1,10000);QTest::qWait(600);
+        const auto pin=mapPixel(canvas,*flow->state().network,target);
+        QVERIFY(QMetaObject::invokeMethod(canvas,"menuRequested",Q_ARG(QPoint,pin)));
         QMenu* menu=nullptr;QTRY_VERIFY_WITH_TIMEOUT((menu=window.findChild<QMenu*>("poiMenu"))&&menu->isVisible(),3000);
         auto* go=menu->findChild<QAction*>("poiGoHere");QVERIFY(go);QCOMPARE(go->text(),QString("到这去"));
         // Opens next to the point. Qt keeps popups on screen, so only check when
         // the point lies well inside the (800 px wide) offscreen test screen.
-        if(menu->screen()->geometry().adjusted(0,0,-menu->width(),-menu->height()).contains(canvas->mapToGlobal(at)))
-            QVERIFY(QLineF(menu->pos(),canvas->mapToGlobal(at)).length()<60);
+        if(menu->screen()->geometry().adjusted(0,0,-menu->width(),-menu->height()).contains(canvas->mapToGlobal(pin)))
+            QVERIFY(QLineF(menu->pos(),canvas->mapToGlobal(pin)).length()<60);
         go->trigger();menu->close();
         QTRY_COMPARE_WITH_TIMEOUT(done.count(),2,10000);QVERIFY2(done.last()[1].toBool(),qPrintable(flow->status()));
         QCOMPARE(*flow->endPoint(),target);QVERIFY(flow->state().route.size()>=2);
@@ -715,13 +776,17 @@ private slots:
         QCOMPARE(flow->state().route.front(),QPointF(114.305,30.593));
         QTRY_COMPARE_WITH_TIMEOUT(canvas->property("routeCount").toInt(),1,5000);QTest::qWait(300);
         const auto image=canvas->grab().toImage();const auto a=mapPixel(canvas,*flow->state().network,start),b=mapPixel(canvas,*flow->state().network,flow->state().route.front());
-        const auto route=ui::mapColors(false).route;int dash=0;
+        const auto route=ui::mapColors(false).route;int dash=0; // on these streets the general route is also the fastest
         for(int k=20;k<=80;++k){const auto p=QLineF(a,b).pointAt(k/100.).toPoint();const auto c=image.pixelColor(p);
             if(std::abs(c.red()-route.red())+std::abs(c.green()-route.green())+std::abs(c.blue()-route.blue())<90)++dash;}
         QVERIFY2(dash>5&&dash<55,qPrintable(QString::number(dash))); // both inked and gapped: dashed
         if(!captures.isEmpty())QVERIFY(window.grab().save(QDir(captures).filePath("poi-search-route.png")));
-        QWidget* close=window.findChild<QWidget*>("poiSearchClose");QMetaObject::invokeMethod(close,"click");
-        QVERIFY(!bar->isVisible()&&button->isVisible());QCOMPARE(canvas->property("poiCount").toInt(),0);
+        // Back from the route panel to the destination, then clear it with the search text.
+        auto* panel=window.findChild<QWidget*>("routePanel");QVERIFY(panel->isVisible()&&!bar->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(window.findChild<QWidget*>("routePanelBack"),"click"));
+        QVERIFY(!panel->isVisible()&&bar->isVisible()&&card->isVisible());QCOMPARE(*flow->endPoint(),target);
+        QVERIFY(QMetaObject::invokeMethod(window.findChild<QWidget*>("poiSearchClose"),"click"));
+        QVERIFY(!card->isVisible()&&!flow->endPoint());QVERIFY(input->text().isEmpty());QCOMPARE(canvas->property("poiCount").toInt(),0);
     }
     void planningExpandsAreaWhenRouteLeavesIt(){
         // A and B (~960 m apart) connect only via a detour 3.5 km north: the

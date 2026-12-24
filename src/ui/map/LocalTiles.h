@@ -18,7 +18,7 @@ namespace p1::ui {
 QString tileCacheDirectory(const app::ImportResult& dataset, const QString& cacheRoot);
 // 绘制样式的版本；改变外观时递增，旧瓦片随之失效。
 int tileStyleVersion();
-// 目录中的 PNG 超过 limitBytes 时，删除最久未用的。
+// 目录中的瓦片（PNG 和 MVT）超过 limitBytes 时，删除最久未用的。
 void trimTileCache(const QString& directory, qint64 limitBytes);
 
 class LocalTiles final : public TileSource {
@@ -39,6 +39,8 @@ public:
     QByteArray png(const TileId& tile, const Cancel& cancelled);
     // 瓦片范围内（含文字可能伸出的边距）是否有任何内容；没有内容的瓦片是纯底色。须先 prepare()。
     bool covers(const TileId& tile) const;
+    // 服务端用：锚点在范围内、z 级可见的名称，最多 most 个。
+    QVector<SceneLabel> labelsIn(const QRectF& area, int z, int most, const Cancel& cancelled);
 
 private:
     QString key(const TileId& tile) const;

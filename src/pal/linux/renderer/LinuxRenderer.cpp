@@ -1,4 +1,5 @@
 #include "pal/linux/renderer/LinuxRenderer.h"
+#include "pal/linux/renderer/ArrowMark.h"
 
 #include <QElapsedTimer>
 #include <QFont>
@@ -54,6 +55,53 @@ void drawBase(QImage& image, const MapScene& scene) {
         if (!tile.target.intersects(logicalRect)) continue;
         painter.drawImage(tile.target, tile.image);
     }
+}
+
+// 沿折线每隔一段画一个指向行进方向的 “>”。
+void drawRouteArrows(QPainter& painter, const QVector<QPointF>& points, qreal width, const QRectF& visible) {
+    constexpr double spacing = 64;
+    const double size = width * .24;
+    painter.setPen(QPen(QColor(255, 255, 255, 235), std::max(1.4, width * .17), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    double next = spacing * .6;
+    for (int i = 1; i < points.size(); ++i) {
+        const QLineF part(points[i - 1], points[i]);
+        const double length = part.length();
+        if (length <= 0) continue;
+        for (; next <= length; next += spacing) {
+            const QPointF at = part.pointAt(next / length), along = (part.p2() - part.p1()) / length * size, side(-along.y(), along.x());
+            if (visible.contains(at)) painter.drawPolyline(QPolygonF({at - along * .7 - side, at + along * .7, at - along * .7 + side}));
+        }
+        next -= length;
+    }
+}
+
+void drawFlagPin(QPainter& painter, QPointF tip, double scale, const QColor& color) {
+    painter.save();
+    painter.translate(tip);
+    painter.scale(scale, scale);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(QColor(20, 40, 60, 46));
+    painter.drawEllipse(QPointF(0, 0), 7, 3);
+    QPainterPath pin(QPointF(0, 0));
+    pin.lineTo(-8, -10);
+    pin.lineTo(-14, -10);
+    pin.quadTo(-17, -10, -17, -13);
+    pin.lineTo(-17, -36);
+    pin.quadTo(-17, -40, -13, -40);
+    pin.lineTo(12, -40);
+    pin.lineTo(17, -35);
+    pin.lineTo(17, -13);
+    pin.quadTo(17, -10, 14, -10);
+    pin.lineTo(8, -10);
+    pin.closeSubpath();
+    painter.setPen(QPen(Qt::white, 1.6));
+    painter.setBrush(color);
+    painter.drawPath(pin);
+    painter.setPen(QPen(Qt::white, 2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter.setBrush(Qt::NoBrush);
+    painter.drawLine(QPointF(-7, -33), QPointF(-7, -16));
+    painter.drawPolyline(QPolygonF({{-7, -33}, {8, -33}, {5, -28.5}, {8, -24}, {-7, -24}}));
+    painter.restore();
 }
 
 void drawNavigationOverlay(QPainter& painter,
@@ -142,11 +190,12 @@ void drawOverlays(QPainter& painter,
             continue;
         }
         painter.setBrush(Qt::NoBrush);
-        painter.setPen(QPen(QColor(255, 255, 255, 210), route.width + 3,
+        painter.setPen(QPen(route.casing.isValid() ? route.casing : QColor(255, 255, 255, 210), route.width + 3,
                             Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         painter.drawPath(path);
         painter.setPen(QPen(route.color, route.width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         painter.drawPath(path);
+        if (route.arrows) drawRouteArrows(painter, route.points, route.width, sceneRect);
     }
 
     const auto markerOrder = sortedIndices(scene.markers, [](const MapMarker& left, const MapMarker& right) {
@@ -159,11 +208,11 @@ void drawOverlays(QPainter& painter,
     painter.setFont(markerFont);
     for (const int markerIndex : markerOrder) {
         const auto& marker = scene.markers[markerIndex];
-        // Keep a conservative margin for the full circle and the optional
+        // Keep a conservative margin for the full marker and the optional
         // 160 px label, so a partially visible label is never culled.
         if (!QRectF(marker.position, QSizeF())
-                 .adjusted(-marker.radius - 10, -marker.radius - 32,
-                           marker.radius + 170, marker.radius + 32)
+                 .adjusted(-marker.radius * 3 - 10, -marker.radius - 32,
+                           marker.radius * 3 + 170, marker.radius * 4 + 32)
                  .intersects(sceneRect)) {
             continue;
         }
@@ -171,37 +220,36 @@ void drawOverlays(QPainter& painter,
             painter.save();
             painter.translate(marker.position);
             if (marker.tiltDeg != 0) painter.scale(1, std::cos(marker.tiltDeg * std::acos(-1.0) / 180));
+            // 光晕、双色箭头：左半亮、右半深。
+            const QColor color = markerColor(marker);
+            QColor halo = color;
             painter.setPen(Qt::NoPen);
-            QColor halo = markerColor(marker);
-            halo.setAlpha(42);
+            halo.setAlpha(26);
             painter.setBrush(halo);
-            painter.drawEllipse(QPointF(), marker.radius + 7, marker.radius + 7);
-
-            painter.setPen(QPen(Qt::white, 3));
-            painter.setBrush(markerColor(marker));
-            painter.drawEllipse(QPointF(), marker.radius, marker.radius);
+            painter.drawEllipse(QPointF(), marker.radius * 2.5, marker.radius * 2.5);
+            halo.setAlpha(46);
+            painter.setBrush(halo);
+            painter.drawEllipse(QPointF(), marker.radius * 1.55, marker.radius * 1.55);
             painter.rotate(marker.headingDeg);
-            QPainterPath arrow;
-            arrow.moveTo(0, -marker.radius + 2);
-            arrow.lineTo(marker.radius - 4, marker.radius - 4);
-            arrow.lineTo(0, marker.radius - 6);
-            arrow.lineTo(-marker.radius + 4, marker.radius - 4);
-            arrow.closeSubpath();
-            painter.setPen(Qt::NoPen);
-            painter.setBrush(Qt::white);
-            painter.drawPath(arrow);
+            paintArrowMark(painter, QPointF(), marker.radius * 2.6, color.lighter(142), color, Qt::white, std::max<qreal>(4, marker.radius * .42));
             painter.restore();
             continue;
         }
-        painter.setPen(QPen(Qt::white, 3));
-        painter.setBrush(markerColor(marker));
-        painter.drawEllipse(marker.position, marker.radius, marker.radius);
-        if (marker.label == "A" || marker.label == "B") {
-            painter.setPen(Qt::white);
-            painter.drawText(QRectF(marker.position.x()-marker.radius, marker.position.y()-marker.radius,
-                                    marker.radius*2, marker.radius*2),Qt::AlignCenter,marker.label);
-            continue;
+        if (marker.kind == MarkerKind::End) {
+            drawFlagPin(painter, marker.position, marker.radius / 10, markerColor(marker));
+        } else if (marker.kind == MarkerKind::Start) {
+            painter.setPen(QPen(Qt::white, 3));
+            painter.setBrush(markerColor(marker));
+            painter.drawEllipse(marker.position, marker.radius, marker.radius);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(Qt::white);
+            painter.drawEllipse(marker.position, marker.radius * .45, marker.radius * .45);
+        } else {
+            painter.setPen(QPen(Qt::white, 3));
+            painter.setBrush(markerColor(marker));
+            painter.drawEllipse(marker.position, marker.radius, marker.radius);
         }
+        if (marker.label == "A" || marker.label == "B") continue;
         if (!marker.label.isEmpty()) {
             const QRectF labelRect(marker.position.x() + marker.radius + 6,
                                    marker.position.y() - 26,

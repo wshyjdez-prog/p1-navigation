@@ -5,7 +5,7 @@
 | 接口 | 状态（2026-12-24） |
 | --- | --- |
 | `/health`、`/datasets`、`/datasets/{id}/file` | **已实现**（阶段 1） |
-| `/tiles/…`、`/datasets/{id}/pois`、`/datasets/{id}/pois/search`、`/routes` | **已实现**（阶段 2） |
+| `/tiles/…`（`.png`；3D 用的 `.mvt` 为 2026-12-24 新增）、`/datasets/{id}/pois`、`/datasets/{id}/pois/search`、`/routes` | **已实现**（阶段 2） |
 | `/navigation/sessions` 及其 `locations`、`snapshot`、`events`、`actions` | **已实现**（阶段 3） |
 | `/voice/commands` | **已实现**（阶段 4） |
 
@@ -149,13 +149,15 @@
       "sha256": "<64 位十六进制>",
       "format": "osm-sqlite",
       "formatVersion": 2,
-      "features": ["roads", "pois", "areas", "turnRestrictions", "nodeAccess", "railways", "buildingHeights"],
+      "features": ["roads", "pois", "areas", "turnRestrictions", "nodeAccess", "trafficSignals", "railways", "buildingHeights"],
       "bounds": { "minLatitude": 1.1432, "minLongitude": 103.5593, "maxLatitude": 1.5085, "maxLongitude": 104.1127 },
       "center": { "latitude": 1.2900, "longitude": 103.8500 },
       "createdAtMs": 1798041545907,
       "license": "ODbL-1.0",
       "attribution": "© OpenStreetMap contributors",
-      "tiles": { "minZoom": 0, "maxZoom": 18, "sizes": [256, 384, 512], "themes": ["light", "dark"], "revision": "28a5a2818b4c-10" }
+      "routeModes": ["general", "driving", "fastest", "fewerSignals"],
+      "tiles": { "minZoom": 0, "maxZoom": 18, "sizes": [256, 384, 512], "themes": ["light", "dark"], "revision": "28a5a2818b4c-10" },
+      "vectorTiles": { "minZoom": 0, "maxZoom": 16, "revision": "28a5a2818b4c-v1.1", "attribution": "部分建筑高度据 3D-GloBFP 估算" }
     }
   ]
 }
@@ -164,7 +166,9 @@
 - `id` 只含 `A-Z a-z 0-9 _ -`，最长 64 个字符，与离线包编号规则相同。
 - `bounds` 是道路的实际范围，不用源文件头里的范围：新加坡源文件头写的是东经 80.6–140.7 度，明显过大。
 - `formatVersion` 是现有导入格式的版本。`features` 说明文件里实际有哪些内容，因为部分表是后来加入的，格式版本没有随之改变。客户端不支持该 `formatVersion` 时拒绝下载；缺少某项 `features` 时允许下载，但要提示缺少的功能。
+- `routeModes`（2026-12-24 新增）是这张地图可用的路线模式，含义见第 6 节。没有 `trafficSignals` 的地图不含 `fewerSignals`。1.0.0 版服务端没有这个字段，客户端按只有 `general`、`driving` 处理。
 - `tiles.revision` 由数据的 SHA-256 前 12 位和绘制样式版本组成，数据或样式变化时改变。
+- `vectorTiles`（2026-12-24 新增）说明 3D 建筑和地名瓦片（第 4.1 节）的层级和版本，它的 `revision` 与底图的不同。没有这个字段的是 1.0.0 版服务端，客户端应停用 3D 并说明原因。显示 3D 建筑时，界面还要写明这里的 `attribution`。
 - `bounds`、`center`、`createdAtMs` 未知时为 `null`。
 - 支持 `ETag` 和 `If-None-Match`，未变化时返回 304。
 - 服务端只列出由 `p1-map-publish` 生成、大小和 SHA-256 与清单一致的数据；文件被改动后不再列出。
@@ -205,10 +209,26 @@
 - 带正确的 `v`：`Cache-Control: private, max-age=31536000, immutable`。
 - 不带 `v`：`Cache-Control: private, max-age=300`，并提供 `ETag`。
 - `v` 与当前版本不符：409 `DATASET_CHANGED`。
-- 层级 0–18；数据范围之外返回 404 `TILE_NOT_FOUND`，客户端显示底色即可（浅色 `#F2F3F4`，深色 `#242729`）。
+- 层级 0–18；数据范围之外返回 404 `TILE_NOT_FOUND`，客户端显示底色即可（浅色 `#E8EBF1`，深色 `#15283A`）。
 - 新地图第一次使用前要建立索引，约几秒。期间返回 503 `MAP_PREPARING`，客户端按 `Retry-After` 重试。
 - 网址中的行列号能反映用户在看哪里，反向代理应关闭 `/tiles/` 的访问日志。
 - 界面必须显示列表中的 `attribution`。
+
+### 4.1 3D 建筑和地名：GET /tiles/{dataset}/{z}/{x}/{y}.mvt（2026-12-24 新增）
+
+[Mapbox Vector Tile 2.1](https://github.com/mapbox/vector-tile-spec/tree/master/2.1) 格式，`Content-Type: application/vnd.mapbox-vector-tile`，`extent` 为 16384。行列号与底图相同，层级 0–16；更大的比例沿用 16 级。倾斜的地图用它配合 `names=false` 的底图：文字由客户端画，才能始终正着显示。
+
+| 图层 | 类型 | 层级 | 属性 |
+| --- | --- | --- | --- |
+| `buildings` | 面 | 只在 16 级 | `height` 楼顶高度（米）、`min_height` 底部高度（米）、`own` 中心是否在本瓦片 |
+| `labels` | 点 | 0–16 | `name`、`class`（`road`、`landuse`、`green`、`water`、`building`）、`min_zoom` 从哪一级开始显示、`weight` 重要程度，越大越优先 |
+| `label_roads` | 线 | 0–16 | 无。编号与 `labels` 中同一道路名称的相同，用来计算文字方向 |
+
+- 一栋楼完整地写进它伸到的每张瓦片。逐张显示的地图控件直接画即可；自己汇总的客户端只取 `own` 为真的，避免重复。
+- `min_zoom` 按 256 像素的瓦片计。按 512 像素分级的控件（如 MapLibre）比例值小 1，应显示 `min_zoom ≤ zoom + 1` 的名称。z 级瓦片含有 `min_zoom ≤ z + 2` 的名称，15 级起包含全部。
+- 高度取自地图标注；没有标注，或标注不可靠时，用随服务端分发的 3D-GloBFP 估算文件（目前只有武汉和新加坡）。两处都没有的建筑不在瓦片里，只画在底图上。高度仅供显示。
+- 参数只有 `v`（取 `vectorTiles.revision`）；缓存头、`ETag`、404 和 409 的规则与底图相同。层级大于 16 返回 400 `INVALID_TILE`。
+- 服务端先准备全部底图，再准备 3D 建筑。期间 16 级返回 503 `MAP_PREPARING`，其他层级不受影响；准备失败时 16 级返回 500 `INTERNAL`，平面地图照常使用。
 
 ## 5. 地点搜索
 
@@ -267,7 +287,14 @@
 }
 ```
 
-`mode`：`general`（一般模式）或 `driving`（行车模式，遵守转向限制和通行限制）。
+| `mode` | 路线 |
+| --- | --- |
+| `general` | 一般路线，可以走所有道路 |
+| `driving` | 路程最短的行车路线，遵守转向限制和通行限制 |
+| `fastest` | 时间最短的行车路线，规则同上 |
+| `fewerSignals` | 少红绿灯的行车路线：每经过一个信号路口按多花 30 秒计算，总用时不超过 `fastest` 的 1.25 倍 |
+
+`fastest`、`fewerSignals` 为 2026-12-24 新增。请求这张地图没有的模式（见 `routeModes`），或 1.0.0 版服务端不认识的模式，返回 400 `INVALID_REQUEST`。
 
 ```json
 {
@@ -276,6 +303,8 @@
   "mode": "driving",
   "algorithm": "A*",
   "distanceMeters": 2150.4,
+  "estimatedSeconds": 214.6,
+  "signalJunctions": 5,
   "polyline": [
     { "latitude": 1.29001, "longitude": 103.85002 },
     { "latitude": 1.29044, "longitude": 103.84971 }
@@ -295,6 +324,10 @@
   "speedLimits": [
     { "fromMeters": 0, "toMeters": 900, "limitKmh": 50, "roadName": "某某路" }
   ],
+  "roads": [
+    { "fromMeters": 0, "toMeters": 320.5, "name": "某某街", "lanes": 4, "turnLanes": ["left", "through", "through;right"] },
+    { "fromMeters": 320.5, "toMeters": 2150.4, "name": "某某路", "lanes": null, "turnLanes": [] }
+  ],
   "warnings": [
     { "code": "PASSES_PRIVATE_ACCESS", "message": "路线经过标注为禁止或私有通行的门禁节点" }
   ]
@@ -305,8 +338,11 @@
 - 同样的数据、起终点和模式，结果与桌面程序离线规划相同：都按起终点外扩 3 公里取路网；这样会超出路网上限的较长路线用 1 公里；不通时扩大到 4、8 公里，再改用分级路网。
 - `algorithm` 目前总是 `A*`。桌面程序的 CH 和双向 A* 只影响速度，路线长度相同。
 - `maneuvers[].type`：`turnLeft`、`turnRight`、`slightLeft`、`slightRight`、`sharpLeft`、`sharpRight`、`uTurn`、`other`、`arrive`。客户端遇到未知类型时显示 `instruction` 文字。
-- `speedLimits` 只在行车模式返回，没有标注的道路不推测。
-- 不返回预计用时：现有算法没有按道路计算时间。
+- `speedLimits` 不在 `general` 返回，没有标注的道路不推测。
+- `estimatedSeconds`（新增）按限速估算；没有标注限速的道路按等级取常见限速。不含等红绿灯、转弯和实时路况，不能当作实际到达时间。
+- `signalJunctions`（新增）是经过的信号路口数，同一路口的多个红绿灯算一个。`general` 和没有红绿灯数据的地图为 `null`。
+- `roads`（2026-12-24 新增）是沿路线依次经过的道路，首尾相接，所有模式都返回。`name` 为空表示没有名称。`lanes` 是整条道路的车道数，没有标注时为 `null`。`turnLanes` 是行驶方向上从左到右的车道，写法与 OpenStreetMap 的 `turn:lanes` 相同，一条车道有多个方向时用分号隔开；没有标注时为空数组。导航快照中的 `route` 也有这一项。
+- 旧客户端会忽略这些新字段，不受影响。
 
 | `warnings[].code` | 含义 |
 | --- | --- |
@@ -493,7 +529,7 @@
 }
 ```
 
-`text` 为 1 到 200 个字符。`position`、`start`、`destination`、`viewCenter`、`sessionId` 都可以为 `null`；`mode` 省略时为 `general`。服务端不保存这些内容，也不写入日志。
+`text` 为 1 到 200 个字符。`position`、`start`、`destination`、`viewCenter`、`sessionId` 都可以为 `null`；`mode` 省略时为 `general`；这里只有 `general` 和 `driving` 两种，时间最短和少红绿灯都填 `driving`。服务端不保存这些内容，也不写入日志。
 
 - `position` 是当前位置，没有定位权限时为 `null`。查找地点时依次以当前位置、起点、地图中心为参照；“最近的…”不使用地图中心。
 - `sessionId` 只在正在在线导航时填写（阶段 4 说明）。没有给出 `position` 或 `destination` 时，使用会话中的车辆位置和目的地。会话已结束返回 410，不存在返回 404。

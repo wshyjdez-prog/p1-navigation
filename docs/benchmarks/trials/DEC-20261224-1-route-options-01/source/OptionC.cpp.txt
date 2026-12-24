@@ -1,0 +1,154 @@
+// 组合 C：只有时间度量的收缩层次。双向向上搜索不在找到最短时停止，而是把用时不超过
+// maxStretch 倍的相遇点都作为备选；去掉绕圈的和与最快路线过于相似的，取红绿灯最少的。
+// 每条弧（含捷径）预先记下红绿灯数，搜索时就知道备选的红绿灯数，只需展开排在前面的几条。
+#include "Trial.h"
+
+#include <algorithm>
+#include <limits>
+#include <queue>
+
+namespace trial {
+namespace {
+constexpr double kInfinity = std::numeric_limits<double>::infinity();
+CStatistics statistics;
+
+class OptionC final : public Options {
+public:
+    OptionC(const TurnNetwork& n, const CParameters& p, const Cancel& cancel) : n_(n), p_(p) {
+        ch_ = route_cpp17::preprocess_ch(n.graph([&](std::uint32_t e) { return n.costs.seconds[e]; }),
+                                         [&](const route_cpp17::CHProgressEvent&) { if (cancel) cancel(); });
+        ch_.arcs.shrink_to_fit();
+        arcSignals_.resize(ch_.arcs.size());
+        for (std::size_t i = 0; i < ch_.arcs.size(); ++i) {  // 捷径的两段总在它之前
+            const auto& a = ch_.arcs[i];
+            arcSignals_[i] = a.left >= 0 ? arcSignals_[std::size_t(a.left)] + arcSignals_[std::size_t(a.right)]
+                           : a.original_edge_id >= 0 ? n.costs.entersSignal[std::size_t(a.original_edge_id)] : 0;
+        }
+    }
+
+    Route fastest(int a, int b) const override {
+        const auto path = ch_.query(a, b);
+        Route r;
+        r.reached = path.reachable();
+        for (const auto e : path.edges)
+            if (e >= 0) r.edges.push_back(std::uint32_t(e));
+        r.seconds = n_.seconds(r.edges);
+        r.lights = n_.lights(r.edges);
+        return r;
+    }
+
+    Route fewerSignals(int a, int b) const override {
+        auto best = fastest(a, b);
+        ++statistics.queries;
+        if (!best.reached || best.lights == 0) return best;
+        const double limit = best.seconds * p_.maxStretch;
+        thread_local Search forward, backward;
+        run(forward, a, limit, ch_.upward_out_offsets, ch_.upward_out_arcs, false);
+        run(backward, b, limit, ch_.upward_in_offsets, ch_.upward_in_arcs, true);
+        struct Candidate { int lights; double seconds; int via; };
+        std::vector<Candidate> candidates;
+        for (const int v : forward.settled) {
+            const double seconds = forward.seconds.get(std::size_t(v)) + backward.seconds.get(std::size_t(v));
+            const int lights = forward.lights.get(std::size_t(v)) + backward.lights.get(std::size_t(v));
+            if (seconds <= limit && lights < best.lights) candidates.push_back({lights, seconds, v});
+        }
+        statistics.candidates += long(candidates.size());
+        std::sort(candidates.begin(), candidates.end(), [](const auto& l, const auto& r) {
+            return std::tie(l.lights, l.seconds, l.via) < std::tie(r.lights, r.seconds, r.via); });
+        std::vector<std::uint32_t> sorted = best.edges;
+        std::sort(sorted.begin(), sorted.end());
+        int checked = 0;
+        for (const auto& c : candidates) {
+            if (++checked > p_.maxChecked) break;
+            ++statistics.unpacked;
+            auto edges = unpack(forward, backward, a, b, c.via);
+            if (loops(edges)) { ++statistics.loops; continue; }
+            double shared = 0, total = 0;
+            for (const auto e : edges) {
+                total += n_.lengthM[e];
+                if (std::binary_search(sorted.begin(), sorted.end(), e)) shared += n_.lengthM[e];
+            }
+            if (shared > p_.maxShared * total) { ++statistics.similar; continue; }
+            best.edges = std::move(edges);
+            best.seconds = n_.seconds(best.edges);
+            best.lights = n_.lights(best.edges);
+            return best;
+        }
+        return best;  // 没有更好的：与最快路线相同
+    }
+
+private:
+    struct Search {
+        route_cpp17::detail::EpochArray<double> seconds;
+        route_cpp17::detail::EpochArray<int> lights, arc;
+        std::vector<int> settled;
+    };
+    void run(Search& s, int from, double limit, const std::vector<std::size_t>& offsets, const std::vector<int>& arcs, bool reverse) const {
+        const auto n = ch_.rank.size();
+        s.seconds.begin(n, kInfinity);
+        s.lights.begin(n, 0);
+        s.arc.begin(n, -1);
+        s.settled.clear();
+        using Item = std::pair<double, int>;
+        std::priority_queue<Item, std::vector<Item>, std::greater<Item>> queue;
+        s.seconds.set(std::size_t(from), 0);
+        queue.push({0, from});
+        while (!queue.empty()) {
+            const auto [seconds, v] = queue.top();
+            queue.pop();
+            if (seconds > limit) break;
+            if (seconds > s.seconds.get(std::size_t(v))) continue;
+            s.settled.push_back(v);
+            for (auto i = offsets[std::size_t(v)]; i < offsets[std::size_t(v) + 1]; ++i) {
+                const auto& a = ch_.arcs[std::size_t(arcs[i])];
+                const int to = reverse ? a.source : a.target;
+                const double total = seconds + a.weight;
+                if (total >= s.seconds.get(std::size_t(to))) continue;
+                s.seconds.set(std::size_t(to), total);
+                s.lights.set(std::size_t(to), s.lights.get(std::size_t(v)) + arcSignals_[std::size_t(arcs[i])]);
+                s.arc.set(std::size_t(to), arcs[i]);
+                queue.push({total, to});
+            }
+        }
+    }
+    void expand(int arc, std::vector<std::uint32_t>& edges) const {
+        std::vector<int> stack{arc};
+        while (!stack.empty()) {
+            const auto& a = ch_.arcs[std::size_t(stack.back())];
+            stack.pop_back();
+            if (a.left >= 0) { stack.push_back(a.right); stack.push_back(a.left); }
+            else if (a.original_edge_id >= 0) edges.push_back(std::uint32_t(a.original_edge_id));
+        }
+    }
+    std::vector<std::uint32_t> unpack(const Search& f, const Search& g, int a, int b, int via) const {
+        std::vector<int> up;
+        for (int v = via; v != a; v = ch_.arcs[std::size_t(up.back())].source) up.push_back(f.arc.get(std::size_t(v)));
+        std::vector<std::uint32_t> edges;
+        for (auto it = up.rbegin(); it != up.rend(); ++it) expand(*it, edges);
+        for (int v = via; v != b;) {
+            const int arc = g.arc.get(std::size_t(v));
+            expand(arc, edges);
+            v = ch_.arcs[std::size_t(arc)].target;
+        }
+        return edges;
+    }
+    bool loops(const std::vector<std::uint32_t>& edges) const {
+        std::vector<std::uint32_t> nodes;
+        if (!edges.empty()) nodes.push_back(n_.from[edges.front()]);
+        for (const auto e : edges) nodes.push_back(n_.to[e]);
+        std::sort(nodes.begin(), nodes.end());
+        return std::adjacent_find(nodes.begin(), nodes.end()) != nodes.end();
+    }
+    const TurnNetwork& n_;
+    CParameters p_;
+    route_cpp17::ContractionHierarchy ch_;
+    std::vector<int> arcSignals_;
+};
+}  // namespace
+
+CStatistics& statisticsC() { return statistics; }
+std::unique_ptr<Options> prepareC(const TurnNetwork& network, const CParameters& p, const Cancel& cancel) {
+    return std::make_unique<OptionC>(network, p, cancel);
+}
+
+}  // namespace trial

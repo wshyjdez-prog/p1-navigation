@@ -1,0 +1,12 @@
+hubei      30.59 z16 n=121 KiB 中位    1.2 最大    6.5 (gzip   4.6)  ms 中位   1.2 P95   2.8
+hubei      30.59 z15 n= 49 KiB 中位    3.0 最大   10.4 (gzip   6.9)  ms 中位   1.0 P95   3.2
+hubei      30.59 z14 n= 25 KiB 中位    9.5 最大   22.6 (gzip  14.9)  ms 中位   2.5 P95   6.6
+hubei      30.59 z12 n=  9 KiB 中位    5.9 最大    9.7 (gzip   5.7)  ms 中位  14.5 P95  22.9
+singapore  1.285 z16 n=121 KiB 中位    9.2 最大   50.7 (gzip  28.8)  ms 中位   4.9 P95  28.7
+singapore  1.285 z15 n= 49 KiB 中位   14.1 最大   58.1 (gzip  35.3)  ms 中位   2.5 P95  19.6
+singapore  1.285 z14 n= 25 KiB 中位   59.8 最大  172.0 (gzip 101.8)  ms 中位  25.6 P95  40.8
+singapore  1.285 z12 n=  9 KiB 中位    2.6 最大    7.0 (gzip   4.3)  ms 中位   5.6 P95  14.7
+singapore   1.35 z16 n=121 KiB 中位   14.9 最大   38.3 (gzip  20.2)  ms 中位   3.4 P95   5.7
+singapore   1.35 z15 n= 49 KiB 中位   23.6 最大   52.0 (gzip  30.6)  ms 中位   2.4 P95  10.6
+singapore   1.35 z14 n= 25 KiB 中位   74.3 最大  172.0 (gzip 101.8)  ms 中位  20.9 P95  35.4
+singapore   1.35 z12 n=  9 KiB 中位    3.1 最大    7.0 (gzip   4.3)  ms 中位   5.5 P95   9.0

@@ -38,7 +38,7 @@ public:
     std::optional<QString> start();
     void stop();
     std::uint16_t port() const;
-    // 所有地图都已准备好（或失败）；测试与启动脚本用。
+    // 所有地图连同 3D 建筑都已准备好（或失败）；测试与启动脚本用。
     bool mapsReady();
 private:
     struct Impl;

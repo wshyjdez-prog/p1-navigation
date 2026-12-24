@@ -13,20 +13,21 @@ constexpr int kPathClass=kRoadClasses;
 inline int roadClassIndex(int firstLevel) {
     return firstLevel<=0?0:firstLevel<=5?1:firstLevel<=8?2:firstLevel<=10?3:firstLevel<=11?4:firstLevel<=12?5:firstLevel<=15?6:kPathClass;
 }
-// Overview levels tell classes apart by colour. Street levels show one road
-// colour and leave the hierarchy to the width; one level in between is mixed.
-constexpr int kLastGradedLevel=14, kFirstUniformLevel=16;
-inline double roadUniformity(int z) { return std::clamp(double(z-kLastGradedLevel)/(kFirstUniformLevel-kLastGradedLevel),0.,1.); }
+// Main roads (motorway to secondary) keep their colour on every level. The others
+// share one road colour on street levels, where the width shows the hierarchy;
+// one level in between is mixed.
+constexpr int kLastGradedLevel=14, kFirstUniformLevel=16, kMainRoadClasses=4;
+inline double roadUniformity(int roadClass,int z) { return roadClass<kMainRoadClasses?0.:std::clamp(double(z-kLastGradedLevel)/(kFirstUniformLevel-kLastGradedLevel),0.,1.); }
 inline QColor mixColors(QColor a,QColor b,double t) {
     auto mix=[t](int from,int to){return int(std::lround(from+(to-from)*t));};
     return {mix(a.red(),b.red()),mix(a.green(),b.green()),mix(a.blue(),b.blue())};
 }
 inline QColor roadFill(const MapColors& colors,int roadClass,int z) {
-    return roadClass==kPathClass?colors.roadPath:mixColors(colors.roadClass[roadClass],colors.roadStreet,roadUniformity(z));
+    return roadClass==kPathClass?colors.roadPath:mixColors(colors.roadClass[roadClass],colors.roadStreet,roadUniformity(roadClass,z));
 }
 // Paths have no casing: a thin light line, never mistaken for a street.
 inline QColor roadEdge(const MapColors& colors,int roadClass,int z) {
-    return roadClass==kPathClass?QColor(Qt::transparent):mixColors(colors.roadClassEdge[roadClass],colors.roadStreetEdge,roadUniformity(z));
+    return roadClass==kPathClass?QColor(Qt::transparent):mixColors(colors.roadClassEdge[roadClass],colors.roadStreetEdge,roadUniformity(roadClass,z));
 }
 // Width in logical tile pixels: the real width once it is visible, a schematic
 // minimum below that. metresPerPixel is the ground resolution of a tile pixel.

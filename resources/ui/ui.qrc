@@ -1,0 +1,16 @@
+<RCC>
+    <qresource prefix="/p1">
+        <file>chevron-down-light.png</file>
+        <file>chevron-down-light@2x.png</file>
+        <file>chevron-down-light@3x.png</file>
+        <file>chevron-down-dark.png</file>
+        <file>chevron-down-dark@2x.png</file>
+        <file>chevron-down-dark@3x.png</file>
+        <file>check-light.png</file>
+        <file>check-light@2x.png</file>
+        <file>check-light@3x.png</file>
+        <file>check-dark.png</file>
+        <file>check-dark@2x.png</file>
+        <file>check-dark@3x.png</file>
+    </qresource>
+</RCC>

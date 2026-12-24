@@ -22,6 +22,15 @@ struct TileInfo {
 QJsonObject tileInfoToJson(const TileInfo& info);
 std::optional<TileInfo> tileInfoFromJson(const QJsonObject& json);
 
+// 矢量瓦片（.mvt）：带高度的建筑和单独的地名，供 3D 视图使用。
+struct VectorTileInfo {
+    int minZoom = 0, maxZoom = 16;  // 建筑只在 maxZoom 这一级
+    QString revision;               // 作为 v 参数，与 TileInfo::revision 分开
+    QString attribution;            // 显示 3D 建筑时另外注明的来源；可为空
+};
+QJsonObject vectorTileInfoToJson(const VectorTileInfo& info);
+std::optional<VectorTileInfo> vectorTileInfoFromJson(const QJsonObject& json);
+
 struct PoiQuery {
     QString text, category;
     std::optional<QPointF> origin;
@@ -37,10 +46,13 @@ bool parsePoiQuery(const QByteArray& body, PoiQuery* query, QString* problem);
 QByteArray poisBody(const QVector<Poi>& pois, bool truncated);
 bool parsePois(const QByteArray& body, QVector<Poi>* pois, bool* truncated, QString* problem);
 
+// 路线模式："general"、"driving"（路程最短）、"fastest"（时间最短）、"fewerSignals"（少红绿灯）。
+// 服务端是否支持见 DatasetOffer::routeModes。
+bool isRouteMode(const QString& mode);
 struct RouteQuery {
     QString datasetId;
     QPointF origin, destination;
-    bool driving = false;
+    QString mode = QStringLiteral("general");
 };
 struct RouteManeuver {
     QString type, instruction, roadName;
@@ -49,15 +61,25 @@ struct RouteManeuver {
     QPointF at;
 };
 struct RouteSpeedLimit { double fromMeters = 0, toMeters = 0; int limitKmh = 0; QString roadName; };
+// 路线经过的一段道路。
+struct RouteRoad {
+    double fromMeters = 0, toMeters = 0;
+    QString name;           // 未标注为空
+    int lanes = 0;          // 整条道路的车道数，0 = 未标注
+    QStringList turnLanes;  // 行驶方向上从左到右每条车道的标线，如 "left"、"through;right"；没有数据为空
+};
 struct RouteWarning { QString code, message; };
 struct RouteResult {
     QString datasetId, algorithm;
     int datasetVersionCode = 0;
-    bool driving = false;
+    QString mode;
     double distanceMeters = 0;
+    std::optional<double> estimatedSeconds;  // 按限速估算，不含停车等待；一般模式没有
+    std::optional<int> signalJunctions;      // 经过的信号路口数；一般模式或数据里没有红绿灯时没有
     QVector<QPointF> polyline;
     QVector<RouteManeuver> maneuvers;
     QVector<RouteSpeedLimit> speedLimits;
+    QVector<RouteRoad> roads;  // 1.0.0 的服务端没有
     QVector<RouteWarning> warnings;
     QString routeId;         // 用于开始导航；只在 /routes 的响应里有
     qint64 expiresAtMs = 0;  // routeId 的有效期

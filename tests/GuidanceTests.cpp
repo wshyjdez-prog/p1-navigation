@@ -76,6 +76,45 @@ private slots:
         }
     }
 
+    // Road pieces with lanes: turn arrows follow the driving direction, also against the way's own one.
+    void roadSpansFollowTheDrivingDirection() {
+        const QByteArray osm = R"(<osm version="0.6">
+<node id="1" lat="30.5000" lon="114.3000"/><node id="2" lat="30.5000" lon="114.3030"/><node id="3" lat="30.5000" lon="114.3060"/>
+<node id="4" lat="30.5030" lon="114.3060"/>
+<way id="1"><nd ref="1"/><nd ref="2"/><nd ref="3"/><tag k="highway" v="primary"/><tag k="name" v="东西大道"/><tag k="lanes" v="5"/>
+<tag k="turn:lanes:forward" v="left|through|through;right"/><tag k="turn:lanes:backward" v="left|"/></way>
+<way id="2"><nd ref="3"/><nd ref="4"/><tag k="highway" v="residential"/><tag k="name" v="北街"/></way></osm>)";
+        const QPointF west(114.3000, 30.5000), north(114.3060, 30.5030);
+        QTemporaryDir there, back;
+        const auto out = build(osm, west, north, there);
+        QVERIFY(out.route.size() >= 3);
+        const auto g = buildRouteGuidance(out.network.get(), out.route, app::RouteMode::Driving);
+        QCOMPARE(g.roads.size(), 2);  // equal neighbours are one piece
+        QCOMPARE(g.roads[0].name, QStringLiteral("东西大道"));
+        QCOMPARE(g.roads[0].lanes, 5);
+        QCOMPARE(g.roads[0].turnLanes, (QStringList{"left", "through", "through;right"}));
+        QCOMPARE(g.roads[0].fromM, 0.);
+        QVERIFY(std::abs(g.roads[0].toM - g.roads[1].fromM) < 1e-6 && std::abs(g.roads[1].toM - g.totalM) < 1e-6);
+        QCOMPARE(g.roads[1].name, QStringLiteral("北街"));
+        QVERIFY(g.roads[1].lanes == 0 && g.roads[1].turnLanes.isEmpty());  // nothing tagged, nothing invented
+        QCOMPARE(roadAt(g, 10.)->name, QStringLiteral("东西大道"));
+        QCOMPARE(roadAt(g, g.totalM + 5)->name, QStringLiteral("北街"));
+        QVERIFY(!roadAt(RouteGuidance{}, 0.));
+        const auto in = build(osm, north, west, back);
+        QVERIFY(in.route.size() >= 3);
+        const auto r = buildRouteGuidance(in.network.get(), in.route, app::RouteMode::Driving);
+        QCOMPARE(r.roads.size(), 2);
+        QCOMPARE(r.roads[1].turnLanes, (QStringList{"left", ""}));
+    }
+
+    void lanesServeTheirTurns() {
+        QVERIFY(laneServes("left", K::TurnLeft) && laneServes("through;right", K::TurnRight) && laneServes("through;right", K::ContinueStraight));
+        QVERIFY(laneServes("slight_right", K::TurnRight) && laneServes("right", K::SlightRight) && laneServes("reverse", K::UTurn));
+        QVERIFY(!laneServes("left", K::TurnRight) && !laneServes("through", K::TurnLeft) && !laneServes("right", K::ContinueStraight) && !laneServes("left", K::UTurn));
+        QVERIFY(laneServes("", K::ContinueStraight) && !laneServes("", K::TurnLeft));  // an unmarked lane goes straight on
+        QVERIFY(!laneServes("through", K::ArriveDestination));
+    }
+
     // Road entered after a turn, and maxspeed spans (untagged roads give no span).
     void roadNamesAndSpeedLimits() {
         test::OsmBuilder o;
