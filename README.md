@@ -2,19 +2,19 @@
 
 **组名：Linux 端导航应用开发组（Linux PAL 适配）。**
 
-5 人使用 C++、Qt Widgets / OpenGL ES 和 CMake 开发 Linux 导航应用，集成 A*/HMM，完成渲染、语音、存储、定位四项 PAL 适配，并与 G6 联调。当前版本 1.0.0（第 4 次作业完整版）：数据导入、地图导航（A* 规划 + FMM 匹配 + 偏航重算）、本地中文语音、收藏/历史/偏好、离线数据包均已集成到同一程序。使用方法见 [用户手册](docs/user-manual.md)，接口见 [API 文档](docs/api.md)；各次作业的验收状态见下文与 [project.md](project.md)。
+5 人使用 C++、Qt Widgets / OpenGL ES 和 CMake 开发 Linux 导航应用，集成 A*/HMM，完成渲染、语音、存储、定位四项 PAL 适配，并与 G6 联调。当前版本 1.1.0（第 4 次作业完整版 1.0.0 之后的更新）：数据导入、地图导航（A* 规划 + FMM 匹配 + 偏航重算）、本地中文语音、收藏/历史/偏好、离线数据包均已集成到同一程序。使用方法见 [用户手册](docs/user-manual.md)，接口见 [API 文档](docs/api.md)；各次作业的验收状态见下文与 [project.md](project.md)。
 
 ## 下载
 
 | 客户端 | 下载 | 系统 |
 | --- | --- | --- |
-| Linux | [p1-navigation_1.0.0_ubuntu24.04_amd64.deb](https://github.com/wshyjdez-prog/p1-navigation/releases/download/v1.0.0/p1-navigation_1.0.0_ubuntu24.04_amd64.deb) | Ubuntu 24.04，64 位 x86 |
-| 安卓（预览版） | [p1-navigation_1.0.0_android_arm64-preview.apk](https://github.com/wshyjdez-prog/p1-navigation/releases/download/v1.0.0/p1-navigation_1.0.0_android_arm64-preview.apk) | 安卓 8 或更高，64 位 ARM |
+| Linux | [p1-navigation_1.1.0_ubuntu24.04_amd64.deb](https://github.com/wshyjdez-prog/p1-navigation/releases/download/v1.1.0/p1-navigation_1.1.0_ubuntu24.04_amd64.deb) | Ubuntu 24.04，64 位 x86 |
+| 安卓（预览版） | [p1-navigation_1.1.0_android_arm64-preview.apk](https://github.com/wshyjdez-prog/p1-navigation/releases/download/v1.1.0/p1-navigation_1.1.0_android_arm64-preview.apk) | 安卓 8 或更高，64 位 ARM |
 
-**Linux**：在下载目录运行下面的命令，之后从应用菜单打开“P1 导航”。安装包不含地图，请在“数据导入”中导入 `.osm.pbf` 文件，或在“离线地图”中连接地图服务端下载。
+**Linux**：在下载目录运行下面的命令，之后从应用菜单打开“P1 导航”。安装包不含地图，请在“设置 → 数据与工具 → 数据导入”中导入 `.osm.pbf` 文件，或在“离线地图”中连接地图服务端下载。
 
 ```bash
-sudo apt install ./p1-navigation_1.0.0_ubuntu24.04_amd64.deb
+sudo apt install ./p1-navigation_1.1.0_ubuntu24.04_amd64.deb
 ```
 
 中文语音识别已包含。语音播报需要再下载约 90 MB；其中音色的许可证为“未知”，所以不随安装包提供：
@@ -24,6 +24,8 @@ sudo p1-navigation-install-voice
 ```
 
 **安卓**：**尚未在真手机上验证。** 只做在线功能，必须连接自己运行的地图服务端 `p1-map-server`（已包含在 Linux 安装包中）。连接方法见 [安卓客户端](docs/android-client.md)，服务端见 [部署说明](docs/server-deployment.md)。
+
+**从 1.0.0 升级**：用同样的命令安装即可，收藏、历史和设置保留。以前导入的地图要重新导入，才能使用“少红绿灯”路线；服务端的地图也要重新导入并发布。各版本的变化见 [发布页](https://github.com/wshyjdez-prog/p1-navigation/releases)。
 
 使用的第三方组件和许可证见 [第三方组件](packaging/linux/third-party.txt)。
 
@@ -96,7 +98,7 @@ cmake --install build-release --prefix "$HOME/p1-navigation"
 
 ## 服务端与离线地图（1 号，进行中）
 
-本项目正在改造成“服务端 + 客户端”，分阶段进行，见 [服务端方案](docs/server-plan.md)。已实现阶段 1 至 4：`p1-map-server` 提供城市地图下载、在线底图、地点搜索、路径规划、在线导航和文字指令；桌面程序的“离线地图”页可以下载后离线使用，也可以直接在线打开。在线地图也有 3D 城市图层、3D 导航、当前道路名和车道，桌面端和安卓都可用（已发布的 1.0.0 不含）。使用与部署见 [部署说明](docs/server-deployment.md)，接口见 [接口文档](docs/server-api.md)。安卓客户端（`android/`）代码已写完，尚未在真手机上验证，见[使用与测试](docs/android-client.md)和[方案与进展](docs/android-plan.md)。
+本项目正在改造成“服务端 + 客户端”，分阶段进行，见 [服务端方案](docs/server-plan.md)。已实现阶段 1 至 4：`p1-map-server` 提供城市地图下载、在线底图、地点搜索、路径规划、在线导航和文字指令；桌面程序的“离线地图”页可以下载后离线使用，也可以直接在线打开。在线地图也有 3D 城市图层、3D 导航、当前道路名和车道，桌面端和安卓都可用（1.1.0 起）。使用与部署见 [部署说明](docs/server-deployment.md)，接口见 [接口文档](docs/server-api.md)。安卓客户端（`android/`）代码已写完，尚未在真手机上验证，见[使用与测试](docs/android-client.md)和[方案与进展](docs/android-plan.md)。
 
 ## 统一开发环境
 
