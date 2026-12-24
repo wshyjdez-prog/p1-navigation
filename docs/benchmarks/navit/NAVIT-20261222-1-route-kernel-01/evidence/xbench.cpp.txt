@@ -1,0 +1,115 @@
+// xbench <cache> <libdir> area <lat> <lon> <radiusKm> <pairs> <rounds> <what>
+// xbench <cache> <libdir> tier <lat1> <lon1> <lat2> <lon2> <rounds> <what>
+// what: comma list of plain (same graph, no junction rules), rules (edge-expanded graph), ch, chrules
+#include "algorithms/roadmodel/RoadModel.h"
+#include "app/NavigationWorkflow.h"
+#include "app/TurnRestrictions.h"
+#include "contracts/ImportedDataset.h"
+#include "data/osmx/OsmxDataset.h"
+#include <QCoreApplication>
+#include <QFile>
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <dlfcn.h>
+#include <functional>
+#include <malloc.h>
+#include <map>
+#include <queue>
+#include <random>
+#include <set>
+#include <thread>
+#include <unordered_map>
+using namespace p1; namespace rm = algorithms::roadmodel; using algorithms::RouteStatus;
+using Clock=std::chrono::steady_clock; using I=int64_t; using V=std::vector<double>;
+static double ms(Clock::time_point a){return std::chrono::duration<double,std::milli>(Clock::now()-a).count();}
+static double rss(){malloc_trim(0);QFile f("/proc/self/status");f.open(QIODevice::ReadOnly);for(auto&l:f.readAll().split('\n'))if(l.startsWith("VmRSS:"))return l.mid(6).trimmed().split(' ').first().toDouble()/1024;return -1;}
+static std::pair<double,double> mp(V v){if(v.empty())return{NAN,NAN};std::sort(v.begin(),v.end());size_t c=v.size();return{c%2?v[c/2]:(v[c/2-1]+v[c/2])/2,v[std::min(c-1,size_t(std::ceil(.95*c))-1)]};}
+struct Csr{I n=0;std::vector<I> ptr,to,id;V w,lon,lat;};
+static Csr csr(I n,const std::vector<std::array<I,3>>&e,const V&w,V lon,V lat){Csr g;g.n=n;g.lon=std::move(lon);g.lat=std::move(lat);g.ptr.assign(n+1,0);for(auto&x:e)++g.ptr[x[0]+1];for(I i=0;i<n;++i)g.ptr[i+1]+=g.ptr[i];auto c=g.ptr;g.to.resize(e.size());g.id.resize(e.size());g.w.resize(e.size());for(size_t i=0;i<e.size();++i){auto p=c[e[i][0]]++;g.to[p]=e[i][1];g.id[p]=e[i][2];g.w[p]=w[i];}return g;}
+struct R{double cost=INFINITY;std::vector<I> edges;uint64_t ex=0;};
+struct Algo{std::string name;double prep=0,mem=0;std::function<R(I,I)> run;std::function<void()> del;};
+template<class F>static F sym(void*h,const char*n){auto p=dlsym(h,n);if(!p){printf("missing %s\n",n);exit(2);}return reinterpret_cast<F>(p);}
+static std::string L;static void* lib(const char*n){auto h=dlopen((L+"/"+n).c_str(),RTLD_NOW|RTLD_LOCAL);if(!h){puts(dlerror());exit(2);}return h;}
+static std::vector<I> nb,eb;
+static Algo mk(const std::string&k,const Csr&g){nb.resize(std::max<size_t>(nb.size(),g.n+1));eb.resize(nb.size());const I cap=nb.size(),m=g.to.size();Algo a;a.name=k;double r0=rss();auto t=Clock::now();int32_t err=0;
+ auto fail=[&](const char*w){printf("%s create failed %d\n",w,err);exit(3);};
+ if(k=="X-Dijkstra"){auto h=lib("libxdij.so");auto p=sym<void*(*)(I,I,const I*,const I*,const double*,const I*,int32_t*)>(h,"dijkstra_graph_create")(g.n,m,g.ptr.data(),g.to.data(),g.w.data(),g.id.data(),&err);if(!p)fail("dij");
+  auto q=sym<int32_t(*)(void*,int32_t,I,I,I*,I,I*,I,I*,I*,double*,uint64_t*,uint64_t*,I*,I,I*)>(h,"dijkstra_run");
+  a.run=[=](I s,I d){R r;I nc,ec,tc;uint64_t el;int st=q(p,4,s,d,nb.data(),cap,eb.data(),cap,&nc,&ec,&r.cost,&r.ex,&el,nullptr,0,&tc);if(st){printf("dij st %d\n",st);r.cost=NAN;return r;}r.edges.assign(eb.begin(),eb.begin()+ec);return r;};a.del=[=]{sym<void(*)(void*)>(h,"dijkstra_graph_destroy")(p);};}
+ else if(k=="X-A*"){auto h=lib("libxastar.so");auto p=sym<void*(*)(I,I,const I*,const I*,const double*,const I*,const double*,const double*,int32_t*)>(h,"astar_graph_create")(g.n,m,g.ptr.data(),g.to.data(),g.w.data(),g.id.data(),g.lon.data(),g.lat.data(),&err);if(!p)fail("astar");double hs,ps;uint64_t el;sym<int32_t(*)(void*,double*,double*,uint64_t*)>(h,"astar_prepare_geometry")(p,&hs,&ps,&el);sym<int32_t(*)(void*,uint64_t*)>(h,"astar_prepare_reverse")(p,&el);
+  auto q=sym<int32_t(*)(void*,int32_t,int32_t,int32_t,I,I,I*,I,I*,I,I*,I*,double*,uint64_t*,uint64_t*,uint64_t*,uint64_t*,uint64_t*,I*,I,I*)>(h,"astar_run");
+  a.run=[=](I s,I d){R r;I nc,ec,tc;uint64_t a1,a2,a3,a4;int st=q(p,5,0,0,s,d,nb.data(),cap,eb.data(),cap,&nc,&ec,&r.cost,&r.ex,&a1,&a2,&a3,&a4,nullptr,0,&tc);if(st){printf("astar st %d\n",st);r.cost=NAN;return r;}r.edges.assign(eb.begin(),eb.begin()+ec);return r;};a.del=[=]{sym<void(*)(void*)>(h,"astar_graph_destroy")(p);};}
+ else if(k=="X-BiA*"){auto h=lib("libxbi.so");uint64_t pn;I lm;auto p=sym<void*(*)(I,I,const I*,const I*,const double*,const I*,const double*,const double*,int32_t*,uint64_t*,I*)>(h,"bidirectional_astar_graph_create")(g.n,m,g.ptr.data(),g.to.data(),g.w.data(),g.id.data(),g.lon.data(),g.lat.data(),&err,&pn,&lm);if(!p)fail("bi");
+  auto q=sym<int32_t(*)(void*,I,I,I*,I,I*,I,I*,I*,double*,uint64_t*,uint64_t*,uint64_t*,uint64_t*,uint64_t*,I*,I,I*)>(h,"bidirectional_astar_run");
+  a.run=[=](I s,I d){R r;I nc,ec,tc;uint64_t a1,a2,a3,a4;int st=q(p,s,d,nb.data(),cap,eb.data(),cap,&nc,&ec,&r.cost,&r.ex,&a1,&a2,&a3,&a4,nullptr,0,&tc);if(st){printf("bi st %d (%lld->%lld)\n",st,(long long)s,(long long)d);r.cost=NAN;return r;}r.edges.assign(eb.begin(),eb.begin()+ec);return r;};a.del=[=]{sym<void(*)(void*)>(h,"bidirectional_astar_graph_destroy")(p);};}
+ else if(k=="X-CH"){auto h=lib("libxch.so");uint64_t pn;I arcs,sc;auto p=sym<void*(*)(I,I,const I*,const I*,const double*,const I*,int32_t*,uint64_t*,I*,I*)>(h,"ch_graph_create")(g.n,m,g.ptr.data(),g.to.data(),g.w.data(),g.id.data(),&err,&pn,&arcs,&sc);if(!p)fail("ch");printf("  CH arcs %lld shortcuts %lld\n",(long long)arcs,(long long)sc);
+  auto q=sym<int32_t(*)(void*,I,I,I*,I,I*,I,I*,I*,double*,uint64_t*,uint64_t*,uint64_t*,I*,I,I*)>(h,"ch_run");
+  a.run=[=](I s,I d){R r;I nc,ec,tc;uint64_t a1,a2;int st=q(p,s,d,nb.data(),cap,eb.data(),cap,&nc,&ec,&r.cost,&r.ex,&a1,&a2,nullptr,0,&tc);if(st){printf("ch st %d\n",st);r.cost=NAN;return r;}r.edges.assign(eb.begin(),eb.begin()+ec);return r;};a.del=[=]{sym<void(*)(void*)>(h,"ch_graph_destroy")(p);};}
+ else {const int kind=k=="A2-A*"?0:1;auto h=lib("liba2.so");auto p=sym<void*(*)(I,const I*,const I*,const double*,const I*,const double*,const double*)>(h,"a2_create")(g.n,g.ptr.data(),g.to.data(),g.w.data(),g.id.data(),g.lon.data(),g.lat.data());
+  auto q=sym<double(*)(void*,int,I,I,I*,I*,uint64_t*)>(h,"a2_run");a.run=[=](I s,I d){R r;I ec;r.cost=q(p,kind,s,d,eb.data(),&ec,&r.ex);r.edges.assign(eb.begin(),eb.begin()+ec);return r;};a.del=[=]{sym<void(*)(void*)>(h,"a2_destroy")(p);};}
+ a.prep=ms(t);a.mem=rss()-r0;return a;}
+int main(int argc,char**argv){QCoreApplication app(argc,argv);setvbuf(stdout,nullptr,_IOLBF,0);
+ L=argv[2];const bool tier=!strcmp(argv[3],"tier");double la=atof(argv[4]),lo=atof(argv[5]);data::ImportedDataset set(argv[1]);
+ std::shared_ptr<const data::OsmxDataset> ds;int pairs,rounds;std::string what;double dy=0,dx=0,lb=0,lob=0;auto t0=Clock::now();
+ if(!tier){double r=atof(argv[6]);dy=r*1000/111195.08;dx=dy/std::cos(la*M_PI/180);ds=set.roads({la-dy,lo-dx,la+dy,lo+dx,true});pairs=atoi(argv[7]);rounds=atoi(argv[8]);what=argv[9];}
+ else{lb=atof(argv[6]);lob=atof(argv[7]);auto box=[&](double y,double x,double m)->data::OsmxBounds{double d=m/111195.08,e=d/std::cos(y*M_PI/180);return{y-d,x-e,y+d,x+e,true};};double D=data::osmxDistanceMeters(la,lo,lb,lob);
+  const QStringList local{"motorway","motorway_link","trunk","trunk_link","primary","primary_link","secondary","secondary_link","tertiary","tertiary_link"};QStringList cor{"motorway","motorway_link","trunk","trunk_link"};if(D<=100000)cor<<"primary"<<"primary_link";
+  double mg=std::max(5000.,D*.25),d=mg/111195.08,e=d/std::cos((la+lb)/2*M_PI/180);data::OsmxBounds ar{std::min(la,lb)-d,std::min(lo,lob)-e,std::max(la,lb)+d,std::max(lo,lob)+e,true};
+  ds=set.roadsLayered({{box(la,lo,3000),{}},{box(lb,lob,3000),{}},{box(la,lo,15000),local},{box(lb,lob,15000),local},{ar,cor}});pairs=1;rounds=atoi(argv[8]);what=argv[9];printf("straight %.1f km\n",D/1000);}
+ const double load=ms(t0);t0=Clock::now();auto net=app::NavigationWorkflow::buildNetwork(ds,{},1000000,2000000);const double build=ms(t0);
+ const auto&G=net->graph();const I N=G.nodes.size(),M=G.edges.size();printf("load %.1f ms, build %.1f ms, nodes %lld edges %lld car %zu\n",load,build,(long long)N,(long long)M,net->model->edge_count(rm::Profile::Driving));
+ std::vector<char> car(M);for(I i=0;i<M;++i)car[i]=app::carAllowed(*ds,ds->edgeAt(quint32(G.edges[i].id.value-1)).way);
+ std::unordered_map<uint64_t,I> pos;for(I i=0;i<M;++i)pos[G.edges[i].id.value]=i;
+ auto rules=app::drivingRules(*ds,[&](quint32 w){return app::carAllowed(*ds,w);});std::set<std::pair<I,I>> bans;for(auto&b:rules.bans){auto x=pos.find(b.from.value),y=pos.find(b.to.value);if(x!=pos.end()&&y!=pos.end())bans.insert({x->second,y->second});}std::vector<char> blocked(N);for(auto v:rules.blockedNodes)blocked[v]=1;
+ V lon(N),lat(N);for(I i=0;i<N;++i){lon[i]=ds->nodeAt(quint32(i)).lon;lat[i]=ds->nodeAt(quint32(i)).lat;}
+ auto F=[&](I e){return I(G.edges[e].from.value-1);};auto T=[&](I e){return I(G.edges[e].to.value-1);};
+ auto has=[&](const char*k){return(","+what+",").find(std::string(",")+k+",")!=std::string::npos;};
+ struct Q{I a,b;};struct Loc{bool ok;double cost;std::string msg;};
+ auto queries=[&](rm::Profile p){std::vector<Q> q;std::mt19937 rng(20261222);std::uniform_real_distribution<double>u(-.8,.8);for(int i=0;i<pairs;++i){double a=la,b=lo,c=lb,d=lob;if(!tier){a=la+u(rng)*dy;b=lo+u(rng)*dx;c=la+u(rng)*dy;d=lo+u(rng)*dx;}auto s=net->model->snap({a,b},p,true,500),t=net->model->snap({c,d},p,false,500);if(s&&t&&*s!=*t)q.push_back({I(*s),I(*t)});}return q;};
+ auto runAll=[&](const char*title,rm::Profile p,const Csr&g,std::vector<std::string> names,std::function<Q(Q)> map,bool expanded){
+  auto q=queries(p);std::vector<Loc> loc;V tl;net->model->route(q[0].a,q[0].b,p);
+  for(int r=0;r<rounds;++r)for(size_t i=0;i<q.size();++i){auto t=Clock::now();auto x=net->model->route(q[i].a,q[i].b,p);tl.push_back(ms(t));if(!r)loc.push_back({x.status==RouteStatus::Success,x.total_cost_m,x.message});}
+  int ok=0;for(auto&l:loc)ok+=l.ok;auto m0=mp(tl);printf("[%s] graph n=%lld m=%zu queries %zu local ok %d\n  %-11s query med %.3f p95 %.3f ms\n",title,(long long)g.n,g.to.size(),q.size(),ok,"LOCAL",m0.first,m0.second);
+  for(auto&n:names){auto a=mk(n,g);V t1;std::vector<double> exs;int reach=0,longer=0,shorter=0,viol=0,gate=0,ut=0,bad=0,nan=0,relaxed=0;double maxrel=0;for(size_t i=0;i<std::min<size_t>(q.size(),5);++i){auto m=map(q[i]);a.run(m.a,m.b);}
+   for(int r=0;r<rounds;++r)for(size_t i=0;i<q.size();++i){auto m=map(q[i]);auto t=Clock::now();auto x=a.run(m.a,m.b);t1.push_back(ms(t));if(r)continue;exs.push_back(double(x.ex));if(std::isnan(x.cost)){++nan;continue;}bool okx=std::isfinite(x.cost);
+     if(okx!=loc[i].ok){if(expanded&&!okx)++relaxed;else ++reach;continue;}if(!okx)continue;
+     std::vector<I> pe;for(auto e:x.edges)if(e<M)pe.push_back(e);double sum=0;bool cont=!pe.empty()&&F(pe.front())==q[i].a&&T(pe.back())==q[i].b;for(size_t k=0;k<pe.size();++k){sum+=G.edges[pe[k]].length_m;if(k&&T(pe[k-1])!=F(pe[k]))cont=false;if(p==rm::Profile::Driving&&!car[pe[k]])cont=false;}if(!cont||std::abs(sum-x.cost)>1e-6*std::max(1.,sum))++bad;
+     bool v=false,gt=false,u=false;for(size_t k=1;k<pe.size();++k){v|=bans.count({pe[k-1],pe[k]})>0;gt|=blocked[F(pe[k])];u|=F(pe[k-1])==T(pe[k]);}viol+=v;gate+=gt;ut+=u;
+     double rel=(x.cost-loc[i].cost)/std::max(1.,loc[i].cost);maxrel=std::max(maxrel,std::abs(rel));if(rel>1e-9)++longer;if(rel<-1e-9)++shorter;}
+   auto m1=mp(t1);printf("  %-11s query med %.3f p95 %.3f ms | prep %.1f ms mem %.1f MiB | expanded med %.0f | reach-diff %d local-relaxed %d longer %d shorter %d maxrel %.2e bad %d err %d",n.c_str(),m1.first,m1.second,a.prep,a.mem,mp(exs).first,reach,relaxed,longer,shorter,maxrel,bad,nan);if(p==rm::Profile::Driving)printf(" | banned-turn %d gate %d uturn %d",viol,gate,ut);puts("");a.del();}};
+ std::vector<std::string> base{"X-Dijkstra","X-A*","A2-A*","A2-BiA*","X-BiA*"};
+ for(bool drv:{false,true}){std::vector<std::array<I,3>> e;V w;for(I i=0;i<M;++i)if(!drv||car[i]){e.push_back({F(i),T(i),i});w.push_back(G.edges[i].length_m);}auto g=csr(N,e,w,lon,lat);auto names=has("plain")?base:std::vector<std::string>{};if(has("ch"))names.push_back("X-CH");if(names.empty())continue;runAll(drv?"driving, X without junction rules":"general, same rules",drv?rm::Profile::Driving:rm::Profile::General,g,names,[](Q q){return q;},false);}
+ if(has("rules")||has("chrules")||has("pen")){ // edge-expanded graph: car edges are nodes; S(v)/D(v) are per-vertex source/sink
+  auto t=Clock::now();std::vector<I> nodeOf(M,-1),src(N,-1),dst(N,-1);std::vector<std::vector<I>> out(N);V x,y;I n=0;auto add=[&](I v){x.push_back(lon[v]);y.push_back(lat[v]);return n++;};for(I i=0;i<M;++i)if(car[i]){nodeOf[i]=add(T(i));out[F(i)].push_back(i);}
+  std::vector<std::array<I,3>> e;V w;for(I i=0;i<M;++i)if(car[i]){if(src[F(i)]<0)src[F(i)]=add(F(i));if(dst[T(i)]<0)dst[T(i)]=add(T(i));e.push_back({src[F(i)],nodeOf[i],i});w.push_back(G.edges[i].length_m);e.push_back({nodeOf[i],dst[T(i)],M+i});w.push_back(0);
+   if(blocked[T(i)])continue;bool on=false;I back=-1;for(I o:out[T(i)]){if(bans.count({i,o}))continue;if(T(o)==F(i)){back=o;continue;}on=true;e.push_back({nodeOf[i],nodeOf[o],o});w.push_back(G.edges[o].length_m);}if(!on)for(I o:out[T(i)])if(T(o)==F(i)&&!bans.count({i,o})&&o==back){e.push_back({nodeOf[i],nodeOf[o],o});w.push_back(G.edges[o].length_m);}}
+  if(has("pen"))for(I v=0;v<N;++v)if(src[v]>=0&&dst[v]>=0){e.push_back({dst[v],src[v],2*M});w.push_back(1e7);}
+  auto g=csr(n,e,w,x,y);printf("expanded graph built in %.1f ms\n",ms(t));auto names=has("pen")?std::vector<std::string>{"X-BiA*"}:has("rules")?std::vector<std::string>{"X-A*","A2-A*","A2-BiA*","X-BiA*"}:std::vector<std::string>{};if(has("chrules"))names.push_back("X-CH");
+  runAll("driving, X with same junction rules",rm::Profile::Driving,g,names,[&](Q q){return Q{src[q.a],dst[q.b]};},true);}
+ if(has("model")){ // integrated: RoadModel with the prepared kernel against its own A*
+  auto hwm=[]{QFile f("/proc/self/status");f.open(QIODevice::ReadOnly);for(auto&l:f.readAll().split('\n'))if(l.startsWith("VmHWM:"))return l.mid(6).trimmed().split(' ').first().toDouble()/1024;return -1.;};
+  const auto P=rm::Profile::Driving;auto q=queries(P);std::vector<algorithms::RoutePath> ref;V ta,tk;for(int r=0;r<rounds;++r)for(auto&k:q){auto t=Clock::now();auto x=net->model->route(k.a,k.b,P);ta.push_back(ms(t));if(!r)ref.push_back(std::move(x));}
+  const double r0=rss();{QFile c("/proc/self/clear_refs");c.open(QIODevice::WriteOnly);c.write("5");}auto t=Clock::now();const bool ok=net->model->prepareDriving();const double prep=ms(t),peak=hwm()-r0,r1=rss()-r0;
+  net->model->route(q[0].a,q[0].b,P);int diff=0,longer=0,samePath=0,byK=0,succ=0,noted=0,viol=0;std::string alg;
+  for(int r=0;r<rounds;++r)for(size_t i=0;i<q.size();++i){t=Clock::now();auto x=net->model->route(q[i].a,q[i].b,P);tk.push_back(ms(t));if(r)continue;if(x.status!=ref[i].status||x.message!=ref[i].message){++diff;continue;}if(x.status!=RouteStatus::Success)continue;++succ;noted+=!x.message.empty();if(std::string(x.algorithm)!="A*"){++byK;alg=x.algorithm;}if(std::abs(x.total_cost_m-ref[i].total_cost_m)>1e-6*(1+ref[i].total_cost_m))++longer;samePath+=x.edges==ref[i].edges;for(size_t k=1;k<x.edges.size();++k)if(bans.count({pos[x.edges[k-1].value],pos[x.edges[k].value]})){++viol;break;}}
+  auto a=mp(ta),k=mp(tk);printf("MODEL prepared %d by %s | A* med %.3f p95 %.3f | kernel med %.3f p95 %.3f ms | prep %.0f ms, kept %.1f MiB, peak extra %.1f MiB, after queries %.1f MiB | ok %d by-kernel %d noted %d | status-diff %d length-diff %d same-path %d violating %d\n",ok,alg.c_str(),a.first,a.second,k.first,k.second,prep,r1,peak,rss()-r0,succ,byK,noted,diff,longer,samePath,viol);
+  if(has("during")){auto n2=app::NavigationWorkflow::buildNetwork(ds,{},1000000,2000000);std::atomic_bool fin{false};std::thread th([&]{n2->model->prepareDriving();fin=true;});V d;size_t i=0;while(!fin){auto&k=q[i++%q.size()];auto c=Clock::now();auto x=n2->model->route(k.a,k.b,P);if(std::string(x.algorithm)=="A*")d.push_back(ms(c));}th.join();auto m=mp(d);printf("DURING preparation: A* med %.3f p95 %.3f ms over %zu queries\n",m.first,m.second,d.size());}
+  if(has("cancel")){auto n2=app::NavigationWorkflow::buildNetwork(ds,{},1000000,2000000);for(double w:{50.,300.,1000.,3000.}){auto tok=std::make_shared<std::atomic_bool>(false);bool done=false;std::thread th([&]{done=n2->model->prepareDriving(tok);});std::this_thread::sleep_for(std::chrono::milliseconds(int(w)));auto c=Clock::now();tok->store(true);th.join();printf("  cancel after %.0f ms: stopped in %.1f ms, finished %d\n",w,ms(c),done);if(done)break;}}
+ }
+ if(has("fast")){ // shortest vs fastest, and penalty alternatives as in plan_alternative_routes (1.35 / 0.6 / 1.4 / 12), no junction rules
+  const std::map<QString,double> sp{{"motorway",100},{"motorway_link",50},{"trunk",70},{"trunk_link",40},{"primary",50},{"primary_link",35},{"secondary",45},{"secondary_link",35},{"tertiary",35},{"tertiary_link",30},{"unclassified",30},{"residential",25},{"living_street",10},{"service",15}};
+  std::vector<double> ws(ds->wayCount(),20);for(quint32 i=0;i<ds->wayCount();++i){double mx=0;for(auto&t:ds->wayTags(i)){auto k=ds->stringAt(t.key),v=ds->stringAt(t.value);if(k=="highway"&&sp.count(v))ws[i]=sp.at(v);if(k=="maxspeed"){bool o;double q=v.toDouble(&o);if(o&&q>0)mx=q;}}if(mx>0)ws[i]=std::min(mx,120.)*.9;}
+  std::vector<std::array<I,3>> e;V wd,wt;V tsec(M);for(I i=0;i<M;++i)if(car[i]){tsec[i]=G.edges[i].length_m*3.6/ws[ds->edgeAt(quint32(G.edges[i].id.value-1)).way];e.push_back({F(i),T(i),i});wd.push_back(G.edges[i].length_m);wt.push_back(tsec[i]);}
+  auto gd=csr(N,e,wd,lon,lat),gt=csr(N,e,wt,lon,lat);auto ad=mk("X-A*",gd),at=mk("X-A*",gt),dj=mk("X-Dijkstra",gt);V td,tt,save,extra;int same=0,mism=0,n=0;auto q=queries(rm::Profile::Driving);
+  for(auto&k:q){auto t=Clock::now();auto x=ad.run(k.a,k.b);td.push_back(ms(t));t=Clock::now();auto y=at.run(k.a,k.b);tt.push_back(ms(t));auto z=dj.run(k.a,k.b);if(std::isfinite(y.cost)&&std::abs(z.cost-y.cost)>1e-6*y.cost)++mism;if(!std::isfinite(x.cost)||!std::isfinite(y.cost))continue;++n;double t1=0,d2=0;for(auto i:x.edges)t1+=tsec[i];for(auto i:y.edges)d2+=G.edges[i].length_m;if(x.edges==y.edges)++same;save.push_back(100*(1-y.cost/t1));extra.push_back(100*(d2/x.cost-1));}
+  printf("fast: n %d same %d dijkstra-mismatch %d | shortest ms med %.3f p95 %.3f | fastest ms med %.3f p95 %.3f | time saved %% med %.1f p95 %.1f | extra dist %% med %.1f p95 %.1f\n",n,same,mism,mp(td).first,mp(td).second,mp(tt).first,mp(tt).second,mp(save).first,mp(save).second,mp(extra).first,mp(extra).second);
+  // alternatives (A* inlined: penalised copy of the time graph, h = straight distance / 120 km/h)
+  V ta;std::map<int,int> got;std::vector<I> eid(M,-1);for(size_t p=0;p<gt.id.size();++p)eid[gt.id[p]]=p;size_t lim=std::min<size_t>(q.size(),60);
+  for(size_t i=0;i<lim;++i){auto g=gt;auto t=Clock::now();std::vector<std::vector<I>> acc;double bestc=0;std::set<std::vector<I>> seen;for(int at2=0;at2<12&&acc.size()<3;++at2){V dist(N,INFINITY);std::vector<I> pe(N,-1);std::priority_queue<std::pair<double,I>> pq;auto h=[&](I v){return net->model->distance_m({lat[v],lon[v]},{lat[q[i].b],lon[q[i].b]})*3.6/120*(1-1e-9);};dist[q[i].a]=0;pq.push({-h(q[i].a),q[i].a});std::vector<char> dn(N);while(!pq.empty()){I v=pq.top().second;pq.pop();if(dn[v])continue;dn[v]=1;if(v==q[i].b)break;for(I p=g.ptr[v];p<g.ptr[v+1];++p){double c=dist[v]+g.w[p];if(c<dist[g.to[p]]){dist[g.to[p]]=c;pe[g.to[p]]=g.id[p];pq.push({-(c+h(g.to[p])),g.to[p]});}}}
+    if(!std::isfinite(dist[q[i].b]))break;std::vector<I> path;for(I v=q[i].b;v!=q[i].a;v=F(pe[v]))path.push_back(pe[v]);double c=0,len=0;for(auto x:path){c+=tsec[x];len+=G.edges[x].length_m;}double ov=0;for(auto&a:acc){std::set<I> A(a.begin(),a.end());double sh=0;for(auto x:path)if(A.count(x))sh+=G.edges[x].length_m;ov=std::max(ov,sh/len);}if(acc.empty())bestc=c;if(seen.insert(path).second&&(acc.empty()||(ov<=.6&&c<=1.4*bestc)))acc.push_back(path);for(auto x:path)g.w[eid[x]]*=1.35;}
+   ta.push_back(ms(t));++got[int(acc.size())];}
+  printf("alternatives (local C++ sketch, 3 wanted): total ms med %.1f p95 %.1f | returned",mp(ta).first,mp(ta).second);for(auto&x:got)printf(" %d routes:%d",x.first,x.second);puts("");}
+ return 0;}

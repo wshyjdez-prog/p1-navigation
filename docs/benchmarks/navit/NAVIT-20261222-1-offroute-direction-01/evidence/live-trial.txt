@@ -1,0 +1,12 @@
+# liverun.sh + livescore.py: real NavigationWorkflow (C++), rule now / B1 / B2
+now uturn    tracks 160 false 0 | found 6 med 17 p95 25 max 25 | new route 5 med 19 p95 25 max 25 | requests 9 rejected 1 max/track 3 | after new route: off 45.0%
+now follow   tracks 100 false 14 | requests 20 rejected 1 max/track 3 | after new route: off 3.5%
+now deviate  tracks 100 false 8 | found 100 med 6 p95 36 max 77 | new route 100 med 6 p95 36 max 77 | requests 453 rejected 7 max/track 8 | after new route: off 16.4%
+b1  uturn    tracks 160 false 0 | found 160 med 7 p95 13 max 20 | new route 160 med 7 p95 13 max 20 | requests 303 rejected 0 max/track 3 | after new route: off 25.6%
+b1  follow   tracks 100 false 15 | requests 21 rejected 1 max/track 3 | after new route: off 3.3%
+b1  deviate  tracks 100 false 8 | found 100 med 6 p95 10 max 21 | new route 100 med 6 p95 10 max 21 | requests 475 rejected 7 max/track 8 | after new route: off 16.5%
+b2  uturn    tracks 160 false 2 | found 160 med 7 p95 10 max 19 | new route 160 med 7 p95 10 max 19 | requests 320 rejected 1 max/track 3 | after new route: off 44.2%
+b2  follow   tracks 100 false 17 | requests 26 rejected 5 max/track 3 | after new route: off 4.3%
+b2  deviate  tracks 100 false 10 | found 100 med 6 p95 10 max 13 | new route 100 med 6 p95 10 max 13 | requests 484 rejected 9 max/track 8 | after new route: off 19.0%
+b1 extra tracks with a false reroute 1 95% CI 0 3
+b2 extra tracks with a false reroute 5 95% CI -1 12

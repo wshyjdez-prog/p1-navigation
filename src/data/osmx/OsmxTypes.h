@@ -9,7 +9,12 @@ namespace p1::data {
 // OSMX is the cleaned, fixed-width road-network container used by P1. The
 // reader is versioned: bump kOsmxVersion when the byte layout or field meaning
 // changes, never silently reuse a version for a different schema.
-constexpr quint32 kOsmxVersion = 1;
+// v2 (osm_workbench since 2026-11-01) appends one qint64 UTC-millisecond
+// timestamp after the tags of every node, way and relation; nothing else moved.
+constexpr quint32 kOsmxMinVersion = 1;
+constexpr quint32 kOsmxVersion = 2;
+// QDataStream writes a null QString as this length with no payload.
+constexpr quint32 kOsmxNullStringBytes = 0xFFFFFFFFu;
 constexpr quint32 kOsmxNoString = 0xFFFFFFFFu;
 constexpr quint64 kOsmxMaxFileBytes = 8ull * 1024ull * 1024ull * 1024ull;
 constexpr quint32 kOsmxMaxStringBytes = 1024u * 1024u;

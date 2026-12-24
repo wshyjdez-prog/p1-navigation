@@ -6,10 +6,12 @@
 #include "contracts/ImportedDataset.h"
 #include "data/osmx/OsmxCache.h"
 #include "data/osmx/OsmxParser.h"
+#include "data/osmx/OsmxStore.h"
 
 #include "ui/common/Components.h"
 #include "ui/common/Theme.h"
 
+#include <QDateTime>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -80,6 +82,40 @@ CatalogLoad loadCatalog(const QString& directory) {
     return load;
 }
 
+bool isOsmx(const ImportResult& entry) {
+    return entry.sourceFormat.compare(QLatin1String("osmx"), Qt::CaseInsensitive) == 0;
+}
+
+// Local time of the import; tells apart two imports of the same file.
+QString importTime(const ImportResult& entry) {
+    const QDateTime time = QDateTime::fromString(entry.importedAt, Qt::ISODateWithMs);
+    return time.isValid() ? time.toLocalTime().toString(QStringLiteral("yyyy-MM-dd HH:mm"))
+                          : QStringLiteral("时间未知");
+}
+
+// Size of the local copy, not of the source file: an OSMX dataset is a
+// directory, a standard OSM dataset one SQLite file.
+qint64 localSize(const ImportResult& entry) {
+    if (!isOsmx(entry)) return QFileInfo(entry.cachePath).size();
+    qint64 total = 0;
+    for (const auto& file : QDir(entry.cachePath).entryInfoList(QDir::Files)) total += file.size();
+    return total;
+}
+
+// Worker thread. Returns an error text, empty on success.
+QString removeLocalCopy(const QString& directory, const ImportResult& entry) {
+    if (isOsmx(entry)) {
+        QString error;
+        return data::OsmxCache::remove(directory, entry.datasetId, &error) ? QString() : error;
+    }
+    try {
+        data::removeImportedDataset(directory, entry.cachePath);
+    } catch (const std::exception& error) {
+        return QString::fromUtf8(error.what());
+    }
+    return {};
+}
+
 } // namespace
 
 ImportPage::ImportPage(ui::Theme& theme, QWidget* parent, const QString& cacheDirectory)
@@ -93,6 +129,7 @@ ImportPage::ImportPage(ui::Theme& theme, QWidget* parent, const QString& cacheDi
     connect(startButton_, &QPushButton::clicked, this, &ImportPage::startImport);
     connect(cancelButton_, &QPushButton::clicked, this, &ImportPage::cancelImport);
     connect(openButton_, &QPushButton::clicked, this, &ImportPage::openSelectedDataset);
+    connect(removeButton_, &QPushButton::clicked, this, &ImportPage::requestRemoveSelectedDataset);
     connect(datasetList_, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem*) {
         openSelectedDataset();
     });
@@ -239,7 +276,16 @@ void ImportPage::buildUi() {
     openButton_->setAccessibleName(QStringLiteral("重新加载选中的本地 OSMX 数据集"));
     openButton_->setEnabled(false);
     openButton_->setToolTip(QStringLiteral("请选择一个已导入的 OSMX 数据集"));
-    datasetLayout->addWidget(openButton_);
+    removeButton_ = ui::button(QStringLiteral("删除所选数据集"));
+    removeButton_->setObjectName("removeDatasetButton");
+    removeButton_->setAccessibleName(QStringLiteral("从本机删除选中的数据集"));
+    removeButton_->setProperty("variant", "danger");
+    removeButton_->setEnabled(false);
+    auto* datasetActions = new QHBoxLayout;
+    datasetActions->setSpacing(8);
+    datasetActions->addWidget(openButton_, 1);
+    datasetActions->addWidget(removeButton_);
+    datasetLayout->addLayout(datasetActions);
     detailsTabs_->addTab(datasetTab, "本地数据集");
     logView_ = new QPlainTextEdit;
     logView_->setObjectName("importLog");
@@ -270,7 +316,7 @@ void ImportPage::buildUi() {
 }
 
 void ImportPage::selectFile(const QString& path) {
-    if (importing_) return;
+    if (importing_ || removing_) return;
     const QFileInfo info(path);
     if (!info.exists() || !info.isFile() || !info.isReadable()) {
         fileInfo_->setText(QStringLiteral("无法读取所选文件，请检查路径与文件权限后重新选择。"));
@@ -304,7 +350,7 @@ void ImportPage::selectFile(const QString& path) {
 }
 
 void ImportPage::startImport() {
-    if (importing_) return;
+    if (importing_ || removing_) return;
     if (selectedPath_.isEmpty()) {
         appendLog(QStringLiteral("尚未选择文件，无法开始导入。"));
         QMessageBox::information(this, QStringLiteral("尚未选择文件"),
@@ -331,7 +377,7 @@ void ImportPage::startImport() {
 }
 
 void ImportPage::openSelectedDataset() {
-    if (importing_) return;
+    if (importing_ || removing_) return;
     const int row = datasetList_->currentRow();
     if (row < 0 || row >= datasets_.size()) {
         appendLog(QStringLiteral("尚未选择本地数据集，无法加载。"));
@@ -350,6 +396,70 @@ void ImportPage::openSelectedDataset() {
     // The loader ignores the path and reads <cachePath>/data.osmx itself; passing
     // the dataset directory keeps the call site unambiguous.
     startTask(std::move(loader), entry.cachePath, QStringLiteral("读取本地数据集…"));
+}
+
+void ImportPage::requestRemoveSelectedDataset() {
+    const int row = datasetList_->currentRow();
+    if (importing_ || removing_ || row < 0 || row >= datasets_.size()) return;
+    const ImportResult entry = datasets_.at(row);
+    const DatasetUsage usage = usage_ ? usage_(entry) : DatasetUsage{};
+    if (!usage.blocked.isEmpty()) {
+        appendLog(QStringLiteral("未删除 %1：%2").arg(entry.fileName, usage.blocked));
+        auto* box = new QMessageBox(QMessageBox::Information, QStringLiteral("暂时不能删除"), usage.blocked,
+                                    QMessageBox::Ok, this);
+        box->setObjectName("datasetRemoveBlocked");
+        box->button(QMessageBox::Ok)->setText(QStringLiteral("知道了"));
+        box->setAttribute(Qt::WA_DeleteOnClose);
+        box->open();
+        return;
+    }
+    QStringList details{QStringLiteral("将删除保存在本机的数据（%1）和它的地图缓存，不能撤销。").arg(formatSize(localSize(entry)))};
+    if (usage.inUse) details.append(QStringLiteral("地图页正在使用这份数据，删除后地图、起终点和路线会清空。"));
+    details.append(!entry.filePath.isEmpty() && QFileInfo::exists(entry.filePath)
+                       ? QStringLiteral("原始文件不会删除，之后可以重新导入：%1").arg(QDir::toNativeSeparators(entry.filePath))
+                       : QStringLiteral("注意：没有找到当初导入的原始文件，删除后需要重新取得该文件才能再次导入。"));
+    details.append(QStringLiteral("收藏和路线历史会保留。"));
+    auto* box = new QMessageBox(QMessageBox::Warning, QStringLiteral("删除本地数据集"),
+                                QStringLiteral("删除“%1”（%2 导入）？").arg(entry.fileName, importTime(entry)),
+                                QMessageBox::Cancel, this);
+    box->setObjectName("datasetRemoveConfirm");
+    box->setTextFormat(Qt::PlainText);
+    box->setInformativeText(details.join(QLatin1Char('\n')));
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->setDefaultButton(QMessageBox::Cancel);
+    box->button(QMessageBox::Cancel)->setText(QStringLiteral("取消"));
+    auto* confirm = box->addButton(QStringLiteral("删除"), QMessageBox::DestructiveRole);
+    connect(confirm, &QPushButton::clicked, this, [this, entry] { removeDataset(entry); });
+    box->open();
+}
+
+void ImportPage::removeDataset(const ImportResult& dataset) {
+    if (importing_ || removing_) return;
+    removing_ = true;
+    setBusy(false);
+    appendLog(QStringLiteral("正在删除本地数据集 %1（%2）").arg(dataset.fileName, dataset.datasetId));
+    emit datasetRemoving(dataset);
+    auto* watcher = new QFutureWatcher<QString>(this);
+    connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher, dataset] {
+        const QString error = watcher->result();
+        watcher->deleteLater();
+        removing_ = false;
+        setBusy(false);
+        if (error.isEmpty()) {
+            data::OsmxStore::shared().remove(dataset.datasetId);
+            appendLog(QStringLiteral("已删除本地数据集 %1").arg(dataset.fileName));
+            resetResultView();
+            stageLabel_->setText(QStringLiteral("已删除本地数据集：%1").arg(dataset.fileName));
+        } else {
+            appendLog(QStringLiteral("删除 %1 失败：%2").arg(dataset.fileName, error));
+            stageLabel_->setText(QStringLiteral("删除失败：%1").arg(error));
+        }
+        refreshCatalog();
+        emit datasetRemoved(dataset, error);
+    });
+    watcher->setFuture(QtConcurrent::run([directory = cacheDirectory_, dataset] {
+        return removeLocalCopy(directory, dataset);
+    }));
 }
 
 void ImportPage::startTask(std::unique_ptr<ImportParser> parser, const QString& filePath,
@@ -472,7 +582,7 @@ void ImportPage::showSummary(const ImportResult& result) {
 }
 
 void ImportPage::chooseFile() {
-    if (importing_) return;
+    if (importing_ || removing_) return;
     const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("选择 OpenStreetMap 数据文件"),
                                                      QDir::homePath(), ImportFactory::fileDialogFilter());
     if (path.isEmpty()) return;
@@ -511,11 +621,13 @@ void ImportPage::appendLog(const QString& message) {
 }
 
 void ImportPage::setBusy(bool busy) {
-    chooseButton_->setEnabled(!busy);
+    chooseButton_->setEnabled(!busy && !removing_);
     cancelButton_->setEnabled(busy);
-    startButton_->setEnabled(!busy && ImportFactory::supports(selectedPath_));
-    datasetList_->setEnabled(!busy);
-    if (busy) {
+    startButton_->setEnabled(!busy && !removing_ && ImportFactory::supports(selectedPath_));
+    datasetList_->setEnabled(!busy && !removing_);
+    if (removing_) {
+        startButton_->setToolTip(QStringLiteral("正在删除数据集"));
+    } else if (busy) {
         startButton_->setToolTip(QStringLiteral("导入进行中"));
     } else if (selectedPath_.isEmpty()) {
         startButton_->setToolTip(QStringLiteral("请先选择文件"));
@@ -529,7 +641,12 @@ void ImportPage::updateOpenButtonState() {
     if (openButton_ == nullptr || datasetList_ == nullptr) return;
     const int row = datasetList_->currentRow();
     const bool hasRow = row >= 0 && row < datasets_.size();
-    const bool canOpen = !importing_ && hasRow && ImportFactory::canReopenCachedDataset(datasets_.at(row));
+    removeButton_->setEnabled(!importing_ && !removing_ && hasRow);
+    removeButton_->setToolTip(importing_   ? QStringLiteral("导入进行中")
+                              : removing_  ? QStringLiteral("正在删除数据集")
+                              : !hasRow    ? QStringLiteral("请先在列表中选择一个数据集")
+                                           : QStringLiteral("从本机删除所选数据集，原始文件不受影响"));
+    const bool canOpen = !importing_ && !removing_ && hasRow && ImportFactory::canReopenCachedDataset(datasets_.at(row));
     openButton_->setEnabled(canOpen);
     if (importing_) {
         openButton_->setToolTip(QStringLiteral("导入进行中"));
@@ -559,13 +676,14 @@ void ImportPage::refreshCatalog() {
                                            : r.sourceFormat;
                 const bool osmx = r.sourceFormat.compare(QLatin1String("osmx"), Qt::CaseInsensitive) == 0;
                 auto* item = new QListWidgetItem(
-                    (osmx ? QStringLiteral("%1 · %2\n节点 %3 / 道路 %4 / 关系 %5 · %6")
-                          : QStringLiteral("%1 · %2\nPOI %3 / 道路 %4 / 面 %5 · %6"))
+                    (osmx ? QStringLiteral("%1 · %2 · %7 导入\n节点 %3 / 道路 %4 / 关系 %5 · %6")
+                          : QStringLiteral("%1 · %2 · %7 导入\nPOI %3 / 道路 %4 / 面 %5 · %6"))
                         .arg(r.fileName, format, formatCount(osmx ? r.stats.nodes : r.stats.pois),
                              formatCount(osmx ? r.stats.ways : r.stats.roads),
                              formatCount(osmx ? r.stats.relations : r.stats.areas),
                              r.warnings.isEmpty() ? QStringLiteral("已保存")
-                                                  : QStringLiteral("已保存，含数据警告")),
+                                                  : QStringLiteral("已保存，含数据警告"),
+                             importTime(r)),
                     datasetList_);
                 item->setToolTip(r.cachePath + '\n' + r.importedAt + '\n' + r.warnings.join('\n'));
                 if (r.stats.directedEdges > 0) {

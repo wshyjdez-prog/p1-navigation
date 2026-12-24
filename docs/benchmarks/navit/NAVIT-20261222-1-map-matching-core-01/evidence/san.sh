@@ -1,0 +1,2 @@
+T=/tmp/claude-1000/s/726957001144/scratchpad; R=/home/abt/navigation/src/algorithms
+for s in address,undefined thread; do (g++ -std=c++17 -O1 -g -fsanitize=$s -fno-sanitize-recover=all -Wall -Wextra -I$R -I$R/tests $R/tests/HmmTests.cpp $R/model/Validation.cpp $R/external/g5/HmmMatcher.cpp -o $T/hmm-$s -pthread 2>&1 | grep -E "error|warning: " | head; timeout 100 setarch -R $T/hmm-$s > $T/logs/san-$s.log 2>&1; echo "$s rc=$? $(tail -3 $T/logs/san-$s.log)") & done; wait

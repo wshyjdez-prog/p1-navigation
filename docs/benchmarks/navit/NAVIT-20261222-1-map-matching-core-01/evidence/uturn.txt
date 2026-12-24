@@ -1,0 +1,18 @@
+b2 before the direction fix of the route bonus:
+local default  turns 80  seconds until reversed: median 2 p90 7 max 10 | wrong direction 13.7% | wrong road 0.91%
+local urban    turns 80  seconds until reversed: median 1 p90 6 max 11 | wrong direction 19.9% | wrong road 8.59%
+fmm   default  turns 80  seconds until reversed: median 2 p90 7 max 10 | wrong direction 13.7% | wrong road 1.55%
+fmm   urban    turns 80  seconds until reversed: median 1 p90 6 max 11 | wrong direction 19.9% | wrong road 11.88%
+b1    default  turns 80  seconds until reversed: median 5 p90 7 max 8 | wrong direction 20.1% | wrong road 0.64%
+b1    urban    turns 80  seconds until reversed: median 5 p90 7 max 8 | wrong direction 21.9% | wrong road 5.58%
+b2    default  turns 80  seconds until reversed: median 11 p90 28 max 28 | wrong direction 58.5% | wrong road 0.55%
+b2    urban    turns 80  seconds until reversed: median 12 p90 28 max 28 | wrong direction 66.3% | wrong road 5.58%
+final:
+local default  turns 80  seconds until reversed: median 2 p90 7 max 10 | wrong direction 13.7% | wrong road 0.91%
+local urban    turns 80  seconds until reversed: median 1 p90 6 max 11 | wrong direction 19.9% | wrong road 8.59%
+fmm   default  turns 80  seconds until reversed: median 2 p90 7 max 10 | wrong direction 13.7% | wrong road 1.55%
+fmm   urban    turns 80  seconds until reversed: median 1 p90 6 max 11 | wrong direction 19.9% | wrong road 11.88%
+b1    default  turns 80  seconds until reversed: median 5 p90 7 max 8 | wrong direction 20.1% | wrong road 0.64%
+b1    urban    turns 80  seconds until reversed: median 5 p90 7 max 8 | wrong direction 21.9% | wrong road 5.58%
+b2    default  turns 80  seconds until reversed: median 4 p90 5 max 7 | wrong direction 15.9% | wrong road 0.59%
+b2    urban    turns 80  seconds until reversed: median 3 p90 6 max 8 | wrong direction 16.8% | wrong road 4.02%

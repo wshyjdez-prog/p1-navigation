@@ -1,5 +1,7 @@
 # FMM/HMM 与 Qt MapMatcher 接入
 
+> 2026-12-22 起，连续导航默认使用 G5 组的 HMM（`external/g5/`，`DEC-20261222-1-map-matching-core-01`）。本文的 FMM 说明适用于批量匹配，以及在选项中指定了其他 FMM 程序的连续导航。
+
 ## 第三次作业连续导航
 
 先在算法工作台加载 OSM 或 OSMX 道路并计算路线，再从“轨迹”页启动模拟 GPS 回放。回放用 `FixedTrackLoader` 的 WGS84 CSV/JSON 格式，含样本时间戳和 `dataVersion`。实际定位模块可在工作流所属线程传入已有 `LocationSource`，也可提交 `PositionSample`。与批量 CSV 一致，外部程序可用 `P1_FMM_EXECUTABLE` 和 `P1_UBODT_EXECUTABLE` 指定；应用（地图页导航、算法页）另按程序旁 `../libexec`、构建时 CMake 变量 `P1_FMM_BACKEND_DIR`（2026-12-02，1 号）与 `PATH` 查找。`P1_FMM_EXECUTABLE` 作为 CMake 变量时会同时启用官方样例测试并要求样例路径，只为让应用找到程序时请用 `P1_FMM_BACKEND_DIR`。连续导航的 UBODT 阈值为 300 m（`LiveNavigationOptions::ubodtDeltaM`，2026-12-03）：`fmm` 每个定位点都重新加载 UBODT，2000 m 在新加坡稠密路网上单点 11 s；批量 CSV 匹配仍为 2000 m。

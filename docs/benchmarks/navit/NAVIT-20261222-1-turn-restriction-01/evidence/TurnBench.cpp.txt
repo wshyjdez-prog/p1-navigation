@@ -1,0 +1,58 @@
+// usage: localbench <cache.sqlite> <lat> <lon> <radiusKm> <out.json>
+// Times the local road model and exports the same snapshot plus its routes.
+#include "algorithms/roadmodel/RoadModel.h"
+#include "app/NavigationWorkflow.h"
+#include "contracts/ImportedDataset.h"
+#include "data/osmx/OsmxDataset.h"
+#include <QCoreApplication>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <random>
+#include <set>
+#include "app/TurnRestrictions.h"
+using namespace p1; namespace rm = algorithms::roadmodel;
+static std::set<std::pair<uint64_t,uint64_t>> gBans; static std::set<uint64_t> gGates;
+using Clock = std::chrono::steady_clock;
+static double ms(Clock::time_point a){return std::chrono::duration<double,std::milli>(Clock::now()-a).count();}
+static double rss(const char*k){QFile f("/proc/self/status");f.open(QIODevice::ReadOnly);for(auto&l:f.readAll().split('\n'))if(l.startsWith(k))return l.mid(int(qstrlen(k))).trimmed().split(' ').first().toDouble()/1024;return -1;}
+static void st(const char*n,std::vector<double>v){std::sort(v.begin(),v.end());size_t c=v.size();double med=c%2?v[c/2]:(v[c/2-1]+v[c/2])/2;printf("%s med %.3f p95 %.3f n %zu\n",n,med,v[std::min(c-1,size_t(std::ceil(.95*c))-1)],c);}
+int main(int argc,char**argv){
+ QCoreApplication app(argc,argv);
+ const double lat=atof(argv[2]),lon=atof(argv[3]),r=atof(argv[4]);
+ const double dy=r*1000/111195.08,dx=dy/std::cos(lat*M_PI/180);
+ auto t0=Clock::now();auto ds=data::ImportedDataset(argv[1]).roads({lat-dy,lon-dx,lat+dy,lon+dx,true});
+ printf("load %.1f ms nodes %u ways %u edges %lld\n",ms(t0),ds->nodeCount(),ds->wayCount(),(long long)ds->edges().size());
+ std::vector<double> b;std::shared_ptr<const app::RoadNetwork> net;double before=rss("VmRSS:");
+ for(int i=0;i<6;++i){net.reset();auto t=Clock::now();net=app::NavigationWorkflow::buildNetwork(ds,{},1000000,2000000);if(i)b.push_back(ms(t));else printf("build rss delta %.1f MiB\n",rss("VmRSS:")-before);}
+ st("build ms",b);
+ QJsonObject root;QJsonArray nodes,ways,edges;
+ for(quint32 i=0;i<ds->nodeCount();++i){auto&n=ds->nodeAt(i);nodes.append(QJsonArray{double(n.id),n.lat,n.lon});}
+ for(quint32 w=0;w<ds->wayCount();++w){QJsonObject tags;QString hw,nm;for(auto&t:ds->wayTags(w)){auto k=ds->stringAt(t.key),v=ds->stringAt(t.value);tags[k]=v;if(k=="highway")hw=v;if(k=="name")nm=v;}
+  QJsonArray nds;const auto&W=ds->wayAt(w);for(quint32 k=0;k<W.refCount;++k)nds.append(double(ds->nodeAt(ds->wayNodePool()[int(W.refFirst+k)]).id));
+  QJsonObject o{{"id",double(ds->wayAt(w).id)},{"highway",hw},{"tags",tags},{"nds",nds}};if(!nm.isEmpty())o["name"]=nm;ways.append(o);}
+ for(auto&e:net->graph().edges){auto&x=ds->edgeAt(quint32(e.id.value-1));edges.append(QJsonArray{double(e.id.value),double(ds->nodeAt(x.from).id),double(ds->nodeAt(x.to).id),double(ds->wayAt(x.way).id),e.length_m,app::carAllowed(*ds,x.way)?1:0});}
+ QJsonObject routes;
+ { auto rules=app::drivingRules(*ds,[&](quint32 w){return app::carAllowed(*ds,w);}); printf("bans %zu relations %d blocked nodes %zu\n",rules.bans.size(),rules.appliedRelations,rules.blockedNodes.size());
+   std::set<std::pair<uint64_t,uint64_t>> B; for(auto&b:rules.bans)B.insert({b.from.value,b.to.value}); std::set<uint64_t> G; for(auto v:rules.blockedNodes)G.insert(v+1); gBans=B; gGates=G; }
+ for(bool drv:{false,true}){auto p=drv?rm::Profile::Driving:rm::Profile::General;const char*nm=drv?"driving":"general";
+  std::mt19937 rng(20261222);std::uniform_real_distribution<double>u(-.8,.8);std::vector<double>q,s;QJsonArray out;int ok=0,un=0,sf=0,viol=0,gate=0,ut=0,rep=0,noted=0;double sum=0;
+  for(int i=0;i<200;++i){double a=lat+u(rng)*dy,ao=lon+u(rng)*dx,c=lat+u(rng)*dy,co=lon+u(rng)*dx;
+   auto t=Clock::now();auto sa=net->model->snap({a,ao},p,true,500),sb=net->model->snap({c,co},p,false,500);s.push_back(ms(t));
+   if(!sa||!sb){++sf;continue;}
+   t=Clock::now();auto path=net->model->route(*sa,*sb,p);q.push_back(ms(t));
+   if(path.status==algorithms::RouteStatus::Success){sum+=path.total_cost_m;noted+=!path.message.empty();bool v=false,g=false,u=false;std::set<uint64_t> seen;bool rp=false;for(size_t k=0;k<path.nodes.size();++k)rp|=!seen.insert(path.nodes[k].value).second;
+    for(size_t k=1;k<path.edges.size();++k){v|=gBans.count({path.edges[k-1].value,path.edges[k].value})>0;g|=gGates.count(path.nodes[k].value)>0;u|=path.nodes[k-1]==path.nodes[k+1];}viol+=v;gate+=g;ut+=u;rep+=rp;}
+   QJsonArray seq;for(auto&e:path.edges)seq.append(double(e.value));
+   path.status==algorithms::RouteStatus::Success?++ok:++un;
+   out.append(QJsonObject{{"from",double(ds->nodeAt(*sa).id)},{"to",double(ds->nodeAt(*sb).id)},{"ok",path.status==algorithms::RouteStatus::Success},{"cost",path.total_cost_m},{"edges",seq},{"pt",QJsonArray{a,ao}}});}
+  printf("%s ok %d unreachable %d snapfail %d edges %zu\n",nm,ok,un,sf,net->model->edge_count(p));st("  snap2 ms",s);st("  route ms",q);printf("  sum km %.3f violating %d through gate %d (noted %d) with U-turn %d revisiting a node %d\n",sum/1000,viol,gate,noted,ut,rep);routes[nm]=out;}
+ if(argc<6||QString(argv[5])=="-")return 0;
+ printf("peak rss %.1f MiB\n",rss("VmHWM:"));
+ root["nodes"]=nodes;root["ways"]=ways;root["edges"]=edges;root["routes"]=routes;root["center"]=QJsonArray{lat,lon,r};
+ QFile f(argv[5]);f.open(QIODevice::WriteOnly);f.write(QJsonDocument(root).toJson(QJsonDocument::Compact));return 0;}

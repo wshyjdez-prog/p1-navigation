@@ -67,4 +67,9 @@ QString defaultImportCacheDirectory();
 // Caches written by the previous raw-OSM importer (schema 1) are not listed;
 // the source file has to be imported again.
 QVector<app::ImportResult> listImportedDatasets(const QString& directory);
+// Deletes one *.sqlite cache that lies directly in `directory`, plus SQLite
+// side files. The source file is not touched. Paths outside the directory,
+// other files and I/O errors throw std::runtime_error. Readers that already
+// have the cache open finish on their own handle (POSIX unlink). Call off UI.
+void removeImportedDataset(const QString& directory, const QString& cachePath);
 }

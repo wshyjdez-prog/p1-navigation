@@ -36,6 +36,36 @@ struct WorkResult {
     std::optional<RouteProgress> progress;
     std::optional<RouteSnapState> snap;
 };
+
+FmmResult matchHmm(const g5::HmmModel& model, const g5::RoutePrior* route, FmmResult result,
+                   const std::vector<FmmPoint>& points, const std::vector<std::optional<double>>& accuracy,
+                   const std::vector<std::optional<std::int64_t>>& times, const FmmAdaptiveError& limits,
+                   const FmmCancellation& cancel) {
+    QElapsedTimer clock;
+    clock.start();
+    std::vector<g5::HmmFix> fixes;
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        const bool known = accuracy[i] && std::isfinite(*accuracy[i]) && *accuracy[i] > 0;
+        fixes.push_back({{points[i].x, points[i].y},
+                         known ? std::clamp(*accuracy[i], limits.minM, limits.maxM) : limits.fallbackM, times[i]});
+    }
+    const auto matched = model.match(fixes, {}, route, cancel.get());
+    result.elapsedMs = clock.nsecsElapsed() / 1e6;
+    if (cancel->load()) { result.status = FmmStatus::Cancelled; return result; }
+    // Only the newest fix is reported, so it must have a road nearby.
+    if (matched.empty() || matched.back().fix + 1 != fixes.size()) {
+        result.status = FmmStatus::NoMatch;
+        result.message = QStringLiteral("附近没有可匹配的道路");
+        return result;
+    }
+    for (const auto& m : matched) {
+        result.projectedPoints.push_back({m.position.x_m, m.position.y_m});
+        result.p0ObservationEdges.push_back(m.edge);
+        result.errors.push_back(m.distanceM);
+    }
+    result.status = FmmStatus::Matched;
+    return result;
+}
 } // namespace
 
 FmmWindowParameters adaptiveWindowParameters(const FmmAdaptiveError& a,
@@ -100,11 +130,17 @@ void FmmMapMatcher::resetWindow() {
     pending_.clear();
     window_.clear();
     accuracy_.clear();
+    times_.clear();
     routeId_.reset();
     lastSeq_.reset();
     lastDetails_.reset();
     snapState_ = {};
     // requestId remains monotonic across sessions to exclude late results.
+}
+
+void FmmMapMatcher::setHmm(std::shared_ptr<const g5::HmmModel> model) {
+    if (QThread::currentThread() != thread()) return;
+    hmm_ = std::move(model);
 }
 
 void FmmMapMatcher::setReferenceRoute(
@@ -114,6 +150,8 @@ void FmmMapMatcher::setReferenceRoute(
     referenceId_ = std::move(routeId);
     referenceGeometry_ = std::move(geometry);
     referenceIndex_ = referenceGeometry_ ? buildRouteProgressIndex(*referenceGeometry_) : nullptr;
+    hmmRoute_ = hmm_ && referenceGeometry_
+        ? std::make_shared<const g5::RoutePrior>(hmm_->routePrior(*referenceGeometry_)) : nullptr;
     snapState_ = {};
 }
 
@@ -122,7 +160,8 @@ std::uint64_t FmmMapMatcher::requestMatch(const contracts::MapMatchRequest& requ
 }
 
 std::uint64_t FmmMapMatcher::requestMatch(const contracts::MapMatchRequest& request,
-                                          std::optional<double> horizontalAccuracyM) {
+                                          std::optional<double> horizontalAccuracyM,
+                                          std::optional<std::int64_t> timestampMs) {
     if (QThread::currentThread() != thread() || request.requestId == 0 ||
         request.requestId <= latestId_ || (lastSeq_ && request.locationSeq <= *lastSeq_) ||
         !validWgs84(request.position) || windowSize_ < 2 || windowSize_ > 256 ||
@@ -131,11 +170,16 @@ std::uint64_t FmmMapMatcher::requestMatch(const contracts::MapMatchRequest& requ
     pending_.clear();
     latestId_ = request.requestId;
     lastSeq_ = request.locationSeq;
-    if (request.routeId != routeId_) { window_.clear(); accuracy_.clear(); }
+    if (request.routeId != routeId_) { window_.clear(); accuracy_.clear(); times_.clear(); }
     routeId_ = request.routeId;
     window_.push_back(request.position); // duplicate coordinates retained, seq is order
     accuracy_.push_back(horizontalAccuracyM);
-    if (window_.size() > windowSize_) { window_.erase(window_.begin()); accuracy_.erase(accuracy_.begin()); }
+    times_.push_back(timestampMs);
+    if (window_.size() > windowSize_) {
+        window_.erase(window_.begin());
+        accuracy_.erase(accuracy_.begin());
+        times_.erase(times_.begin());
+    }
     const auto flag = std::make_shared<std::atomic_bool>(false);
     pending_[request.requestId] = flag;
     if (window_.size() < 2) {
@@ -160,6 +204,9 @@ std::uint64_t FmmMapMatcher::requestMatch(const contracts::MapMatchRequest& requ
     const auto positions = window_; // immutable copies, no capture of `this` in worker
     const auto reference = request.routeId == referenceId_ ? referenceIndex_ : nullptr;
     const auto snapState = routeSnap_ ? std::optional<RouteSnapState>(snapState_) : std::nullopt;
+    const auto hmm = hmm_;
+    const auto hmmRoute = request.routeId == referenceId_ ? hmmRoute_ : nullptr;
+    const auto limits = adaptive_.value_or(FmmAdaptiveError{});
     const auto window = adaptive_ ? adaptiveWindowParameters(*adaptive_, accuracy_) : FmmWindowParameters{};
     auto* watcher = new QFutureWatcher<WorkResult>(this);
     connect(watcher, &QFutureWatcher<WorkResult>::finished, this,
@@ -168,7 +215,8 @@ std::uint64_t FmmMapMatcher::requestMatch(const contracts::MapMatchRequest& requ
         watcher->deleteLater();
         deliver(request, std::move(work.batch), work.matched, work.progress, work.snap, flag);
     });
-    watcher->setFuture(QtConcurrent::run([config, transform, positions, reference, flag, audit, snapState, window, request] {
+    watcher->setFuture(QtConcurrent::run([config, transform, positions, reference, flag, audit, snapState, window, request,
+                                         hmm, hmmRoute, limits, accuracy = accuracy_, times = times_] {
         WorkResult work;
         work.batch.datasetId = config->datasetId;
         work.batch.dataVersion = config->networkVersion;
@@ -186,6 +234,9 @@ std::uint64_t FmmMapMatcher::requestMatch(const contracts::MapMatchRequest& requ
                 }
                 points.push_back(*point);
             }
+            if (hmm)
+                work.batch = matchHmm(*hmm, hmmRoute.get(), std::move(work.batch), points, accuracy, times, limits, flag);
+            else
 #ifdef Q_OS_LINUX
             if (const auto* resident = std::get_deleter<ResidentConfigOwner>(config))
                 work.batch = runFmmResident(*config, points, flag, audit, window, *resident->session);

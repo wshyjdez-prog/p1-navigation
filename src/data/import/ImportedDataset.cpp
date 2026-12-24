@@ -3,6 +3,8 @@
 #include "Sqlite.h"
 #include "data/osmx/OsmxTypes.h"
 #include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -98,5 +100,16 @@ QVector<app::ImportResult> listImportedDatasets(const QString& directory) {
         result.append(ImportedDataset(file.absoluteFilePath()).summary());
     }
     return result;
+}
+void removeImportedDataset(const QString& directory, const QString& cachePath) {
+    const QFileInfo file(cachePath);
+    const QString root = QFileInfo(directory).canonicalFilePath();
+    if (root.isEmpty() || file.dir().canonicalPath() != root || file.suffix() != QLatin1String("sqlite"))
+        throw std::runtime_error("只能删除本地导入目录中的数据集");
+    if (!file.isFile()) throw std::runtime_error("数据集文件不存在，可能已被删除");
+    const QString path = file.absoluteFilePath();
+    QFile cache(path);
+    if (!cache.remove()) throw std::runtime_error(("无法删除数据集文件：" + cache.errorString()).toStdString());
+    for (const char* suffix : {"-wal", "-shm", "-journal"}) QFile::remove(path + QLatin1String(suffix));
 }
 }

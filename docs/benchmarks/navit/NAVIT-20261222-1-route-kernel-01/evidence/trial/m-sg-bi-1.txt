@@ -1,0 +1,2 @@
+load 457.5 ms, build 163.3 ms, nodes 185847 edges 325349 car 137764
+MODEL prepared 1 by 双向 A* | A* med 1.756 p95 66.774 | kernel med 1.366 p95 44.472 ms | prep 814 ms, kept 106.9 MiB, peak extra 143.0 MiB, after queries 148.9 MiB | ok 165 by-kernel 164 noted 1 | status-diff 0 length-diff 0 same-path 165 violating 0

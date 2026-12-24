@@ -1,0 +1,9 @@
+load 162.4 ms, build 91.6 ms, nodes 155223 edges 273172 car 171499
+[general, same rules] graph n=155223 m=273172 queries 168 local ok 164
+  LOCAL       query med 1.578 p95 6.023 ms
+  CH arcs 537218 shortcuts 264046
+  X-CH        query med 0.084 p95 0.141 ms | prep 857.9 ms mem 21.8 MiB | expanded med 208 | reach-diff 0 local-relaxed 0 longer 0 shorter 0 maxrel 0.00e+00 bad 0 err 0
+[driving, X without junction rules] graph n=155223 m=171499 queries 160 local ok 158
+  LOCAL       query med 1.495 p95 7.558 ms
+  CH arcs 333145 shortcuts 161646
+  X-CH        query med 0.070 p95 0.118 ms | prep 473.8 ms mem 14.5 MiB | expanded med 183 | reach-diff 0 local-relaxed 0 longer 0 shorter 8 maxrel 7.09e-02 bad 0 err 0 | banned-turn 0 gate 8 uturn 0

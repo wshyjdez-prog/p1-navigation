@@ -1,0 +1,10 @@
+2026-12-23，tools/building-heights/build_heights.py 输出。留出整块 1 km 网格做 5 折验证。
+mae、median：绝对误差的平均值与中位数（米）；good：误差在一层（3.2 米）或 25% 以内的比例（%）。
+wuhan: estimate, held-out blocks: {'n': 11552, 'mae': 10.6, 'median': 4.8, 'good': 50.1}
+wuhan: estimate, where 3D-GloBFP exists: {'n': 8140, 'mae': 9.4, 'median': 4.4, 'good': 51.7}
+wuhan: 3D-GloBFP unchanged: {'n': 8140, 'mae': 11.2, 'median': 5.6, 'good': 37.9}
+wuhan: 64729 buildings, 11832 from tags, 49153 estimated, 3744 wrong tags replaced
+singapore: estimate, held-out blocks: {'n': 51051, 'mae': 6.3, 'median': 2.4, 'good': 67.1}
+singapore: estimate, where 3D-GloBFP exists: {'n': 29463, 'mae': 7.6, 'median': 3.2, 'good': 62.9}
+singapore: 3D-GloBFP unchanged: {'n': 29463, 'mae': 19.5, 'median': 16.4, 'good': 19.3}
+singapore: 197216 buildings, 60133 from tags, 137083 estimated, 0 wrong tags replaced

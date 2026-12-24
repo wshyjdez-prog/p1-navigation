@@ -57,6 +57,13 @@ QVector<QString> OsmxStore::datasetIds() const {
     return order_;
 }
 
+void OsmxStore::remove(const QString& datasetId) {
+    QMutexLocker locker(&mutex_);
+    datasets_.remove(datasetId);
+    order_.removeAll(datasetId);
+    if (activeId_ == datasetId) activeId_.clear();
+}
+
 void OsmxStore::clear() {
     QMutexLocker locker(&mutex_);
     datasets_.clear();

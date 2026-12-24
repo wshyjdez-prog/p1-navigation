@@ -1,3 +1,4 @@
+#include "progress/RouteDeparture.h"
 #include "progress/SegmentProjection.h"
 #include "NavigationWorkflow.h"
 #include "NavigationRuntime.h"
@@ -34,6 +35,7 @@ constexpr double maxFixDisplacementM = 40.0;
 struct PreparedNavigation {
     MatchingNetwork matching;
     QString residentExecutable;
+    std::shared_ptr<const algorithms::g5::HmmModel> hmm;
     std::shared_ptr<const GraphData> graph;
     navigation::TrackLoadResult replay;
     FmmStatus failure = FmmStatus::ExecutionFailed;
@@ -178,12 +180,13 @@ void describeEntry(ReplannedRoute& result, const GraphData& graph, const RoadNet
 // the candidate was rejected. Starting with the trigger edge anchors the new route on it.
 // A failed status (edge not in this graph, no path) falls back to planOnSnapshot.
 algorithms::RoutePath forwardPlan(const RoadNetwork& network, const GraphData& graph, RouteMode mode,
-                                  EdgeId current, QPointF target, const algorithms::Cancellation& token) {
+                                  EdgeId current, QPointF target, const algorithms::Cancellation& token,
+                                  RouteAlgorithm algorithm) {
     algorithms::RoutePath failed;
     const auto it = std::find_if(graph.edges.cbegin(), graph.edges.cend(),
                                  [current](const auto& edge) { return edge.id == current; });
     if (it == graph.edges.cend() || it->geometry.size() != 2 || it->to.value == 0) return failed;
-    auto path = planFromNode(network, graph, mode, quint32(it->to.value - 1), target, token);
+    auto path = planFromNode(network, graph, mode, quint32(it->to.value - 1), target, token, current, algorithm);
     if (path.status != algorithms::RouteStatus::Success) return path;
     if (path.edges.empty()) path.geometry.clear();  // already at the destination node
     path.nodes.insert(path.nodes.begin(), it->from);
@@ -209,15 +212,15 @@ bool validFix(const contracts::PositionSample& fix) {
 
 QString matchMessage(FmmStatus status) {
     switch (status) {
-    case FmmStatus::Matched: return QStringLiteral("FMM 匹配成功");
+    case FmmStatus::Matched: return QStringLiteral("地图匹配成功");
     case FmmStatus::WaitingForPoints: return QStringLiteral("等待更多定位点");
     case FmmStatus::NoMatch: return QStringLiteral("本窗口无匹配");
     case FmmStatus::InvalidInput: return QStringLiteral("无效定位或投影数据");
-    case FmmStatus::InvalidConfiguration: return QStringLiteral("路网或 UBODT 配置无效");
-    case FmmStatus::ExecutionFailed: return QStringLiteral("FMM 后端失败");
-    case FmmStatus::InvalidOutput: return QStringLiteral("FMM 输出无效");
+    case FmmStatus::InvalidConfiguration: return QStringLiteral("匹配路网配置无效");
+    case FmmStatus::ExecutionFailed: return QStringLiteral("地图匹配失败");
+    case FmmStatus::InvalidOutput: return QStringLiteral("地图匹配结果无效");
     case FmmStatus::Cancelled: return QStringLiteral("导航任务已取消");
-    case FmmStatus::TimedOut: return QStringLiteral("FMM 后台任务超时");
+    case FmmStatus::TimedOut: return QStringLiteral("地图匹配超时");
     }
     return {};
 }
@@ -234,7 +237,7 @@ struct NavigationWorkflow::Live {
         contracts::PositionSample fix;
         contracts::GeoCoordinate matched;
         EdgeId edge;
-        double distance;
+        bool off;
     };
     Context context() const { return {state.sessionId, fixEpoch, state.routeRevision}; }
     bool current(const Context& stamp) const { return state.active && !state.paused && context() == stamp; }
@@ -282,6 +285,7 @@ struct NavigationWorkflow::Live {
         preparationAttempts = 0;
         owner.state_.observations.clear();
         owner.state_.matched.clear();
+        owner.state_.liveTrail = true;
         if (input) bind(input);
         silence.start(options.fixGapMs);
         pump();
@@ -394,6 +398,8 @@ struct NavigationWorkflow::Live {
         pending.reset();
         state.match.reset();
         state.displayMatch.reset();
+        state.offRoute = state.wrongWay = false;
+        departure.reset();
         state.matchedEdge.reset();
         confirmed.reset();
         state.windowPoints = 0;
@@ -431,7 +437,7 @@ struct NavigationWorkflow::Live {
         matchFix = *std::exchange(pending, std::nullopt);
         matchContext = context();
         const contracts::MapMatchRequest request{++requestCount, matchFix.coordinate, matchFix.seq, state.routeId};
-        matchId = matcher->requestMatch(request, matchFix.horizontalAccuracyM);
+        matchId = matcher->requestMatch(request, matchFix.horizontalAccuracyM, matchFix.timestampMs);
         if (!matchId) {
             clearDeviation();
             state.matchStatus = FmmStatus::InvalidInput;
@@ -467,12 +473,17 @@ struct NavigationWorkflow::Live {
                         return result;
                     }
                 }
+                // Continuous matching runs in-process on the G5 HMM (DEC-20261222-1-map-matching-core-01).
+                // Options that name other FMM programs keep that back end for the session.
+                const auto usualProgram = [](const QString& path, const char* name) {
+                    const auto standard = NavigationWorkflow::matchingBackend(name);
+                    return path.isEmpty() || path == standard || (!standard.isEmpty() &&
+                        QFileInfo(path).canonicalFilePath() == QFileInfo(standard).canonicalFilePath());
+                };
+                const bool usual = usualProgram(config.fmmExecutable, "fmm");
+                const bool hmm = usual && usualProgram(config.ubodtExecutable, "ubodt_gen");
 #ifdef Q_OS_LINUX
-                // An explicitly different CLI remains a supported backend for this session.
-                const auto standard = NavigationWorkflow::matchingBackend("fmm");
-                if (config.fmmExecutable.isEmpty() || config.fmmExecutable == standard ||
-                    (!standard.isEmpty() && QFileInfo(config.fmmExecutable).canonicalFilePath() ==
-                                            QFileInfo(standard).canonicalFilePath())) {
+                if (usual && !hmm) {
                     const QDir binaries(QCoreApplication::applicationDirPath());
                     result.residentExecutable = binaries.filePath("p1-fmm-worker");
                     if (!QFileInfo(result.residentExecutable).isExecutable() ||
@@ -485,6 +496,16 @@ struct NavigationWorkflow::Live {
                 if (profile == RouteMode::Driving)
                     result.graph = std::make_shared<const GraphData>(NavigationWorkflow::drivingGraph(*snapshot, token));
                 else result.graph = std::shared_ptr<const GraphData>(snapshot, &snapshot->graph());
+                if (hmm) {
+                    QElapsedTimer clock;
+                    clock.start();
+                    result.hmm = algorithms::g5::HmmModel::build(*result.graph, token);
+                    result.matching.exportMs = clock.nsecsElapsed() / 1e6;
+                    auto& names = result.matching.config;
+                    names.datasetId = snapshot->roads->info().datasetId;
+                    names.networkVersion = names.ubodtNetworkVersion = version;
+                    return result;
+                }
                 result.matching = prepareMatchingNetwork(*snapshot, *result.graph, version, token,
                     config.fmmExecutable, config.ubodtExecutable, config.matchTimeoutMs, config.ubodtDeltaM);
             } catch (const MatchingNetworkError& e) {
@@ -495,7 +516,7 @@ struct NavigationWorkflow::Live {
             }
             return result;
         }));
-        notify("正在准备导航路网和 UBODT");
+        notify("正在准备匹配路网");
     }
 
     void prepared() {
@@ -543,12 +564,14 @@ struct NavigationWorkflow::Live {
         config.auditStarted = options.resourceAuditStarted;
         const auto generation = ++resourceCount;
         state.resourceGeneration = generation;
-        postPublishVerified = false;
+        postPublishVerified = bool(result.hmm);  // no files to verify
         successfulSpan = false;
         firstMatch.invalidate();
         matcher = std::make_unique<algorithms::FmmMapMatcher>(
             std::move(config), std::move(transform), options.windowSize, &owner, std::move(result.residentExecutable));
+        if (result.hmm) matcher->setHmm(std::move(result.hmm));
         matcher->setReferenceRoute(state.routeId, owner.state_.routeGeometry);
+        departure.setRoute(matcher->referenceRoute(), owner.state_.routeGeometry);
         matcher->setAdaptiveError(algorithms::FmmAdaptiveError{});
         matcher->setRouteSnap(true);
         connect(matcher.get(), &algorithms::FmmMapMatcher::matchReady, &owner,
@@ -632,7 +655,8 @@ struct NavigationWorkflow::Live {
             !std::isfinite(*match.distanceToRouteM) || batch.p0ObservationEdges.empty()))
             status = FmmStatus::InvalidOutput;
         const bool valid = status == FmmStatus::Matched;
-        const bool off = valid && *match.distanceToRouteM > 15.0;
+        const auto evidence = valid ? assess(fix, match, batch.p0ObservationEdges.back()) : algorithms::Departure{};
+        const bool off = evidence.off;
         const bool gap = lastOff && (lastOff->sessionId != fix.sessionId || fix.seq <= lastOff->seq ||
             fix.seq - lastOff->seq != 1 || fix.timestampMs <= lastOff->timestampMs ||
             fix.timestampMs - lastOff->timestampMs > options.fixGapMs);
@@ -640,7 +664,7 @@ struct NavigationWorkflow::Live {
             if (!firstMatch.isValid()) firstMatch.start();
             else if (firstMatch.elapsed() >= 5000) successfulSpan = true;
             closeRecoveryIfHealthy();
-            confirmed = ConfirmedFix{fix, *match.matched, batch.p0ObservationEdges.back(), *match.distanceToRouteM};
+            confirmed = ConfirmedFix{fix, *match.matched, batch.p0ObservationEdges.back(), off};
             auto append = [this](QVector<QPointF>& trail, QPointF point) {
                 trail.append(point);
                 if (std::size_t(trail.size()) > options.windowSize) trail.removeFirst();
@@ -651,6 +675,8 @@ struct NavigationWorkflow::Live {
             // (FMM slower than the fix interval would otherwise never show the vehicle; 1 号
             // 2026-12-03). state.match stays "latest fix only" for navigation decisions.
             state.displayMatch = match;
+            state.offRoute = off;
+            state.wrongWay = evidence.wrongWay;
             emit owner.navigationPositionUpdated();
             if (!current(stamp) || matchId != match.requestId) return;
         } else confirmed.reset();
@@ -684,6 +710,21 @@ struct NavigationWorkflow::Live {
             maybeReroute();
     }
 
+    algorithms::Departure assess(const contracts::PositionSample& fix, const contracts::MapMatchResult& match,
+                                 EdgeId edge) {
+        const auto metric = [this](const contracts::GeoCoordinate& point) {
+            const auto p = network->project(geographic(point));
+            return MetricPoint{p.x(), p.y()};
+        };
+        // Edge ids are 1-based positions in the full network, also in the driving graph.
+        const auto& edges = network->graph().edges;
+        if (!edge.value || edge.value > edges.size() || edges[edge.value - 1].id != edge ||
+            edges[edge.value - 1].geometry.size() < 2)
+            return {*match.distanceToRouteM > algorithms::RouteDeparture::kDistanceM, false};
+        const auto& road = edges[edge.value - 1].geometry;
+        return departure.assess({metric(fix.coordinate), metric(*match.matched), road.front(), road.back(), fix.timestampMs});
+    }
+
     void maybeReroute() {
         if (routeToken || state.rerouting || !confirmed || !latest(confirmed->fix) || !roads || retiring ||
             (lastReroute && confirmed->fix.timestampMs - *lastReroute < 10000)) return;
@@ -698,20 +739,21 @@ struct NavigationWorkflow::Live {
         const auto graph = roads;
         const auto version = state.networkVersion;
         const auto profile = mode;
+        const auto algorithm = owner.routeAlgorithm_;
         const auto ready = options.rerouteResultReady;
         const auto anchor = trigger;
         state.rerouting = true;
         state.rerouteError.clear();
         routeClock.start();
         deadline.start(std::min(6000, options.rerouteTimeoutMs));
-        routing.setFuture(QtConcurrent::run(&owner.pool_, [snapshot, graph, anchor, target, version, profile, token, ready] {
+        routing.setFuture(QtConcurrent::run(&owner.pool_, [snapshot, graph, anchor, target, version, profile, algorithm, token, ready] {
             ReplannedRoute result;
             result.version = version;
             try {
                 const auto origin = geographic(anchor.matched);
-                result.path = forwardPlan(*snapshot, *graph, profile, anchor.edge, target, token);
+                result.path = forwardPlan(*snapshot, *graph, profile, anchor.edge, target, token, algorithm);
                 if (result.path.status != algorithms::RouteStatus::Success)
-                    result.path = planOnSnapshot(*snapshot, *graph, profile, origin, target, token);
+                    result.path = planOnSnapshot(*snapshot, *graph, profile, origin, target, token, algorithm);
                 if (result.path.status == algorithms::RouteStatus::Success) {
                     result.geographic = geographicRoute(*snapshot, result.path.geometry);
                     if (result.geographic.size() < 2) result.error = "重算起点与目的地吸附到同一节点";
@@ -764,7 +806,7 @@ struct NavigationWorkflow::Live {
         const QPointF point = network->project(matched);
         const QPointF origin = network->project(geographic(trigger.matched));
         if (fix.fix.sessionId != trigger.fix.sessionId || fix.fix.seq < trigger.fix.seq ||
-            delta < 0 || delta > 5000 || fix.distance <= 15.0 || !offSince ||
+            delta < 0 || delta > 5000 || !fix.off || !offSince ||
             *offSince > trigger.fix.timestampMs || QLineF(origin, point).length() > maxFixDisplacementM) {
             return rejectReroute("当前位置无法正向接入重算路线");
         }
@@ -810,6 +852,7 @@ struct NavigationWorkflow::Live {
         ++state.routeRevision;
         setRouteId();
         matcher->setReferenceRoute(state.routeId, owner.state_.routeGeometry);
+        departure.setRoute(matcher->referenceRoute(), owner.state_.routeGeometry);
         state.matchStatus = FmmStatus::WaitingForPoints;
         contracts::RoutePlanRef route;
         route.routeId = route.geometryRef = state.routeId;
@@ -845,9 +888,8 @@ struct NavigationWorkflow::Live {
         const auto stamp = context();
         const auto publication = ++notificationId;
         owner.status_ = message;
-        owner.metrics_ = QString("路网导出 %1 ms · UBODT 生成 %2 ms · 加载 %3 ms · FMM %4 ms · A* %5 ms · 取消 %6 ms")
-            .arg(state.exportMs,0,'f',1).arg(state.ubodtMs,0,'f',1)
-            .arg(state.ubodtLoadMs ? QString::number(*state.ubodtLoadMs,'f',1) : QStringLiteral("—"))
+        owner.metrics_ = QString("匹配准备 %1 ms · 匹配 %2 ms · 路线重算 %3 ms · 取消 %4 ms")
+            .arg(state.exportMs + state.ubodtMs + state.ubodtLoadMs.value_or(0),0,'f',1)
             .arg(state.matchMs,0,'f',1).arg(state.planMs,0,'f',1).arg(state.cancellationMs,0,'f',1);
         emit owner.navigationMatchUpdated();
         if (publication == notificationId && context() == stamp) emit owner.changed();
@@ -876,6 +918,7 @@ struct NavigationWorkflow::Live {
     std::optional<contracts::PositionSample> lastOff;
     std::optional<std::int64_t> offSince, lastReroute;
     std::size_t offFrames{};
+    algorithms::RouteDeparture departure;
     QPointF destination;
     RouteMode mode{};
     bool retiring{};
@@ -887,12 +930,15 @@ struct NavigationWorkflow::Live {
 
 NavigationWorkflow::NavigationWorkflow(QObject* parent) : QObject(parent), live_(std::make_unique<Live>(*this)) {
     pool_.setMaxThreadCount(2);
+    kernelPool_.setMaxThreadCount(1);
 }
 
 NavigationWorkflow::~NavigationWorkflow() {
     live_->stop(false);
     for (const auto& token : cancellations_) token->store(true);
+    if (kernelToken_) kernelToken_->store(true);
     pool_.waitForDone();
+    kernelPool_.waitForDone();
 }
 
 bool NavigationWorkflow::startNavigation(contracts::LocationSource* source, const LiveNavigationOptions& options) {

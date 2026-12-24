@@ -12,7 +12,7 @@ sudo apt install qt6-base-dev qt6-base-dev-tools libqt6opengl6-dev libqt6sql6-sq
     libsqlite3-dev libarchive-dev libexpat1-dev zlib1g-dev libbz2-dev libosmium2-dev libprotozero-dev \
     libpulse-dev cmake ninja-build pkg-config g++-13
 bash tools/fetch-voice-deps.sh                  # Piper TTS + Vosk ASR 及中文模型（按 SHA256 校验）
-sh tools/build-fmm-backend.sh "$HOME/fmm-backend"  # 地图匹配后端 fmm / ubodt_gen（一次性）
+sh tools/build-fmm-backend.sh "$HOME/fmm-backend"  # 轨迹点匹配程序 fmm / ubodt_gen（一次性）
 cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
       -DP1_FMM_BACKEND_DIR="$HOME/fmm-backend/bin"
 cmake --build build-release -j"$(nproc)"
@@ -56,18 +56,24 @@ cmake --install build-release --prefix "$HOME/p1-navigation"
 1. “数据导入”页点“选择文件”，支持 OSMX、`.osm.pbf`、OSM XML 及其 gzip/bzip2 压缩。
 2. 点“开始导入”，解析在后台进行，可取消；完成后显示统计并自动打开地图。
 3. 之后可在地图菜单“选择已导入地图”切换。**下次启动会自动恢复上次使用的地图与区域**（设置中可关闭）。
+4. 不再需要的数据：在“本地数据集”列表中选中，点“删除所选数据集”并确认。会删除本机保存的数据和它的地图缓存，不能撤销；原始文件、收藏和路线历史保留。删除正在使用的地图后，地图、起终点和路线会清空。导航中，或地图正在加载、计算时，不能删除正在使用的地图。
+5. **2026-12-23 之前导入的地图没有铁路**：重新导入一次即可显示，之后可删除旧数据集。
 
 ## 4. 地图与导航
 
 - 拖动平移、滚轮或菜单缩放；拖动后自动后台加载当前区域的道路。
 - **右键**任意位置：设为起点 / 设为终点 / 设为轨迹点 / 计算路线 / 清除 / **收藏此地点…**。
 - 右上“搜索”按兴趣点名称查找（离起点最近的 20 个）；点击图钉可“到这去”或“收藏…”。
-- 起终点都设置后点“导航”：后台规划 A* 路线并开始导航。菜单“路线模式”可选一般模式（所有道路）或行车模式（仅机动车道），选择会被记住。
+- 起终点都设置后点“导航”：后台规划路线并开始导航。菜单“路线模式”可选一般模式（所有道路）或行车模式（仅机动车道），选择会被记住。
+- 菜单“GPU 渲染”：电脑有 GPU 时默认打开，可随时关闭，选择会被记住；没有 GPU 时为灰色不可用。显卡驱动有问题时，用 `P1_MAP_GPU=off p1-navigation` 启动可完全停用。
+- 右下角**图层按钮**（或菜单“图层”）：可选“平面图层”或“3D 城市图层”，后者需要 GPU 渲染。选 3D 城市后，放大到街区才会倾斜并显示建筑，缩小后自动显示平面地图。3D 时按住 Ctrl 拖动（或 Shift+方向键）可旋转和倾斜。**武汉和新加坡的部分高度是估算值**，仅供显示；其他地区只显示地图自带高度的建筑。
+- **3D 导航**：有 GPU 的电脑开始导航时自动进入 3D，地图跟着车辆走，行驶方向始终朝上。不想用时在导航中改选“平面图层”，之后直到重启都保持平面导航。滚轮可放大缩小；拖动地图可查看别处，再点右下角的箭头按钮回到车辆。车辆附近的高楼会变成半透明，以免挡住道路。
+- 菜单“路径规划算法”可选 CH（默认，查询最快）、双向 A* 或 A*，选择会被记住。三种算法的路线相同，一般无需更改；内存紧张时可选 A*。CH 和双向 A* 要先在后台准备，通常几秒内完成，期间由 A* 计算；准备好后已有路线会自动重新规划。导航中切换不会中断导航。路线说明会写明实际使用的算法。
 - 底部导航栏：定位来源（模拟定位 / 真实定位 GeoClue2）、开始/暂停/停止、倍速、“播报：开/关”。模拟导航可把车辆拖离路线，验证偏航检测与自动重算。
 - 右下“定位到我的位置”：优先系统定位（GeoClue2），不可用时用 IP 城市级定位并设为起点。
-- 仪表盘显示速度、剩余距离、预计时间与转向提示；车辆位置来自 FMM 地图匹配结果。
+- 仪表盘显示速度、剩余距离、预计时间与转向提示；车辆位置来自地图匹配结果。
 
-导航需要地图匹配后端 `fmm`、`ubodt_gen`（见 1.1）；找不到时地图左下角会提示配置方法。
+导航自带地图匹配，不需要安装其他程序。菜单“进行地图匹配”（匹配一组轨迹点）仍需要 `fmm`、`ubodt_gen`（见 1.1），找不到时会提示配置方法。道路很密的地区（如新加坡）首次匹配约需 10 到 40 秒；提示点距过大时，请在中间补点。
 
 ## 5. 语音引导与语音控制
 
@@ -132,7 +138,7 @@ cmake --install build-release --prefix "$HOME/p1-navigation"
 
 | 现象 | 处理 |
 | --- | --- |
-| 导航栏显示“无法地图匹配” | 构建 FMM 后端并配置 `P1_FMM_BACKEND_DIR`，或设置 `P1_FMM_EXECUTABLE`/`P1_UBODT_EXECUTABLE` |
+| “进行地图匹配”提示未找到地图匹配程序 | 构建 FMM 后端并配置 `P1_FMM_BACKEND_DIR`，或设置 `P1_FMM_EXECUTABLE`/`P1_UBODT_EXECUTABLE` |
 | 真实定位提示“定位权限被拒绝” | 在 GNOME 设置 → 隐私 → 定位服务中开启；虚拟机通常无真实定位源 |
 | 语音助手入口灰色 | 构建时关闭了语音（`P1_BUILD_VOICE=OFF`）或缺少语音资源 |
 | 收藏/历史无法保存 | 状态栏显示“本地数据不可用”；检查数据目录权限或 `P1_STORAGE_DATA_DIR` |

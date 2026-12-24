@@ -1,0 +1,99 @@
+--- TilePyramid.cpp
++++ proto.cpp
+@@ -1,6 +1,12 @@
+-#include "TilePyramid.h"
+-#include "AreaLabels.h"
+-#include "MapFrame.h"
++#include "ui/map/TilePyramid.h"
++#include <cstdlib>
++#include <QElapsedTimer>
++#include <mutex>
++static int styleMode(){static int v=getenv("STYLE")?atoi(getenv("STYLE")):0;return v;}
++static int threads(){static int v=getenv("THREADS")?atoi(getenv("THREADS")):1;return v;}
++double gT[6];static std::mutex gM;struct Tick{int i;QElapsedTimer t;Tick(int k):i(k){t.start();}~Tick(){std::lock_guard l(gM);gT[i]+=t.nsecsElapsed()/1e6;}};
++#include "ui/map/AreaLabels.h"
++#include "ui/map/MapFrame.h"
+ #include "ui/common/Theme.h"
+ #include "pal/linux/renderer/RoadPainter.h"
+ #include "data/import/Sqlite.h"
+@@ -17,7 +23,6 @@
+ #include <QStandardPaths>
+ #include <QTimer>
+ #include <QLineF>
+-#include <QElapsedTimer>
+ #include <QSet>
+ #include <cmath>
+ #include <algorithm>
+@@ -47,7 +52,7 @@
+     app::ImportResult entry;std::shared_ptr<const data::OsmxDataset> roads;double density=1;
+     int out()const{return qRound(pixels*density);}
+     QString directory;QCache<QString,QImage> memory{128*1024};bool ready=false;
+-    QImage lastFrame;QRectF lastView;bool lastDark=false;
++    std::mutex mem;QImage lastFrame;QRectF lastView;bool lastDark=false;
+     struct Warm {int z,x,y;bool dark;};QVector<Warm> warm;int nextWarm=0;
+     TileBackend(app::ImportResult e,std::shared_ptr<const data::OsmxDataset> ds,QString root,double d):entry(std::move(e)),roads(std::move(ds)),density(d) {
+         // Versioned namespaces isolate dataset, coordinate scheme and styles.
+@@ -103,15 +108,16 @@
+     // Raster style changes do not invalidate the expensive geometry index.
+     QString key(int z,int x,int y,bool dark)const{return QString("raster-style5-labels-d%5/%1/%2/%3/%4.png").arg(dark?"dark":"light").arg(z).arg(x).arg(y).arg(out());}
+     QImage cached(int z,int x,int y,bool dark) {
+-        auto k=key(z,x,y,dark);if(auto* image=memory.object(k))return *image;
++        auto k=key(z,x,y,dark);{std::lock_guard l(mem);if(auto* image=memory.object(k))return *image;}
+         const auto path=directory+"/"+k;QImage image(path);
+         if(image.size()!=QSize(out(),out()))return {};
+-        memory.insert(k,new QImage(image),int(image.sizeInBytes()/1024));
++        {std::lock_guard l(mem);memory.insert(k,new QImage(image),int(image.sizeInBytes()/1024));}
+         QFile file(path);if(file.open(QIODevice::ReadOnly))file.setFileTime(QDateTime::currentDateTimeUtc(),QFileDevice::FileModificationTime);
+         return image;
+     }
+     QImage generate(int z,int x,int y,bool dark,const std::shared_ptr<std::atomic_bool>& token,int* roadCount=nullptr) {
+         check(token);auto image=cached(z,x,y,dark);if(!image.isNull())return image;
++        Tick all(0);
+         const auto rect=tileRect(z,x,y);const double margin=rect.width()*16/pixels;auto query=rect.adjusted(-margin,-margin,margin,margin);
+         data::detail::Db db(directory+"/geometry.sqlite",true);
+         sqlite3_progress_handler(db.value,1000,[](void* p){return static_cast<std::atomic_bool*>(p)->load()?1:0;},token.get());
+@@ -135,11 +141,18 @@
+             auto pixel=[&](QPointF p){return QPointF((p.x()-rect.left())/rect.width()*pixels,(rect.bottom()-p.y())/rect.height()*pixels);};
+             QPainterPath path(pixel(pts.front()));QPointF last=pixel(pts.front());
+             for(int i=1;i<pts.size();++i){auto p=pixel(pts[i]);if(i==pts.size()-1||QLineF(last,p).length()>=.6/density){path.lineTo(p);last=p;}}
++            if(styleMode()){const int c=int(s.integer(0));const int k=c==0?0:c==5?1:c==8?2:c==10?3:c==11?4:c==12?5:6;
++                static const double metres[]={14,14,12,10,8,6,4},low[]={2.6,2.4,2.0,1.5,1.1,.7,.6};
++                const double lat=(2*std::atan(std::exp(rect.center().y()/world*2*std::acos(-1.)))-std::acos(-1.)/2);
++                const double w=std::max(low[k]*std::clamp(1+(z-13)*.25,.6,2.),metres[k]*pixels/(rect.width()*std::cos(lat)));
++                static const char* gray[]={"#AEB4BA","#B9BEC4","#C6CACF","#D3D6DA","#E1E4E7","#FFFFFF","#FFFFFF"},*col[]={"#F5A35C","#FFB764","#FFDB8A","#F8E5B0","#FFFFFF","#FFFFFF","#FFFFFF"};
++                strokes.append({path,w,QColor(styleMode()==2?col[k]:gray[k])});continue;}
+             const bool major=s.integer(0)<=11;double width=major?(z<12?1.5:5.):(z<15?1.5:2.);
+             strokes.append({path,width,major?colors.majorRoad:colors.road});
+         }
+-        renderer::paintRoads(painter,strokes,colors.roadEdge);
++        {Tick tk(1);if(styleMode()){painter.save();painter.setBrush(Qt::NoBrush);const double e=z>=15?2.:z>=13?1.:0.;if(e>0)for(const auto& q:strokes){painter.setPen(QPen(colors.roadEdge,q.width+e,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));painter.drawPath(q.path);}for(const auto& q:strokes){painter.setPen(QPen(q.fill,q.width,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));painter.drawPath(q.path);}painter.restore();}else renderer::paintRoads(painter,strokes,colors.roadEdge);}
+         {
++            Tick tk(2);
+             // Road and area names share one strict placement (DEC-20261111-1-area-labels-01).
+             // Anchors snap to the level's global pixel grid so neighbouring
+             // tiles draw a border-crossing name at identical offsets.
+@@ -151,10 +164,10 @@
+             QVector<PlacedAreaLabel> visible;for(auto& l:placeAreaLabels(std::move(candidates)))if(l.box.intersects(QRectF(0,0,pixels,pixels)))visible.append(std::move(l));
+             paintAreaLabels(painter,visible,colors);
+         }
+-        painter.end();check(token);
++        painter.end();check(token);Tick tk(3);
+         const auto k=key(z,x,y,dark),path=directory+"/"+k;QDir().mkpath(QFileInfo(path).absolutePath());QSaveFile file(path);
+         if(!file.open(QIODevice::WriteOnly)||!image.save(&file,"PNG")||!file.commit())throw std::runtime_error("地图瓦片缓存写入失败");
+-        memory.insert(k,new QImage(image),int(image.sizeInBytes()/1024));return image;
++        {std::lock_guard l(mem);memory.insert(k,new QImage(image),int(image.sizeInBytes()/1024));}return image;
+     }
+     void trim() {
+         struct File{QString path; qint64 size,time;};QVector<File> files;qint64 total=0;
+@@ -206,7 +219,10 @@
+         const QPointF centre=requested.center();
+         auto byDistance=[&](QVector<QPoint>& tiles,int level){std::sort(tiles.begin(),tiles.end(),[&](QPoint l,QPoint r){return QLineF(tileRect(level,l.x(),l.y()).center(),centre).length()<QLineF(tileRect(level,r.x(),r.y()).center(),centre).length();});};
+         QElapsedTimer sincePublish;sincePublish.start();
+-        auto generateAll=[&](QVector<QPoint> tiles,int level){byDistance(tiles,level);for(auto t:tiles){check(token);if(cached(level,t.x(),t.y(),dark).isNull())generate(level,t.x(),t.y(),dark,token);
++        auto generateAll=[&](QVector<QPoint> tiles,int level){byDistance(tiles,level);if(threads()>1){QThreadPool pool;pool.setMaxThreadCount(threads());std::atomic_int left{int(tiles.size())};std::atomic_bool bad{false};
++                for(auto t:tiles)pool.start([&,t]{try{if(cached(level,t.x(),t.y(),dark).isNull())generate(level,t.x(),t.y(),dark,token);}catch(...){bad=true;}--left;});
++                while(!pool.waitForDone(int(kProgressiveMs)))compose();if(bad)throw std::runtime_error("tile");return;}
++            for(auto t:tiles){check(token);if(cached(level,t.x(),t.y(),dark).isNull())generate(level,t.x(),t.y(),dark,token);
+             if(sincePublish.elapsed()>=kProgressiveMs){compose();sincePublish.restart();}}};
+         if(z>=2&&!missing.isEmpty()){
+             QSet<quint64> seen;QVector<QPoint> coarse;

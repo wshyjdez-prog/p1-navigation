@@ -1,0 +1,25 @@
+最终版本（B2，灰色分级，去箭头和已走路段，2026-12-22），武汉 3 个地点 × 3 轮，1280×800，无窗口，毫秒
+z13.415 n=9 | first-filled 129/189 | cold-complete 455/998 | warm 13.2/15.7 | next-screen 219/264 | pan-paint 0.38/0.53 | nav-overlay 3.52/4.08 (P50/P95 ms)
+z15.415 n=9 | first-filled 93/100 | cold-complete 356/376 | warm 11.6/13.2 | next-screen 217/238 | pan-paint 0.38/0.50 | nav-overlay 3.51/4.39 (P50/P95 ms)
+z17.415 n=9 | first-filled 95/114 | cold-complete 238/276 | warm 11.1/12.7 | next-screen 145/193 | pan-paint 0.39/0.53 | nav-overlay 3.54/5.75 (P50/P95 ms)
+VmHWM:	  241696 kB
+全量 CTest 40/40；ASan/UBSan（未开泄漏检查）无告警
+
+以下为被取代的彩色版本：
+最终版本（B2，去箭头，彩色道路，2026-12-22），武汉 3 个地点 × 3 轮，1280×800，无窗口，毫秒
+第 1 次：
+z13.415 n=9 | first-filled 129/198 | cold-complete 460/1214 | warm 12.8/13.8 | next-screen 221/265 | pan-paint 0.39/0.56 | nav-overlay 3.53/4.33 (P50/P95 ms)
+z15.415 n=9 | first-filled 93/98 | cold-complete 362/393 | warm 11.4/14.5 | next-screen 212/243 | pan-paint 0.39/0.52 | nav-overlay 3.51/4.35 (P50/P95 ms)
+z17.415 n=9 | first-filled 95/109 | cold-complete 239/273 | warm 12.1/13.2 | next-screen 144/203 | pan-paint 0.39/0.51 | nav-overlay 3.53/4.42 (P50/P95 ms)
+VmHWM:	  252400 kB
+第 2、3 次（只记录 z13 与峰值内存）：
+z13.415 n=9 | first-filled 132/147 | cold-complete 458/497 | warm 13.4/15.0 | next-screen 223/234 ; VmHWM 262784 kB
+z13.415 n=9 | first-filled 134/183 | cold-complete 462/517 | warm 12.0/13.3 | next-screen 219/247 ; VmHWM 260688 kB
+GPU（llvmpipe）与 CPU：浅色平均差 0.079/255，深色 0.097/255
+全量 CTest 40/40；ASan/UBSan（未开泄漏检查）无告警
+
+2026-12-23：按级别切换样式 + 铁路，武汉 3 个地点 × 3 轮，毫秒
+z13.415 n=9 | first-filled 125/137 | cold-complete 464/511 | warm 12.5/15.1 | next-screen 227/252 | pan-paint 0.39/0.50 | nav-overlay 3.57/4.43 (P50/P95 ms)
+z15.415 n=9 | first-filled 109/112 | cold-complete 364/388 | warm 11.0/13.3 | next-screen 209/250 | pan-paint 0.39/0.51 | nav-overlay 3.54/4.03 (P50/P95 ms)
+z17.415 n=9 | first-filled 92/114 | cold-complete 262/277 | warm 10.3/12.6 | next-screen 161/816 | pan-paint 0.39/0.56 | nav-overlay 3.51/4.33 (P50/P95 ms)
+VmHWM:	  234972 kB

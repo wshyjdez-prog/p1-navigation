@@ -33,13 +33,16 @@ struct WorkflowResult {
     std::shared_ptr<const RoadNetwork> network;
     data::OsmxBounds loadedArea;
     QVector<QPointF> route, observations, matched;
+    bool liveTrail=false; // observations/matched are the recent fixes of continuous navigation, not a matching result
     std::shared_ptr<const std::vector<algorithms::model::MetricPoint>> routeGeometry;
-    std::optional<QPointF> destination;
+    std::optional<QPointF> origin, destination; // of the route
     RouteMode routeMode=RouteMode::General;
     QString message;
     bool ok=false;
     double elapsedMs=0, distanceM=0, algorithmMs=0;
     int count=0;
+    bool tiered=false;      // long route on the tiered network
+    double expandedToM=0;   // metres the area had to grow beyond the endpoints
 };
 
 struct LiveNavigationOptions {
@@ -53,7 +56,9 @@ struct LiveNavigationOptions {
     // Consecutive 1 Hz fixes are tens of metres apart. Batch CSV matching keeps 2000 m.
     int ubodtDeltaM = 300;
     std::size_t windowSize = 16;
-    // Continuous FMM/HMM matching (DEC-20261203-1-map-matching-01, combination B):
+    // Continuous matching uses the in-process HMM (DEC-20261222-1-map-matching-core-01),
+    // then the route stabiliser below. The executables, ubodtDeltaM and MatchTuning only
+    // apply when other FMM programs are named here (DEC-20261203-1-map-matching-01, B):
     // 48 candidates (two-point directed edges crowd junctions), gps_error/radius per
     // window from the fixes' reported accuracy (algorithms::FmmAdaptiveError), FMM
     // reverse tolerance for GPS jitter, then the route-prior / heading / hysteresis
@@ -79,6 +84,8 @@ struct LiveNavigationState {
     // decisions use `match`, which only ever holds the latest fix's result.
     std::optional<contracts::MapMatchResult> displayMatch;
     std::optional<algorithms::model::EdgeId> matchedEdge;
+    // Evidence of the displayMatch fix: off the route, or near it but driving against it.
+    bool offRoute{}, wrongWay{};
     std::optional<double> ubodtLoadMs;
     double exportMs{}, ubodtMs{}, matchMs{}, planMs{}, cancellationMs{};
     std::size_t windowPoints{}, preparationCount{};
@@ -98,6 +105,12 @@ public:
     // on ImportedDataset::roadCenter() instead of the header bounds. OSMX loads
     // the whole cropped network and ignores the candidates.
     void loadNearRoads(const ImportResult&, const QVector<QPointF>& candidates, double radiusKm);
+    // True when the dataset is loaded, or a load of it is still running.
+    bool usesDataset(const QString& cachePath) const;
+    // Drops the loaded map after its local dataset was deleted: stops navigation
+    // and running tasks, clears network, route, endpoints and track points.
+    // Does nothing (returns false) when the dataset is not in use.
+    bool unloadDataset(const QString& cachePath);
     void plan(QPointF start, QPointF end);
     bool startNavigation(contracts::LocationSource* source = nullptr,
                          const LiveNavigationOptions& options = {});
@@ -111,6 +124,10 @@ public:
     // Applies to the next plan(); matching keeps the full network.
     void setRouteMode(RouteMode mode);
     RouteMode routeMode() const { return routeMode_; }
+    // Applies to the next plan() and the next reroute, in both route modes. CH
+    // and bidirectional A* are prepared in the background for every network.
+    void setRouteAlgorithm(RouteAlgorithm algorithm);
+    RouteAlgorithm routeAlgorithm() const { return routeAlgorithm_; }
     // Car-only subgraph (same node/edge ids) used for driving-mode matching.
     static algorithms::model::GraphData drivingGraph(const RoadNetwork& network,
         const algorithms::FmmCancellation& cancel = {});
@@ -143,9 +160,12 @@ public:
     QString runtimeStatus() const;
     const WorkflowResult& state() const { return state_; }
     const WorkflowResult& lastResult() const { return lastResult_; }
+    // True once the chosen algorithm can answer for the loaded network and mode.
+    // Until then, and whenever it cannot answer, routes come from A*.
+    bool routeKernelReady() const;
     // Size limits: 250k nodes / 500k edges for regional networks; the tiered
     // long-route network passes higher limits.
-    // FMM back-end lookup (name = "fmm" | "ubodt_gen"): environment variable,
+    // FMM back-end lookup for batch trajectory matching (name = "fmm" | "ubodt_gen"): environment variable,
     // ../libexec next to the program, build-time P1_FMM_BACKEND_DIR, PATH.
     static QString matchingBackend(const QString& name);
     // Empty when both programs are found; otherwise what is missing and how to fix it.
@@ -155,6 +175,8 @@ public:
 signals:
     void changed();
     void completed(const QString& kind, bool success);
+    // The chosen algorithm is ready, or (false) cannot be used on this network.
+    void routeKernelFinished(bool ready);
     void mapPickRequested();
     void endpointSelected(bool start, QPointF geo);
     void navigationMatchUpdated();
@@ -166,7 +188,18 @@ private:
     struct Live;
     void run(const QString& kind, std::function<WorkflowResult(std::shared_ptr<std::atomic_bool>)>);
     void runMatch(QVector<QPointF> points, QString csvPath);
+    // Prepares the chosen algorithm for state_.network in the background and
+    // drops a preparation that is no longer wanted. GUI thread; call after
+    // changes of the network, the route mode or the algorithm.
+    void prepareRouteKernel();
     QThreadPool pool_;
+    QThreadPool kernelPool_; // one thread: preparing takes seconds and must not hold up pool_
+    std::shared_ptr<std::atomic_bool> kernelToken_;
+    std::weak_ptr<const RoadNetwork> kernelNetwork_;
+    RouteMode kernelMode_=RouteMode::General;
+    RouteAlgorithm kernelAlgorithm_=RouteAlgorithm::ContractionHierarchy;
+    QString kernelStatus_; // status text to replace when the preparation ends
+    struct Planned { QPointF start, end; RouteMode mode{}; std::weak_ptr<const RoadNetwork> network; } planned_; // last route
     QVector<std::shared_ptr<std::atomic_bool>> cancellations_;
     quint64 generation_=0;
     bool busy_=false;
@@ -179,6 +212,7 @@ private:
     QVector<QPointF> trackPoints_;
     quint64 datasetRevision_=0;
     RouteMode routeMode_=RouteMode::General;
+    RouteAlgorithm routeAlgorithm_=RouteAlgorithm::ContractionHierarchy;
     std::unique_ptr<Live> live_;
 };
 }

@@ -1,9 +1,11 @@
+#include "pal/linux/renderer/GpuSupport.h"
 #include "pal/linux/renderer/LinuxRenderer.h"
 #include "pal/linux/renderer/MockMapScene.h"
 
 #include <QElapsedTimer>
 #include <QImage>
 #include <QSet>
+#include <QTemporaryDir>
 #include <QtTest>
 
 #include <limits>
@@ -106,6 +108,29 @@ private slots:
         const auto darkGuided = LinuxRenderer::render(
             darkScene, &navigation, output, RenderMode::Immediate, 3);
         QVERIFY(darkGuided.frame != guided.frame);
+    }
+
+    void gpuDetection() {
+        using namespace p1::renderer;
+        QTemporaryDir dev;
+        QVERIFY(dev.isValid());
+        QVERIFY(!gpuDevicePresent(dev.path()));
+        QVERIFY(QDir(dev.path()).mkdir("dri"));
+        // A display-only adapter (card0) is not a GPU.
+        auto touch = [&](const QString& name) { QFile f(dev.filePath(name)); return f.open(QIODevice::WriteOnly); };
+        QVERIFY(touch("dri/card0"));
+        QVERIFY(!gpuDevicePresent(dev.path()));
+        QVERIFY(touch("dri/renderD128"));
+        QVERIFY(gpuDevicePresent(dev.path()));
+        QVERIFY(isSoftwareRenderer("llvmpipe (LLVM 20.1.2, 256 bits)"));
+        QVERIFY(isSoftwareRenderer("virgl (LLVMPIPE (LLVM 15.0.7, 256 bits))"));
+        QVERIFY(isSoftwareRenderer("D3D12 (Microsoft Basic Render Driver)"));
+        QVERIFY(!isSoftwareRenderer("Mesa Intel(R) UHD Graphics 620 (KBL GT2)"));
+        QVERIFY(!isSoftwareRenderer("NVIDIA GeForce RTX 3060/PCIe/SSE2"));
+        QVERIFY(!isSoftwareRenderer("AMD Radeon Graphics (radeonsi, renoir, LLVM 17.0.6)"));
+        // The offscreen platform never offers GPU rendering.
+        QVERIFY(!gpuInfo().available);
+        QVERIFY(!gpuInfo().reason.isEmpty());
     }
 
     void latestAsyncRequestIsKept() {

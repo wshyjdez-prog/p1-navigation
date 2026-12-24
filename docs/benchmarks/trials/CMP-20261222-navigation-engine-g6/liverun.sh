@@ -1,0 +1,3 @@
+# liverun.sh <binary dir> <out dir> <rules...>
+D=$1; O=$2; shift 2; mkdir -p $O; cd $D
+for v in "$@"; do for tag in uturn fin; do while read a d la lo r n s; do echo $a $d $la $lo $r $tag $v $O; done < /tmp/claude-1000/s/761283692242/scratchpad/trial/all.txt; done; done | xargs -P7 -L1 bash -c 'P1_OFFROUTE_RULE=$6 XDG_CACHE_HOME=/tmp/claude-1000/s/761283692242/scratchpad/xdg/$6$0$5 timeout 170 ./ntrial flow /tmp/claude-1000/s/726957001144/scratchpad/data/$1.sqlite $0 $2 $3 $4 /tmp/claude-1000/s/761283692242/scratchpad/in/$0.$5.plan.csv /tmp/claude-1000/s/761283692242/scratchpad/in/$0.$5.fix.csv $7/$0.$5.$6.csv 2> $7/$0.$5.$6.err || echo FAIL $0 $5 $6'

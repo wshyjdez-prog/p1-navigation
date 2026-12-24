@@ -1,0 +1,4 @@
+C++ core vs Python original (planar metres, window 20), before the direction fix of the route bonus
+sgbedok  accuracy 4650/4650 identical; with plan 4649/4650
+whhankou accuracy 4522/4522 identical; with plan 4522/4522
+sgcbd    accuracy 4464/4464 identical; with plan 4464/4464

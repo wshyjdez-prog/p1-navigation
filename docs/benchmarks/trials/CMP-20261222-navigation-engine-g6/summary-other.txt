@@ -1,0 +1,83 @@
+# arrive.py
+stop default local  arrived 80/80  metres left: median 20 max 40 min 0 | >50 m early 0 | after passing by >15 m 0
+stop default g6     arrived 80/80  metres left: median 10 max 25 min 0 | >50 m early 0 | after passing by >15 m 0
+stop urban   local  arrived 80/80  metres left: median 20 max 53 min 0 | >50 m early 2 | after passing by >15 m 0
+stop urban   g6     arrived 80/80  metres left: median 10 max 53 min 0 | >50 m early 1 | after passing by >15 m 0
+pass default local  arrived 80/80  metres left: median 20 max 34 min -0 | >50 m early 0 | after passing by >15 m 0
+pass default g6     arrived 80/80  metres left: median 9 max 27 min -23 | >50 m early 0 | after passing by >15 m 1
+pass urban   local  arrived 80/80  metres left: median 19 max 52 min -21 | >50 m early 2 | after passing by >15 m 1
+pass urban   g6     arrived 80/80  metres left: median 8 max 52 min -29 | >50 m early 1 | after passing by >15 m 4
+# micro.py
+parallel 8 m ['local:None', 'g6 as-is:None', 'g6 conf.9:3', 'g6 no-edge:None', 'local+way:None']
+parallel 12 m ['local:None', 'g6 as-is:None', 'g6 conf.9:3', 'g6 no-edge:None', 'local+way:None']
+parallel 18 m ['local:3', 'g6 as-is:None', 'g6 conf.9:3', 'g6 no-edge:None', 'local+way:3']
+parallel 25 m ['local:3', 'g6 as-is:3', 'g6 conf.9:3', 'g6 no-edge:None', 'local+way:3']
+parallel 40 m ['local:3', 'g6 as-is:3', 'g6 conf.9:3', 'g6 no-edge:None', 'local+way:3']
+parallel 60 m ['local:3', 'g6 as-is:3', 'g6 conf.9:3', 'g6 no-edge:3', 'local+way:3']
+before outage navigating
+after 8 s without fixes paused ['gps']
+7 s after fixes return paused | 定位有效；点击恢复以重新验证并继续任务 | progress 44 true 209
+RESUME True navigating
+G6 engine per fix ms median 0.18 p95 0.323 n 2886
+# flowcheck.py: real NavigationWorkflow vs dev.py model
+uturn uturn tracks 160 false tracks real/model 0 0 | first detections after leaving 6 median 17 p95 25 max 25 | identical 160
+fin follow tracks 100 false tracks real/model 14 14 | first detections after leaving 0 median nan p95 nan max None | identical 100
+fin deviate tracks 100 false tracks real/model 8 8 | first detections after leaving 92 median 6 p95 54 max 77 | identical 99
+# guide.py
+S1 网格左转再右转 exp [(300, 'L'), (600, 'R')] | local True | g6 True [(300, 'L'), (599, 'R')]
+S2 弯曲道路无路口 exp [] | local True | g6 True []
+S3 直行穿过路口 exp [] | local True | g6 True []
+S4 Y 形岔路靠右 exp [(300, 'R')] | local True | g6 False [(300, 'S')]
+S5 分隔道路左转 exp [(300, 'L')] | local True | g6 True [(312, 'L')]
+S6 向右急转 exp [(300, 'R')] | local True | g6 True [(300, 'R')]
+S7 弯路带支巷（不应播转弯） exp [] | local True | g6 False [(60, 'L'), (180, 'L'), (300, 'L'), (420, 'L'), (539, 'L')]
+scenarios 7 {'local': 7, 'g6': 5, 'g6 jn': 3}
+{'local': 374, 'g6 turns': 379, 'g6 straight+name': 53, 'g6 jn all': 1460, 'both': 353, 'g6 us': 4723.592431758943, 'only local': 21, 'only local <=25deg': 12, 'only g6': 26} km 119.8 build ms g6 0.26 local 0.19 per fix us g6 94.5 local announce 0.06
+('local', 'sgbedok-4-follow-default', 1228, 'L', -22)
+('g6', 'sgbedok-4-follow-default', 299, 'L', -30.5)
+('g6', 'sgcbd-1-follow-default', 2559, 'L', -36.3)
+('g6', 'sgcbd-2-follow-default', 2182, 'R', 37.2)
+('g6', 'sgcbd-2-follow-default', 2195, 'L', -90.4)
+('local', 'sgcbd-4-follow-default', 2120, 'L', -24)
+('g6', 'sgcbd-4-follow-default', 177, 'R', 28.9)
+('g6', 'sgcbd-4-follow-default', 2401, 'R', 28.1)
+('local', 'sgjurong-1-follow-default', 854, 'L', -21)
+('local', 'sgjurong-1-follow-default', 916, 'L', -25)
+('g6', 'sgjurong-1-follow-default', 89, 'R', 41.2)
+('local', 'sgjurong-2-follow-default', 1054, 'R', 22)
+('local', 'sgjurong-4-follow-default', 2373, 'L', -27)
+('local', 'sgjurong-5-follow-default', 1118, 'L', -27)
+('g6', 'sgorchard-1-follow-default', 815, 'R', 32.3)
+('g6', 'sgorchard-2-follow-default', 1370, 'R', 32.3)
+('g6', 'sgorchard-2-follow-default', 2651, 'R', 31.7)
+('g6', 'sgorchard-3-follow-default', 2610, 'L', -45.0)
+('g6', 'sgorchard-4-follow-default', 159, 'R', 33.1)
+('g6', 'sgorchard-4-follow-default', 512, 'L', -96.4)
+('local', 'sgorchard-5-follow-default', 57, 'L', -73)
+('g6', 'sgorchard-5-follow-default', 2126, 'L', -35.7)
+('local', 'sgpunggol-1-follow-default', 639, 'L', -26)
+('local', 'sgpunggol-1-follow-default', 688, 'L', -24)
+('local', 'sgpunggol-2-follow-default', 2394, 'L', -24)
+('local', 'sgpunggol-4-follow-default', 293, 'L', -23)
+('local', 'sgpunggol-4-follow-default', 346, 'L', -26)
+('local', 'sgpunggol-4-follow-default', 1469, 'L', -23)
+('local', 'sgpunggol-4-follow-default', 1563, 'L', -21)
+('g6', 'sgthomson-1-follow-default', 876, 'R', 47.3)
+('g6', 'sgthomson-1-follow-default', 879, 'L', -37.2)
+('g6', 'sgthomson-2-follow-default', 2556, 'L', -35.6)
+('g6', 'sgthomson-3-follow-default', 183, 'L', -68.7)
+('g6', 'sgthomson-5-follow-default', 305, 'R', 44.7)
+('g6', 'sgthomson-5-follow-default', 1771, 'L', -25.9)
+('g6', 'whguanggu-2-follow-default', 1352, 'R', 39.0)
+('local', 'whguanggu-4-follow-default', 575, 'R', 24)
+('local', 'whguanggu-5-follow-default', 1519, 'R', 24)
+('local', 'whhanyang-1-follow-default', 2744, 'U', -179)
+('g6', 'whhanyang-1-follow-default', 2747, 'L', -104.9)
+47
+# G6 own tests (pytest)
+402 passed, 6 deselected in 5.60s
+# local CTest baseline
+
+100% tests passed, 0 tests failed out of 38
+
+Total Test time (real) =  30.28 sec

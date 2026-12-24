@@ -1,0 +1,154 @@
+Test project /tmp/claude-1000/s/889873783215/scratchpad/bench/b
+      Start  5: business-workflow
+      Start 37: g6-mock
+      Start 29: navigation-session
+      Start 14: voice-adapter
+ 1/37 Test #14: voice-adapter ....................   Passed    6.56 sec
+      Start 28: navigation-state
+ 2/37 Test #29: navigation-session ...............   Passed   10.34 sec
+      Start  3: voice-bridge
+ 3/37 Test #37: g6-mock ..........................   Passed   11.05 sec
+      Start 26: navigation-integration
+ 4/37 Test  #5: business-workflow ................   Passed   13.31 sec
+      Start  4: tile-pyramid
+ 5/37 Test #28: navigation-state .................   Passed    7.58 sec
+      Start 25: navigation-planner-demo
+ 6/37 Test  #3: voice-bridge .....................***Failed    3.88 sec
+********* Start testing of VoiceBridgeTests *********
+Config: Using QtTest library 6.4.2, Qt 6.4.2 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 13.2.0), ubuntu 24.04
+PASS   : VoiceBridgeTests::initTestCase()
+PASS   : VoiceBridgeTests::parsesCommands(start)
+PASS   : VoiceBridgeTests::parsesCommands(start vosk spaces)
+PASS   : VoiceBridgeTests::parsesCommands(start whisper punct)
+PASS   : VoiceBridgeTests::parsesCommands(start traditional)
+PASS   : VoiceBridgeTests::parsesCommands(stop)
+PASS   : VoiceBridgeTests::parsesCommands(stop polite)
+PASS   : VoiceBridgeTests::parsesCommands(pause)
+PASS   : VoiceBridgeTests::parsesCommands(pause traditional)
+PASS   : VoiceBridgeTests::parsesCommands(resume)
+PASS   : VoiceBridgeTests::parsesCommands(resume traditional)
+PASS   : VoiceBridgeTests::parsesCommands(reroute)
+PASS   : VoiceBridgeTests::parsesCommands(reroute other)
+PASS   : VoiceBridgeTests::parsesCommands(remaining)
+PASS   : VoiceBridgeTests::parsesCommands(eta)
+PASS   : VoiceBridgeTests::parsesCommands(zoom in)
+PASS   : VoiceBridgeTests::parsesCommands(zoom out)
+PASS   : VoiceBridgeTests::parsesCommands(voice off)
+PASS   : VoiceBridgeTests::parsesCommands(voice on)
+PASS   : VoiceBridgeTests::parsesCommands(navigate to)
+PASS   : VoiceBridgeTests::parsesCommands(go to)
+PASS   : VoiceBridgeTests::parsesCommands(noise)
+PASS   : VoiceBridgeTests::parsesCommands(empty)
+PASS   : VoiceBridgeTests::parsesCommands(find nearest parking)
+PASS   : VoiceBridgeTests::parsesCommands(find nearest vosk spaces)
+PASS   : VoiceBridgeTests::parsesCommands(find nearby polite)
+PASS   : VoiceBridgeTests::parsesCommands(nearest to me)
+PASS   : VoiceBridgeTests::parsesCommands(nearby has)
+PASS   : VoiceBridgeTests::parsesCommands(where is)
+PASS   : VoiceBridgeTests::parsesCommands(navigate nearest)
+PASS   : VoiceBridgeTests::parsesCommands(go nearby)
+PASS   : VoiceBridgeTests::parsesCommands(locate me)
+PASS   : VoiceBridgeTests::parsesCommands(locate bare)
+PASS   : VoiceBridgeTests::parsesCommands(from here)
+PASS   : VoiceBridgeTests::parsesCommands(my location as start)
+PASS   : VoiceBridgeTests::parsesCommands(start at)
+PASS   : VoiceBridgeTests::parsesCommands(from place)
+PASS   : VoiceBridgeTests::parsesCommands(place as start)
+PASS   : VoiceBridgeTests::parsesCommands(end at)
+PASS   : VoiceBridgeTests::parsesCommands(destination is)
+PASS   : VoiceBridgeTests::parsesCommands(where am i)
+PASS   : VoiceBridgeTests::parsesCommands(where am i now)
+PASS   : VoiceBridgeTests::parsesCommands(save here)
+PASS   : VoiceBridgeTests::parsesCommands(save current)
+PASS   : VoiceBridgeTests::parsesCommands(clear route)
+PASS   : VoiceBridgeTests::parsesCommands(overview)
+PASS   : VoiceBridgeTests::parsesCommands(driving mode)
+PASS   : VoiceBridgeTests::parsesCommands(general mode)
+PASS   : VoiceBridgeTests::parsesCommands(dark)
+PASS   : VoiceBridgeTests::parsesCommands(light)
+PASS   : VoiceBridgeTests::parsesCommands(traditional nearby)
+PASS   : VoiceBridgeTests::parsesCommands(start still)
+PASS   : VoiceBridgeTests::parsesCommands(cancel navigation still stop)
+PASS   : VoiceBridgeTests::parsesCommands(navigate favorite still)
+PASS   : VoiceBridgeTests::formatsGuidance()
+PASS   : VoiceBridgeTests::speaksGuidanceOncePerIndex()
+QINFO  : VoiceBridgeTests::recognizedSpeechDrivesController() heard: "三挺导航"
+FAIL!  : VoiceBridgeTests::recognizedSpeechDrivesController() Compared values are not the same
+   Actual   (int(p.kind))                           : 0
+   Expected (int(VoiceCommandKind::PauseNavigation)): 3
+   Loc: [/home/abt/navigation/tests/VoiceBridgeTests.cpp(244)]
+PASS   : VoiceBridgeTests::answersRemainingDistance()
+PASS   : VoiceBridgeTests::stopDuringSpeechDropsLateSignals()
+PASS   : VoiceBridgeTests::defaultsToSelectedBackends()
+PASS   : VoiceBridgeTests::reportsMicrophoneState()
+PASS   : VoiceBridgeTests::cleanupTestCase()
+Totals: 61 passed, 1 failed, 0 skipped, 0 blacklisted, 3862ms
+********* Finished testing of VoiceBridgeTests *********
+
+      Start  1: ui-contracts
+ 7/37 Test #26: navigation-integration ...........   Passed    3.23 sec
+      Start 22: member3-fmm-adapter
+ 8/37 Test #22: member3-fmm-adapter ..............   Passed    1.45 sec
+      Start  2: user-system
+ 9/37 Test  #1: ui-contracts .....................   Passed    1.60 sec
+      Start 24: navigation-location-demo
+10/37 Test #25: navigation-planner-demo ..........   Passed    1.70 sec
+      Start 15: storage-adapter
+11/37 Test  #4: tile-pyramid .....................   Passed    2.84 sec
+      Start 30: navigation-route-track
+12/37 Test #15: storage-adapter ..................   Passed    0.90 sec
+      Start 27: navigation-state-demo
+13/37 Test #24: navigation-location-demo .........   Passed    1.08 sec
+      Start 34: navigation-real-planner
+14/37 Test #30: navigation-route-track ...........   Passed    0.80 sec
+      Start 21: member3-route-planner
+15/37 Test #27: navigation-state-demo ............   Passed    0.69 sec
+      Start 31: navigation-guidance
+16/37 Test #21: member3-route-planner ............   Passed    0.56 sec
+      Start 10: data-import
+17/37 Test #34: navigation-real-planner ..........   Passed    0.65 sec
+      Start 23: navigation-location
+18/37 Test #31: navigation-guidance ..............   Passed    0.48 sec
+      Start 16: navigation-geoclue2
+19/37 Test #23: navigation-location ..............   Passed    0.41 sec
+      Start 33: navigation-real-planner-demo
+20/37 Test #10: data-import ......................   Passed    0.44 sec
+      Start 13: voice-ffi-c-smoke
+21/37 Test #16: navigation-geoclue2 ..............   Passed    0.35 sec
+      Start  7: map-current-location
+22/37 Test #13: voice-ffi-c-smoke ................   Passed    0.33 sec
+      Start 17: import-page-osmx
+23/37 Test #33: navigation-real-planner-demo .....   Passed    0.34 sec
+      Start 12: renderer-contracts
+24/37 Test #12: renderer-contracts ...............   Passed    0.14 sec
+      Start 20: member3-roadmodel
+25/37 Test #17: import-page-osmx .................   Passed    0.17 sec
+      Start 11: data-osmx
+26/37 Test #20: member3-roadmodel ................   Passed    0.04 sec
+      Start  6: member3-live-geometry
+27/37 Test #11: data-osmx ........................   Passed    0.02 sec
+      Start  9: navigation-simulation
+28/37 Test  #6: member3-live-geometry ............   Passed    0.02 sec
+      Start 36: navigation-location-fixtures
+29/37 Test  #7: map-current-location .............   Passed    0.23 sec
+      Start 32: navigation-route-deviation
+30/37 Test #36: navigation-location-fixtures .....   Passed    0.00 sec
+      Start 35: navigation-contracts
+31/37 Test  #9: navigation-simulation ............   Passed    0.01 sec
+      Start 18: member3-models
+32/37 Test #32: navigation-route-deviation .......   Passed    0.00 sec
+      Start 19: member3-astar
+33/37 Test #18: member3-models ...................   Passed    0.00 sec
+      Start  8: navigation-guidance
+34/37 Test #35: navigation-contracts .............   Passed    0.00 sec
+35/37 Test #19: member3-astar ....................   Passed    0.00 sec
+36/37 Test  #8: navigation-guidance ..............   Passed    0.17 sec
+37/37 Test  #2: user-system ......................   Passed    3.43 sec
+
+97% tests passed, 1 tests failed out of 37
+
+Total Test time (real) =  19.15 sec
+
+The following tests FAILED:
+	  3 - voice-bridge (Failed)
+Errors while running CTest

@@ -114,7 +114,7 @@ ImportResult OsmxDatasetLoader::parse(const QString& path, const ImportProgressC
 
     result.ok = true;
     result.formatVersion = info.formatVersion;
-    result.sourceName = QStringLiteral("OSMX v1（本地缓存）");
+    result.sourceName = QStringLiteral("OSMX v%1（本地缓存）").arg(info.formatVersion);
     result.sourceSha256 = parsed.sha256;
     result.importedAt = info.importedAt;
     result.hasBounds = info.bounds.valid;

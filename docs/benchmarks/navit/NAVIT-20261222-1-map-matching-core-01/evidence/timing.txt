@@ -1,0 +1,6 @@
+local 83160 KiB peak, 14.08 s
+b1 61212 KiB peak, 0.87 s
+b2 61248 KiB peak, 0.90 s
+local 4464 p50 1.416 p95 2.921 max 318.578 ms
+b1 4464 p50 0.115 p95 0.222 max 0.882 ms
+b2 4464 p50 0.121 p95 0.233 max 1.228 ms

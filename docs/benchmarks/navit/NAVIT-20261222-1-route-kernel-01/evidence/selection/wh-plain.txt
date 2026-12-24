@@ -1,0 +1,15 @@
+load 155.3 ms, build 93.3 ms, nodes 155223 edges 273172 car 171499
+[general, same rules] graph n=155223 m=273172 queries 168 local ok 164
+  LOCAL       query med 1.534 p95 5.810 ms
+  X-Dijkstra  query med 6.644 p95 11.164 ms | prep 19.9 ms mem 31.8 MiB | expanded med 73176 | reach-diff 0 local-relaxed 0 longer 0 shorter 0 maxrel 0.00e+00 bad 0 err 0
+  X-A*        query med 1.530 p95 6.808 ms | prep 32.4 ms mem 36.4 MiB | expanded med 9722 | reach-diff 0 local-relaxed 0 longer 0 shorter 0 maxrel 0.00e+00 bad 0 err 0
+  A2-A*       query med 1.680 p95 8.420 ms | prep 32.6 ms mem 30.1 MiB | expanded med 9722 | reach-diff 0 local-relaxed 0 longer 0 shorter 0 maxrel 0.00e+00 bad 0 err 0
+  A2-BiA*     query med 1.328 p95 6.922 ms | prep 31.1 ms mem 30.1 MiB | expanded med 7371 | reach-diff 0 local-relaxed 0 longer 0 shorter 0 maxrel 0.00e+00 bad 0 err 0
+  X-BiA*      query med 0.387 p95 2.600 ms | prep 271.6 ms mem 51.5 MiB | expanded med 1690 | reach-diff 0 local-relaxed 0 longer 0 shorter 0 maxrel 1.01e-15 bad 0 err 0
+[driving, X without junction rules] graph n=155223 m=171499 queries 160 local ok 158
+  LOCAL       query med 1.544 p95 7.553 ms
+  X-Dijkstra  query med 4.242 p95 7.454 ms | prep 12.8 ms mem 22.8 MiB | expanded med 49410 | reach-diff 0 local-relaxed 0 longer 0 shorter 8 maxrel 7.09e-02 bad 0 err 0 | banned-turn 0 gate 8 uturn 0
+  X-A*        query med 1.070 p95 4.679 ms | prep 24.3 ms mem 27.5 MiB | expanded med 7086 | reach-diff 0 local-relaxed 0 longer 0 shorter 8 maxrel 7.09e-02 bad 0 err 0 | banned-turn 0 gate 8 uturn 0
+  A2-A*       query med 1.131 p95 5.368 ms | prep 22.5 ms mem 23.6 MiB | expanded med 7086 | reach-diff 0 local-relaxed 0 longer 0 shorter 8 maxrel 7.09e-02 bad 0 err 0 | banned-turn 0 gate 8 uturn 0
+  A2-BiA*     query med 0.958 p95 4.663 ms | prep 21.5 ms mem 23.6 MiB | expanded med 5408 | reach-diff 0 local-relaxed 0 longer 0 shorter 8 maxrel 7.09e-02 bad 0 err 0 | banned-turn 0 gate 8 uturn 0
+  X-BiA*      query med 0.272 p95 1.828 ms | prep 185.5 ms mem 45.2 MiB | expanded med 1152 | reach-diff 0 local-relaxed 0 longer 0 shorter 8 maxrel 7.09e-02 bad 0 err 0 | banned-turn 0 gate 8 uturn 0

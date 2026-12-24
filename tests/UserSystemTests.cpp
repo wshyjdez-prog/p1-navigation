@@ -1,6 +1,7 @@
 // 1 号第 4 次作业：用户系统（收藏/历史/偏好）、离线数据页、语音控制接入地图导航的回归测试。
 // 全部使用临时 P1_STORAGE_DATA_DIR（真实 2 号 SQLite StorageAdapter），不访问真实用户数据；
 // 路网为与 BusinessTests 相同的合成 OSM（真实导入 → 真实 A*）。
+#include "app/ImportPage.h"
 #include "app/MainWindow.h"
 #include "app/NavigationWorkflow.h"
 #include "app/user/OfflinePage.h"
@@ -26,6 +27,8 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QMenu>
+#include <QMessageBox>
+#include <QPointer>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -71,7 +74,137 @@ private slots:
     }
     void cleanup() { dir_.reset(); }
 
-    // 偏好经 SQLite 持久化：主题、路线模式、语音引导、历史保留条数、启动恢复，重建窗口后仍在。
+    // 数据导入页删除数据集：正在导航时拒绝；删除正在使用的地图后地图页清空、启动恢复记录与瓦片缓存清除，
+    // 另一份数据、原始文件和收藏保留，且仍可加载。
+    void deleteDatasetInUse() {
+        const QString source = dir_->filePath("roads.osm");
+        QVERIFY(writeFile(source, roads()));
+        const auto keep = data::OsmImportParser(dir_->filePath("cache")).parse(source, {}, {}, {});
+        const auto used = data::OsmImportParser(dir_->filePath("cache")).parse(source, {}, {}, {});
+        QVERIFY(keep.ok && used.ok);
+        ui::Theme theme;
+        app::MainWindow window(theme, nullptr, dir_->filePath("cache"));
+        window.show();
+        auto* flow = window.workflow();
+        auto* page = window.findChild<app::ImportPage*>("importPage");
+        auto* list = window.findChild<QListWidget*>("importedDatasets");
+        auto* remove = window.findChild<QPushButton*>("removeDatasetButton");
+        auto* map = window.findChild<QWidget*>("mapPage");
+        auto* canvas = window.findChild<QWidget*>("mapRenderCanvas");
+        QVERIFY(page && list && remove && map && canvas);
+        QSignalSpy done(flow, &app::NavigationWorkflow::completed), removed(page, &app::ImportPage::datasetRemoved);
+        flow->load(used, 30.593, 114.305, 1);
+        QTRY_COMPARE_WITH_TIMEOUT(done.count(), 1, 10000);
+        QVERIFY(window.setCurrentPage("map"));
+        QTRY_VERIFY_WITH_TIMEOUT(canvas->property("tilesComplete").toBool(), 20000);
+        QString tiles;
+        QVERIFY(QMetaObject::invokeMethod(map, "tileCacheDirectory", Q_RETURN_ARG(QString, tiles), Q_ARG(p1::app::ImportResult, used)));
+        QVERIFY2(QFileInfo(tiles).isDir(), qPrintable(tiles));
+        QVERIFY(window.userData()->addFavorite(QStringLiteral("公司"), QPointF(114.307, 30.593)) > 0);
+        const auto lastDataset = [&] { return window.userData()->preference(app::UserDataService::kScopeApp, app::UserDataService::kLastDataset); };
+        QCOMPARE(lastDataset(), used.cachePath);
+
+        QVERIFY(window.setCurrentPage("import"));
+        const auto select = [&](const app::ImportResult& entry) {
+            for (int i = 0; i < list->count(); ++i)
+                if (list->item(i)->toolTip().startsWith(entry.cachePath)) { list->setCurrentRow(i); return true; }
+            return false;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(select(used), 10000);
+
+        // 模拟导航中：说明原因并拒绝。
+        flow->setEndpoint(true, QPointF(114.305, 30.593));
+        flow->setEndpoint(false, QPointF(114.307, 30.593));
+        flow->plan(*flow->startPoint(), *flow->endPoint());
+        QTRY_VERIFY_WITH_TIMEOUT(!flow->busy(), 10000);
+        auto* drive = window.findChild<ui::SimulatedDrive*>("simulatedDrive");
+        QVERIFY(drive && drive->start());
+        remove->click();
+        QVERIFY(!page->findChild<QMessageBox*>("datasetRemoveConfirm"));
+        auto* blocked = page->findChild<QMessageBox*>("datasetRemoveBlocked");
+        QVERIFY(blocked && blocked->text().contains(QStringLiteral("停止导航")));
+        blocked->close();
+        drive->stop();
+
+        remove->click();
+        auto* confirm = page->findChild<QMessageBox*>("datasetRemoveConfirm");
+        QVERIFY(confirm);
+        QVERIFY(confirm->informativeText().contains(QStringLiteral("地图页正在使用")));
+        QVERIFY(confirm->informativeText().contains(source));
+        for (auto* b : confirm->buttons()) if (b->text().contains(QStringLiteral("删除"))) { b->click(); break; }
+        QTRY_COMPARE_WITH_TIMEOUT(removed.count(), 1, 10000);
+        QCOMPARE(removed.at(0).at(1).toString(), QString());
+
+        QVERIFY(!QFile::exists(used.cachePath) && QFile::exists(source) && QFile::exists(keep.cachePath));
+        QVERIFY(!flow->state().network && !flow->activeDataset() && !flow->startPoint() && !flow->endPoint());
+        QVERIFY(flow->state().route.isEmpty());
+        bool hasMap = true;
+        QVERIFY(QMetaObject::invokeMethod(map, "hasMap", Q_RETURN_ARG(bool, hasMap)));
+        QVERIFY(!hasMap);
+        QTRY_VERIFY_WITH_TIMEOUT(!canvas->property("realDataset").toBool(), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(tiles), 10000);
+        QCOMPARE(lastDataset(), QString());
+        QVERIFY(!window.restoreLastMap());
+        QCOMPARE(window.userData()->favorites().size(), 1);
+
+        // 另一份数据仍可加载；删除未使用的数据不影响当前地图。
+        QTRY_COMPARE_WITH_TIMEOUT(list->count(), 1, 10000);
+        flow->load(keep, 30.593, 114.305, 1);
+        QTRY_VERIFY_WITH_TIMEOUT(!flow->busy(), 10000);
+        QVERIFY(flow->state().network);
+        QVERIFY(QMetaObject::invokeMethod(map, "hasMap", Q_RETURN_ARG(bool, hasMap)));
+        QVERIFY(hasMap);
+        QVERIFY(!flow->unloadDataset(used.cachePath));
+        QVERIFY(flow->state().network);
+    }
+
+    // 导航进行中销毁主窗口（用户直接关闭程序）：“导航停止”的 changed 通知必须在页面与用户数据服务
+    // 仍完整时发出。子对象的析构顺序取决于当前页（当前页被 raise 到最后析构），两种顺序都覆盖。
+    void destroyWindowWhileNavigating_data() {
+        QTest::addColumn<QString>("page");
+        QTest::newRow("map-destroyed-last") << QStringLiteral("map");
+        QTest::newRow("history-destroyed-last") << QStringLiteral("history");
+    }
+    void destroyWindowWhileNavigating() {
+        QFETCH(QString, page);
+        const QString source = dir_->filePath("roads.osm");
+        QVERIFY(writeFile(source, roads()));
+        const auto imported = data::OsmImportParser(dir_->filePath("cache")).parse(source, {}, {}, {});
+        QVERIFY(imported.ok);
+        ui::Theme theme;
+        auto window = std::make_unique<app::MainWindow>(theme, nullptr, dir_->filePath("cache"));
+        window->show();
+        auto* flow = window->workflow();
+        QSignalSpy done(flow, &app::NavigationWorkflow::completed);
+        flow->load(imported, 30.593, 114.305, 1);
+        QTRY_COMPARE_WITH_TIMEOUT(done.count(), 1, 10000);
+        flow->setEndpoint(true, QPointF(114.305, 30.593));
+        flow->setEndpoint(false, QPointF(114.307, 30.593));
+        flow->plan(*flow->startPoint(), *flow->endPoint());
+        QTRY_VERIFY_WITH_TIMEOUT(!flow->busy(), 10000);
+        const QPointer<ui::SimulatedDrive> drive = window->findChild<ui::SimulatedDrive*>("simulatedDrive");
+        const QPointer<QListWidget> favorites = window->findChild<QListWidget*>("favoriteList");
+        const QPointer<QListWidget> history = window->findChild<QListWidget*>("historyList");
+        const QPointer<app::UserDataService> userData = window->userData();
+        QVERIFY(drive && favorites && history && userData);
+        QVERIFY(window->setCurrentPage(page));
+        QVERIFY(drive->start());
+        QVERIFY(flow->liveNavigation().active);
+
+        int stopped = 0, incomplete = 0;
+        QObject probe;
+        connect(flow, &app::NavigationWorkflow::changed, &probe, [&] {
+            if (flow->liveNavigation().active) return;
+            ++stopped;
+            if (!drive || !favorites || !history || !userData) ++incomplete;
+        });
+        window.reset();
+        QVERIFY(stopped > 0);
+        QCOMPARE(incomplete, 0);
+        QVERIFY(!drive && !favorites && !userData);
+    }
+
+    // 偏好经 SQLite 持久化：主题、路线模式、路径规划算法、语音引导、历史保留条数、启动恢复，重建窗口后仍在。
     void preferencesPersistAcrossRestart() {
         {
             ui::Theme theme;
@@ -80,6 +213,8 @@ private slots:
             window.setCurrentPage("settings");
             window.findChild<QComboBox*>("themeCombo")->setCurrentIndex(1);
             window.findChild<QComboBox*>("routeModeCombo")->setCurrentIndex(1);
+            QVERIFY(window.findChild<QAction*>("routeAlgorithmCh")->isChecked());
+            window.findChild<QAction*>("routeAlgorithmBidirectional")->trigger();
             window.findChild<QCheckBox*>("voiceGuidanceCheck")->setChecked(false);
             auto* keep = window.findChild<QComboBox*>("historyLimitCombo");
             keep->setCurrentIndex(keep->findData(50));
@@ -93,6 +228,8 @@ private slots:
         QVERIFY(theme.isDark());
         QCOMPARE(window.workflow()->routeMode(), app::RouteMode::Driving);
         QCOMPARE(window.findChild<QComboBox*>("routeModeCombo")->currentIndex(), 1);
+        QCOMPARE(window.workflow()->routeAlgorithm(), app::RouteAlgorithm::BidirectionalAStar);
+        QVERIFY(window.findChild<QAction*>("routeAlgorithmBidirectional")->isChecked());
         QVERIFY(!window.findChild<QCheckBox*>("voiceGuidanceCheck")->isChecked());
         QVERIFY(!window.findChild<QPushButton*>("navigationVoice")->isChecked());
         QCOMPARE(window.findChild<QComboBox*>("historyLimitCombo")->currentData().toInt(), 50);

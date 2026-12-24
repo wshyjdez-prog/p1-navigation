@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_AUTOMOC ON)
-find_package(Qt6 6.4.2 EXACT REQUIRED COMPONENTS Widgets Concurrent Network)
+find_package(Qt6 6.4.2 EXACT REQUIRED COMPONENTS Widgets OpenGL OpenGLWidgets Concurrent Network)
 find_package(Boost 1.74 REQUIRED)
 include(CTest)
 if(BUILD_TESTING)
@@ -57,15 +57,29 @@ add_library(p1_ui STATIC
     src/ui/map/SimulatedDrive.h
     src/ui/map/AreaLabels.cpp
     src/ui/map/AreaLabels.h
+    src/ui/map/RoadStyle.h
+    src/ui/map/RouteSplit.cpp
+    src/ui/map/RouteSplit.h
+    src/ui/map/MapGlLayer.h
+    src/ui/map/FollowCamera.cpp
+    src/ui/map/FollowCamera.h
+    src/ui/map/SceneLabels.cpp
+    src/ui/map/SceneLabels.h
+    src/ui/map/BuildingStore.cpp
+    src/ui/map/BuildingStore.h
     src/ui/map/TilePyramid.cpp
     src/ui/map/TilePyramid.h
     src/ui/map/MapPage.h
     src/ui/map/MapRegionLoader.cpp
     src/ui/map/MapRegionLoader.h
+    src/app/BatchMatching.cpp
+    src/app/BatchMatching.h
     src/app/NavigationWorkflow.cpp
     src/app/NavigationWorkflowLive.cpp
     src/app/RoutingProfile.cpp
     src/app/RoutingProfile.h
+    src/app/TurnRestrictions.cpp
+    src/app/TurnRestrictions.h
     src/app/NavigationWorkflow.h
     src/app/guidance/RouteGuidance.cpp
     src/app/guidance/RouteGuidance.h
@@ -88,12 +102,14 @@ if(P1_BUILD_VOICE)
     set(P1_UI_VOICE_LIBRARIES p1_voice)
     target_compile_definitions(p1_ui PUBLIC P1_VOICE_AVAILABLE=1)
 endif()
-target_link_libraries(p1_ui PUBLIC p1_ui_common p1_import_page Qt6::Widgets p1_renderer p1_storage ${P1_UI_VOICE_LIBRARIES} PRIVATE Qt6::Concurrent Qt6::Network)
+target_link_libraries(p1_ui PUBLIC p1_ui_common p1_import_page Qt6::Widgets p1_renderer p1_storage ${P1_UI_VOICE_LIBRARIES} PRIVATE Qt6::OpenGLWidgets Qt6::Concurrent Qt6::Network)
 # 1 号：地图页真实定位（4 号 GeoClue2 LocationAdapter）；Qt6::DBus 缺失时只保留模拟定位。
 if(TARGET p1_pal_location)
     target_link_libraries(p1_ui PUBLIC p1_pal_location)
     target_compile_definitions(p1_ui PUBLIC P1_GEOCLUE2_AVAILABLE=1)
 endif()
+# 3D 建筑高度（武汉、新加坡），由 tools/building-heights 生成，随应用分发。
+target_compile_definitions(p1_ui PRIVATE "P1_BUILDING_HEIGHTS_SOURCE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/resources/building-heights\"")
 target_compile_options(p1_ui PRIVATE
     "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"
     "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
@@ -105,6 +121,7 @@ install(TARGETS p1-navigation RUNTIME DESTINATION bin)
 # 1 号：桌面入口（应用 ID p1-navigation，GeoClue2 按 desktop id 授权定位）。
 install(FILES packaging/linux/p1-navigation.desktop DESTINATION share/applications)
 # 1 号（第 4 次作业）：用户手册、API 文档与 README 随应用分发（帮助对话框指向此处）。
+install(DIRECTORY resources/building-heights/ DESTINATION share/p1-navigation/building-heights)
 install(FILES README.md docs/user-manual.md docs/api.md DESTINATION share/doc/p1-navigation)
 
 if(BUILD_TESTING)
@@ -188,12 +205,17 @@ if(BUILD_TESTING)
     target_link_libraries(p1-pyramid-tests PRIVATE p1_ui Qt6::Test)
     add_test(NAME tile-pyramid COMMAND p1-pyramid-tests)
     set_tests_properties(tile-pyramid PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    # 1 号：3D 建筑索引（标签高度、高度文件、building:part）与 3D 视图开关。
+    qt_add_executable(p1-buildings3d-tests tests/Buildings3DTests.cpp)
+    target_link_libraries(p1-buildings3d-tests PRIVATE p1_ui Qt6::OpenGLWidgets Qt6::Test)
+    add_test(NAME map-buildings-3d COMMAND p1-buildings3d-tests)
+    set_tests_properties(map-buildings-3d PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     qt_add_executable(p1-business-tests tests/BusinessTests.cpp)
     target_link_libraries(p1-business-tests PRIVATE p1_ui Qt6::Test)
     if(P1_FMM_BACKEND_DIR)
         target_compile_definitions(p1-business-tests PRIVATE P1_FMM_BACKEND_DIR_CONFIGURED=1)
     endif()
-    add_test(NAME business-workflow COMMAND p1-business-tests regionalRoads routeAndCancel uiPipeline automaticMapRegions clarityMenu drivingModeExcludesNonCarRoads routeModeMenu poiSearchGoHere mapNavigateGpsAndDrag mapRealLocationSelector mapLocateMe matchingBackendLookup planningExpandsAreaWhenRouteLeavesIt longRouteUsesTieredNetwork panZoomKeepsVisibleMapBeforeWorkerReturns newestMapRegionWins trackPointsExportAndMatch malformedTrajectory)
+    add_test(NAME business-workflow COMMAND p1-business-tests regionalRoads routeAndCancel uiPipeline automaticMapRegions clarityMenu gpuSwitchWithoutGpu gpuMatchesCpu drivenRouteIsNotShown drivingObeysTurnRestrictions drivingAccessFollowsNavit drivingModeExcludesNonCarRoads routeModeMenu poiSearchGoHere mapNavigateGpsAndDrag mapRealLocationSelector mapLocateMe batchMatchingPlan matchingBackendLookup planningExpandsAreaWhenRouteLeavesIt longRouteUsesTieredNetwork panZoomKeepsVisibleMapBeforeWorkerReturns newestMapRegionWins trackPointsExportAndMatch malformedTrajectory)
     set_tests_properties(business-workflow PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     qt_add_executable(p1-live-navigation-tests tests/LiveNavigationTests.cpp)
@@ -205,6 +227,9 @@ if(BUILD_TESTING)
         adaptiveMatchError routeSnapPrior)
     # 1 号：定位到我的位置（GeoClue2 优先，IP 定位兜底；测试源 + 本地 JSON，不联网）。
     add_test(NAME map-current-location COMMAND p1-live-navigation-tests currentLocationResponses currentLocationFallback)
+    # 掉头后沿原路线返回：距离始终接近 0，靠行驶方向判定偏航（DEC-20261222-1-offroute-direction-01）。
+    add_test(NAME offroute-direction COMMAND p1-live-navigation-tests turningRoundReroutes turningRoundInTheDrive)
+    set_tests_properties(offroute-direction PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     if(UNIX AND P1_FMM_EXECUTABLE)
         get_filename_component(p1_fmm_bin "${P1_FMM_EXECUTABLE}" DIRECTORY)
         set(P1_UBODT_EXECUTABLE "${p1_fmm_bin}/ubodt_gen" CACHE FILEPATH "FMM UBODT generator for live navigation tests")
@@ -216,7 +241,7 @@ if(BUILD_TESTING)
             gapAndStaleRegression missingDbfRegression movingCandidate incomingEdgeRemainsOnRoute
             cancelledRerouteRetainsPhysicalSlot
             candidateWaitsForLatest incompatibleCandidate sixSecondIntegrity initialPreparationRejected
-            legalEmptyTableAndManualMatching preparationBudgetRecovers integrityBudgetStops)
+            legalEmptyTableAndManualMatching batchMatchingFitsTableLimit preparationBudgetRecovers integrityBudgetStops)
         # 1 号：地图页模拟导航全链路（真值 → 模拟 GPS → 真实 FMM → 拖离路线偏航 → 重算 → 到达）。
         add_test(NAME map-simulated-drive-fmm COMMAND p1-live-navigation-tests simulatedDriveMatchesReroutesAndArrives realLocationDrive slowMatchingStillShowsVehicle dragJustOffRouteResumes)
         set_tests_properties(map-simulated-drive-fmm PROPERTIES TIMEOUT 180 ENVIRONMENT

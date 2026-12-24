@@ -2,7 +2,9 @@
 #ifdef Q_OS_LINUX
 #include "MatchingAssetCache.h"
 #endif
+#include "BatchMatching.h"
 #include "NavigationRuntime.h"
+#include "TurnRestrictions.h"
 #include "contracts/ImportedDataset.h"
 #include "data/osmx/OsmxParser.h"
 #include "data/osmx/OsmxStore.h"
@@ -324,8 +326,11 @@ MatchingNetwork prepareMatchingNetwork(const RoadNetwork& network, const algorit
     const QString generator = ubodt.isEmpty() ? backend("ubodt_gen") : ubodt;
     for (const auto& executable : {matcher, generator}) {
         const QFileInfo info(executable);
-        if (!info.isAbsolute() || !info.isFile() || !info.isExecutable())
-            throw MatchingNetworkError(algorithms::FmmStatus::ExecutionFailed, "FMM 或 ubodt_gen 不可用");
+        if (!info.isAbsolute() || !info.isFile() || !info.isExecutable()) {
+            const QString problem = fmm.isEmpty() && ubodt.isEmpty() ? NavigationWorkflow::matchingBackendProblem() : QString{};
+            throw MatchingNetworkError(algorithms::FmmStatus::ExecutionFailed,
+                problem.isEmpty() ? QStringLiteral("FMM 或 ubodt_gen 不可用") : problem);
+        }
     }
     if (!network.roads || graph.edges.empty() || version.isEmpty())
         throw MatchingNetworkError(algorithms::FmmStatus::InvalidConfiguration, "匹配路网无有效版本或有向边");
@@ -380,29 +385,34 @@ MatchingNetwork prepareMatchingNetwork(const RoadNetwork& network, const algorit
     return result;
 }
 
+algorithms::roadmodel::Profile roadProfile(RouteMode mode) {
+    return mode==RouteMode::Driving?algorithms::roadmodel::Profile::Driving:algorithms::roadmodel::Profile::General;
+}
+
 // Live reroute on a network snapshot: same RoadModel (R*-tree snap +
 // Boost.Graph CSR A*) as plan(); `graph` is the matching graph of the mode.
 algorithms::RoutePath planOnSnapshot(const RoadNetwork& network, const algorithms::model::GraphData& graph,
-    RouteMode mode, QPointF start, QPointF end, const algorithms::Cancellation& token) {
+    RouteMode mode, QPointF start, QPointF end, const algorithms::Cancellation& token, RouteAlgorithm algorithm) {
     check(token);
     const bool driving = mode == RouteMode::Driving;
-    const auto profile = driving ? algorithms::roadmodel::Profile::Driving : algorithms::roadmodel::Profile::General;
+    const auto profile = roadProfile(mode);
     if (driving && (graph.edges.empty() || network.model->edge_count(profile) == 0))
         throw std::runtime_error("行车模式：当前工作区域没有机动车可通行道路");
     const auto a = snap(network, start, driving, true);
     const auto b = snap(network, end, driving, false);
-    return network.model->route(a, b, profile, token);
+    return network.model->route(a, b, profile, token, {}, algorithm);
 }
 
 algorithms::RoutePath planFromNode(const RoadNetwork& network, const algorithms::model::GraphData& graph,
-    RouteMode mode, quint32 startNode, QPointF end, const algorithms::Cancellation& token) {
+    RouteMode mode, quint32 startNode, QPointF end, const algorithms::Cancellation& token,
+    std::optional<algorithms::model::EdgeId> arriving, RouteAlgorithm algorithm) {
     check(token);
     const bool driving = mode == RouteMode::Driving;
-    const auto profile = driving ? algorithms::roadmodel::Profile::Driving : algorithms::roadmodel::Profile::General;
+    const auto profile = roadProfile(mode);
     if (driving && (graph.edges.empty() || network.model->edge_count(profile) == 0))
         throw std::runtime_error("行车模式：当前工作区域没有机动车可通行道路");
     const auto b = snap(network, end, driving, false);
-    return network.model->route(startNode, b, profile, token);
+    return network.model->route(startNode, b, profile, token, arriving, algorithm);
 }
 
 QVector<QPointF> geographicRoute(const RoadNetwork& network, const std::vector<algorithms::model::MetricPoint>& geometry) {
@@ -437,14 +447,19 @@ std::shared_ptr<const RoadNetwork> NavigationWorkflow::buildNetwork(std::shared_
     }
     // Car rule per way (Navit car profile, DEC-20261111-1-route-mode-01).
     std::vector<signed char> car(n->roads->wayCount(),-1);
+    auto carWay=[&](quint32 way) {
+        if(car[way]<0) car[way]=carAllowed(*n->roads,way)?1:0;
+        return car[way]==1; };
     in.edges.reserve(size_t(n->roads->edges().size()));
     for(int i=0;i<n->roads->edges().size();++i) {
         if(i%4096==0) { check(cancel); }
         const auto& e=n->roads->edgeAt(quint32(i));
         if(e.from==e.to||e.lengthMeters<=0) continue;
-        if(car[e.way]<0) car[e.way]=carAllowed(*n->roads,e.way)?1:0;
-        in.edges.push_back({algorithms::model::EdgeId(quint64(i)+1),e.from,e.to,car[e.way]==1});
+        in.edges.push_back({algorithms::model::EdgeId(quint64(i)+1),e.from,e.to,carWay(e.way)});
     }
+    // Junction rules for driving: turn restrictions and nodes closed to cars.
+    auto rules=drivingRules(*n->roads,carWay);
+    in.bans=std::move(rules.bans);in.blocked_nodes=std::move(rules.blockedNodes);
     n->model=algorithms::roadmodel::build(std::move(in),cancel);
     return n;
 }
@@ -464,7 +479,40 @@ algorithms::model::GraphData NavigationWorkflow::drivingGraph(const RoadNetwork&
 }
 void NavigationWorkflow::setRouteMode(RouteMode mode) {
     if(mode==routeMode_) return;
-    routeMode_=mode;status_=QString("已切换为%1").arg(routeModeName(mode));emit changed();
+    routeMode_=mode;status_=QString("已切换为%1").arg(routeModeName(mode));prepareRouteKernel();emit changed();
+}
+void NavigationWorkflow::setRouteAlgorithm(RouteAlgorithm algorithm) {
+    if(algorithm==routeAlgorithm_) return;
+    routeAlgorithm_=algorithm;prepareRouteKernel();
+    if(state_.network&&!busy_) {
+        status_=QString("路径规划算法已切换为 %1").arg(routeAlgorithmName(algorithm));
+        if(!routeKernelReady()) kernelStatus_=status_+=QStringLiteral("，正在后台准备，完成前使用 A*");
+    }
+    emit changed();
+}
+bool NavigationWorkflow::routeKernelReady() const {
+    return state_.network&&state_.network->model->prepared(routeAlgorithm_,roadProfile(routeMode_));
+}
+void NavigationWorkflow::prepareRouteKernel() {
+    const auto n=state_.network;
+    if(kernelNetwork_.lock()==n&&kernelMode_==routeMode_&&kernelAlgorithm_==routeAlgorithm_) return; // running or done
+    if(kernelToken_) kernelToken_->store(true);
+    kernelToken_.reset();kernelNetwork_=n;kernelMode_=routeMode_;kernelAlgorithm_=routeAlgorithm_;
+    if(!n) return;
+    kernelToken_=std::make_shared<std::atomic_bool>(false);
+    // The task owns the network, so a network that is replaced meanwhile stays
+    // valid. A* has nothing to prepare, but this frees the kernels in memory.
+    kernelPool_.start([this,n,token=kernelToken_,algorithm=routeAlgorithm_,mode=routeMode_]{
+        const bool ok=n->model->prepare(algorithm,roadProfile(mode),token);
+        // The destructor waits for this task, so `this` is alive here.
+        if(algorithm!=RouteAlgorithm::AStar) QMetaObject::invokeMethod(this,[this,token,ok]{
+            if(token->load()) return;
+            if(!kernelStatus_.isEmpty()&&status_==kernelStatus_)
+                status_=(ok?QStringLiteral("%1 已准备好"):QStringLiteral("%1 无法用于当前路网，继续使用 A*")).arg(routeAlgorithmName(routeAlgorithm_));
+            kernelStatus_.clear();
+            emit changed();emit routeKernelFinished(ok);
+        },Qt::QueuedConnection);
+    });
 }
 QString NavigationWorkflow::runtimeStatus() const {
     return QString("工作线程 %1/%2 · 导航任务 %3 · %4").arg(pool_.activeThreadCount())
@@ -516,14 +564,16 @@ void NavigationWorkflow::run(const QString& kind,std::function<WorkflowResult(st
         if(r.ok) { if(kind=="加载路网") { state_=r; pickMode_=0; data::OsmxStore::shared().publish(r.network->roads);
                 activeDataset_=pendingDataset_;++datasetRevision_;startPoint_.reset();endPoint_.reset();
             }
-            else if(kind=="A* 规划") { state_.route=r.route; state_.distanceM=r.distanceM;
-                state_.routeGeometry=r.routeGeometry;state_.destination=r.destination;state_.routeMode=r.routeMode;
+            else if(kind=="路线规划") { state_.route=r.route; state_.distanceM=r.distanceM;
+                state_.routeGeometry=r.routeGeometry;state_.destination=r.destination;state_.routeMode=r.routeMode;state_.tiered=r.tiered;state_.expandedToM=r.expandedToM;
                 if(r.network) state_.network=r.network;
                 if(r.loadedArea.valid) state_.loadedArea=r.loadedArea;
+                planned_={r.origin.value(),r.destination.value(),r.routeMode,state_.network};
             }
-            else { state_.observations=r.observations; state_.matched=r.matched;
+            else { state_.observations=r.observations; state_.matched=r.matched; state_.liveTrail=false;
                 // Matching may have reloaded the roads around the track points.
                 if(r.network) { state_.network=r.network; if(r.loadedArea.valid) state_.loadedArea=r.loadedArea; } } }
+        prepareRouteKernel();
         emit changed(); emit completed(kind,r.ok);
     });
     w->setFuture(QtConcurrent::run(&pool_,[fn=std::move(fn),token] {
@@ -585,6 +635,25 @@ void NavigationWorkflow::loadNearRoads(const ImportResult& entry,const QVector<Q
         return loadRoads(entry,candidates,radiusKm,true,c,[c](auto ds){return buildNetwork(ds,c);});
     });
 }
+bool NavigationWorkflow::usesDataset(const QString& cachePath) const {
+    return !cachePath.isEmpty()&&((activeDataset_&&activeDataset_->cachePath==cachePath)||
+        (busy_&&pendingDataset_&&pendingDataset_->cachePath==cachePath));
+}
+bool NavigationWorkflow::unloadDataset(const QString& cachePath) {
+    if(!usesDataset(cachePath)) return false;
+    const bool loaded=activeDataset_&&activeDataset_->cachePath==cachePath;
+    stopNavigation();
+    for(const auto& c:cancellations_) c->store(true);
+    ++generation_;busy_=false;pendingDataset_.reset();
+    if(loaded) {
+        activeDataset_.reset();++datasetRevision_;state_={};lastResult_={};metrics_.clear();
+        pickMode_=0;startPoint_.reset();endPoint_.reset();trackPoints_.clear();
+        prepareRouteKernel();
+        status_=QStringLiteral("当前地图的数据集已删除，请选择其他地图或重新导入");
+    } else status_=QStringLiteral("已取消加载：数据集已删除");
+    emit changed();
+    return true;
+}
 void NavigationWorkflow::plan(QPointF start,QPointF end) {
     stopNavigation();
     auto n=state_.network;
@@ -592,7 +661,12 @@ void NavigationWorkflow::plan(QPointF start,QPointF end) {
     const auto entry=activeDataset_;
     const auto loadedArea=state_.loadedArea;
     const auto mode=routeMode_;
-    run("A* 规划",[n,entry,start,end,loadedArea,mode](auto c) mutable {
+    const auto algorithm=routeAlgorithm_;
+    // Planning the same pair again keeps its (possibly enlarged or tiered)
+    // network, so a kernel prepared for that network is really used.
+    const auto known=n&&planned_.network.lock()==n&&planned_.start==start&&planned_.end==end&&planned_.mode==mode
+        ?std::optional(std::pair{state_.tiered,state_.expandedToM}):std::nullopt;
+    run("路线规划",[n,entry,start,end,loadedArea,mode,algorithm,known](auto c) mutable {
         if(!n) throw std::runtime_error("请先加载路网");
         if(!std::isfinite(start.x())||!std::isfinite(start.y())||!std::isfinite(end.x())||!std::isfinite(end.y())||
             std::abs(start.x())>180||std::abs(end.x())>180||std::abs(start.y())>85||std::abs(end.y())>85)
@@ -609,7 +683,7 @@ void NavigationWorkflow::plan(QPointF start,QPointF end) {
         // Long routes exceed the full-detail limits (0.3°x0.5° / 250k nodes);
         // they fall back to the tiered network below instead of failing here.
         QString detailedLimit;
-        if(regional&&(!contains(start)||!contains(end))) {
+        if(regional&&!known&&(!contains(start)||!contains(end))) {
             // Reuse the approved regional adapter; map panning never cancels a
             // route calculation. Query both endpoints with room for nearby links.
             area=around(1000);
@@ -617,14 +691,14 @@ void NavigationWorkflow::plan(QPointF start,QPointF end) {
             catch(const std::exception& e) { if(c&&c->load()) throw; detailedLimit=QString::fromUtf8(e.what()); n.reset(); }
         }
         const bool driving=mode==RouteMode::Driving;
-        auto attempt=[&](const RoadNetwork& net){return planOnSnapshot(net,net.graph(),mode,start,end,c);};
+        auto attempt=[&](const RoadNetwork& net){return planOnSnapshot(net,net.graph(),mode,start,end,c,algorithm);};
         algorithms::RoutePath path;
         if(n) path=attempt(*n); else path.status=algorithms::RouteStatus::Unreachable;
         // A route may have to leave the loaded rectangle (round a lake, to a
         // bridge, through a one-way system). When no directed path exists, the
         // standard-OSM area grows 2 -> 4 -> 8 km beyond the endpoints and A*
         // runs again, until the network size limit of buildNetwork is reached.
-        double expandedTo=0;QString stopped;
+        double expandedTo=known?known->second:0;QString stopped;
         for(double margin:{2000.,4000.,8000.}) {
             if(!regional||!n||path.status!=algorithms::RouteStatus::Unreachable) break;
             check(c);const auto wider=around(margin);
@@ -638,7 +712,7 @@ void NavigationWorkflow::plan(QPointF start,QPointF end) {
         // endpoint, motorway..tertiary within 15 km, and in the endpoint box
         // grown by 25% of the distance (>= 5 km) motorway..primary, or only
         // motorway/trunk beyond 100 km. Same A*, same snapping and route mode.
-        bool tiered=false;
+        bool tiered=known&&known->first;
         if(regional&&path.status==algorithms::RouteStatus::Unreachable) {
             check(c);
             auto box=[&](QPointF p,double m)->data::OsmxBounds{const double dy=m/111195.08,dx=dy/std::cos(p.y()*std::acos(-1.)/180.);
@@ -669,10 +743,15 @@ void NavigationWorkflow::plan(QPointF start,QPointF end) {
         WorkflowResult r; r.ok=true; r.network=n; r.loadedArea=area;r.distanceM=path.total_distance_m; r.algorithmMs=path.elapsed_ms; r.count=int(path.edges.size());
         r.route=geographicRoute(*n,path.geometry);
         r.routeGeometry=std::make_shared<const std::vector<algorithms::model::MetricPoint>>(std::move(path.geometry));
-        r.destination=end;
-        r.routeMode=mode;
-        r.message=QString("%1 · A* 路线 %2 m · %3 条边；两端 500 m 内吸附，遵循单行线/通行限制%4").arg(routeModeName(mode)).arg(r.distanceM,0,'f',1).arg(r.count)
-            .arg(driving?"，不含人行道/步道/台阶等非机动车道路（参照 Navit 车辆配置）":"");
+        r.origin=start;r.destination=end;
+        r.routeMode=mode;r.tiered=tiered;r.expandedToM=expandedTo;
+        r.message=QString("%1 · %5 路线 %2 m · %3 条边；两端 500 m 内吸附，遵循单行线/通行限制%4").arg(routeModeName(mode)).arg(r.distanceM,0,'f',1).arg(r.count)
+            .arg(driving?"，不含人行道/步道/台阶等非机动车道路（参照 Navit 车辆配置），并遵守数据中标注的转向限制":"",QString::fromUtf8(path.algorithm));
+        if(!path.message.empty()) r.message+=QString("；注意：%1").arg(QString::fromStdString(path.message));
+        if(algorithm!=RouteAlgorithm::AStar&&path.algorithm==std::string("A*"))
+            r.message+=n->model->prepared(algorithm,roadProfile(mode))
+                ?QString("；%1 无法回答本次查询，由 A* 计算").arg(routeAlgorithmName(algorithm))
+                :QString("；%1 尚未准备好，本次由 A* 计算").arg(routeAlgorithmName(algorithm));
         if(tiered) r.message+=QString("；远距离：按 Navit route_depth 方式分级加载（两端 3 km 全部道路、15 km 内三级路以上、走廊内主干道），中段只走主干道，可能不是严格最短");
         else if(expandedTo>0) r.message+=QString("；路线需绕出原区域，规划区域已自动扩大到起终点外 %1 km").arg(expandedTo/1000);
         return r;
@@ -745,14 +824,25 @@ void NavigationWorkflow::runMatch(QVector<QPointF> geoPoints,QString path) {
         }
         std::vector<algorithms::FmmPoint> points;
         for(const auto& g:geoPoints) { r.observations.append(g); const auto p=n->project(g); points.push_back({p.x(),p.y()}); }
-        const auto prepared=prepareMatchingNetwork(*n,n->graph(),n->version,c,{}, {},120000);
+        algorithms::FmmConfig defaults;
+#ifdef Q_OS_LINUX
+        const auto plan=planBatchMatching(n->graph(),points,defaults.radius,std::min(fmmcache::entryLimit,fmmcache::cacheBudget()),c);
+#else
+        const BatchPlan plan;
+#endif
+        auto prepared=prepareMatchingNetwork(*n,plan.nearby?*plan.nearby:n->graph(),n->version,c,{}, {},120000,plan.ubodtDeltaM);
+        // Two-point edges crowd a point's surroundings: with FMM's default of 8 the right
+        // road is often not among the candidates on dense footpath networks.
+        prepared.config.candidates=48;
         const auto matched=algorithms::runFmm(prepared.config,points,c);
+        if(matched.status==algorithms::FmmStatus::NoMatch)
+            throw std::runtime_error(QString("没有找到连贯的道路：请检查轨迹点是否都在道路附近，且相邻两点沿路距离小于 %1 m").arg(plan.ubodtDeltaM).toStdString());
         if(matched.status!=algorithms::FmmStatus::Matched) throw std::runtime_error((matched.message+" "+matched.processLog.right(500)).toStdString());
         for(const auto& p:matched.matchedGeometry) r.matched.append(n->unproject({p.x,p.y}));
         if(r.matched.size()<2) throw std::runtime_error("匹配没有返回可绘制几何");
         r.ok=true; r.count=int(points.size()); r.algorithmMs=matched.elapsedMs;
-        r.message=QString("真实 FMM/HMM 匹配成功 · %1 点 / %2 条路径边；UBODT 阈值 2000 m，断点间距须在阈值内")
-            .arg(points.size()).arg(matched.completePath.size()); return r;
+        r.message=QString("真实 FMM/HMM 匹配成功 · %1 点 / %2 条路径边；相邻点沿路距离须小于 %3 m")
+            .arg(points.size()).arg(matched.completePath.size()).arg(plan.ubodtDeltaM); return r;
     });
 }
 }

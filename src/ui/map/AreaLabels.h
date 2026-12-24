@@ -66,8 +66,21 @@ QVector<AreaLabel> queryAreaLabels(data::detail::Db& db,QRectF worldRect,int z);
 // neighbours, so every tile that sees it draws it identically (seamless
 // across tile borders). Priority: roads before areas; then length/clearance;
 // then water/green/landuse/building; then id.
-struct AreaLabelCandidate { AreaLabel label; QPointF pixel; };
-struct PlacedAreaLabel { QRectF box; QString text; data::MapAreaKind kind; qint64 id; bool road=false; };
+// angleDeg: clockwise on screen around the box centre, (-90, 90]; 0 = horizontal.
+struct AreaLabelCandidate { AreaLabel label; QPointF pixel; double angleDeg=0; };
+struct PlacedAreaLabel {
+    QRectF box; QString text; data::MapAreaKind kind; qint64 id; bool road=false; double angleDeg=0;
+    QRectF bounds() const; // axis-aligned bounds of the rotated box
+};
+bool labelBoxesOverlap(const QRectF& a,double angleA,const QRectF& b,double angleB);
+// Geometry of the road that carries a road label; empty when it is not found.
+QVector<QPointF> findRoadPath(data::detail::Db& db,const AreaLabel& label);
+// Direction of the road under its name at this resolution (metres per pixel).
+// 0 (horizontal) without geometry or where the road bends too much for
+// straight text. Depends only on the label and level: identical in every tile.
+double roadLabelAngle(const QVector<QPointF>& path,QPointF anchor,const QString& name,double resolution);
+// Size of a name with its padding; text: as shown, shortened when it is too long.
+QSizeF areaLabelSize(const AreaLabel& label,QString* text);
 // Extra pixels around a raster whose anchors must be considered.
 qreal areaLabelQueryMarginPixels();
 QVector<PlacedAreaLabel> placeAreaLabels(QVector<AreaLabelCandidate> candidates);

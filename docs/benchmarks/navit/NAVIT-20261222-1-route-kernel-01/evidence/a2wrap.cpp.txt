@@ -1,0 +1,6 @@
+#include "algorithms.hpp"
+using namespace route_cpp17;
+struct H{RoadGraph g;double s;BidirectionalAStarIndex b;};
+extern "C" void* a2_create(int64_t n,const int64_t*ip,const int64_t*ix,const double*w,const int64_t*id,const double*lon,const double*lat){auto*h=new H;h->g.outgoing.resize(n);h->g.coordinates.resize(n);for(int64_t u=0;u<n;++u){h->g.coordinates[u]={lon[u],lat[u]};for(auto i=ip[u];i<ip[u+1];++i)h->g.outgoing[u].push_back({(int)ix[i],w[i],id[i]});}h->s=estimate_astar_haversine_scale(h->g);h->b=prepare_bidirectional_astar(h->g,h->s);return h;}
+extern "C" void a2_destroy(void*p){delete(H*)p;}
+extern "C" double a2_run(void*p,int kind,int64_t s,int64_t t,int64_t*edges,int64_t*ne,uint64_t*ex){auto*h=(H*)p;PathResult r=kind==0?astar(h->g,s,t,h->s,false):bidirectional_astar(h->g,h->b,s,t);*ne=r.edges.size();for(size_t i=0;i<r.edges.size();++i)edges[i]=r.edges[i];*ex=r.expanded;return r.cost;}

@@ -665,7 +665,8 @@ private slots:
             QVERIFY(!s.flow.liveNavigation().rerouting);
             QVERIFY(s.flow.navigationTaskCount() >= 1);
         } else if (cause == "reverse") {
-            QVERIFY(s.match(4, parallelLat, corridorLon(21)));
+            // Back by 21 m: the in-process HMM needs 20 m of travel to tell the direction.
+            QVERIFY(s.match(4, parallelLat, corridorLon(11)));
             const auto p0 = s.flow.liveNavigation().matchedEdge;
             QVERIFY(p0);
             const auto roads = s.flow.state().network->roads;
@@ -743,6 +744,46 @@ private slots:
         QVERIFY2(done[0][1].toBool(), qPrintable(s.flow.status()));
         QVERIFY(s.flow.state().matched.size() > 2);
         qInfo() << "legal empty table and shared preparation for manual match" << s.flow.status();
+    }
+
+    // Dense roads: the 2000 m distance table exceeds the storage limit, so batch matching
+    // must keep to the nearby roads and a smaller threshold instead of failing.
+    void batchMatchingFitsTableLimit() {
+        Scenario s;
+        constexpr int side = 40;
+        constexpr double step = 0.00036;  // about 40 m
+        QByteArray xml("<osm version='0.6'>");
+        for (int i = 0; i < side * side; ++i)
+            xml += QString("<node id='%1' lat='%2' lon='%3'/>").arg(i + 1).arg(30.590 + i / side * step, 0, 'f', 7)
+                .arg(114.296 + i % side * step, 0, 'f', 7).toUtf8();
+        for (int line = 0; line < 2 * side; ++line) {
+            xml += "<way id='" + QByteArray::number(10000 + line) + "'>";
+            for (int k = 0; k < side; ++k)
+                xml += "<nd ref='" + QByteArray::number(1 + (line < side ? line * side + k : k * side + line - side)) + "'/>";
+            xml += "<tag k='highway' v='residential'/></way>";
+        }
+        const auto osm = s.dir.filePath("grid.osm"), csv = s.dir.filePath("grid.csv");
+        QByteArray points("latitude,longitude\n");
+        for (int i = 0; i < 12; ++i)
+            points += QByteArray::number(30.590 + 10 * step + 0.00002, 'f', 7) + ',' + QByteArray::number(114.2975 + i * 0.0003, 'f', 7) + '\n';
+        QVERIFY(writeFile(osm, xml + "</osm>") && writeFile(csv, points));
+        const auto entry = data::OsmImportParser(s.dir.filePath("cache")).parse(osm, {}, {}, {});
+        QVERIFY(entry.ok);
+        QSignalSpy done(&s.flow, &app::NavigationWorkflow::completed);
+        s.flow.load(entry, 30.597, 114.303, 1.5);
+        QVERIFY(await([&] { return done.count() == 1; }) && done.last()[1].toBool());
+        const auto budget = qgetenv("P1_FMM_CACHE_BYTES"), cache = qgetenv("P1_FMM_CACHE_DIR");
+        qputenv("P1_FMM_CACHE_BYTES", "20000000");  // the full table needs about 80 MB
+        qputenv("P1_FMM_CACHE_DIR", s.dir.filePath("assets").toUtf8());
+        s.flow.match(csv);
+        const bool finished = await([&] { return done.count() == 2; }, 30000);
+        if (budget.isNull()) qunsetenv("P1_FMM_CACHE_BYTES"); else qputenv("P1_FMM_CACHE_BYTES", budget);
+        if (cache.isNull()) qunsetenv("P1_FMM_CACHE_DIR"); else qputenv("P1_FMM_CACHE_DIR", cache);
+        QVERIFY(finished);
+        QVERIFY2(done.last()[1].toBool(), qPrintable(s.flow.status()));
+        QVERIFY2(!s.flow.status().contains("2000 m"), qPrintable(s.flow.status()));
+        for (const auto& p : s.flow.state().matched) QVERIFY(std::abs(p.y() - (30.590 + 10 * step)) < 1e-6);
+        qInfo() << s.flow.status();
     }
 
     void preparationBudgetRecovers() {
@@ -1103,8 +1144,8 @@ private slots:
         QVERIFY2(drive.arrived(), qPrintable(drive.phase()));
     }
 
-    // 1 号（2026-12-03）回归：FMM 单次耗时超过定位间隔时，每个结果到达时都已有更新的定位点，
-    // 旧实现只在“结果属于最新定位点”时发布匹配位置，车辆图标永远不出现（匹配轨迹却在增长）。
+    // 1 号（2026-12-03）回归：单次匹配耗时超过定位间隔时，每个结果到达时都已有更新的定位点，
+    // 只发布“属于最新定位点”的结果会让车辆图标永远不出现。用指定的慢速 FMM 程序复现。
     void slowMatchingStillShowsVehicle() {
         if (qEnvironmentVariable("P1_FMM_EXECUTABLE").isEmpty() || qEnvironmentVariable("P1_UBODT_EXECUTABLE").isEmpty())
             QSKIP("需要 P1_FMM_EXECUTABLE 与 P1_UBODT_EXECUTABLE");
@@ -1112,29 +1153,21 @@ private slots:
         const auto wrapper = s.dir.filePath("fmm-slow");
         QVERIFY(writeFile(wrapper, "#!/bin/sh\nsleep 1.3\nexec " + shellQuote(s.options.fmmExecutable) + " \"$@\"\n"));
         QVERIFY(QFile::setPermissions(wrapper, QFileDevice::ReadOwner|QFileDevice::WriteOwner|QFileDevice::ExeOwner));
-        qputenv("P1_FMM_EXECUTABLE", wrapper.toUtf8());
+        s.options.fmmExecutable = wrapper;
         QVERIFY2(s.load(), qPrintable(s.flow.status()));
-        ui::SimulatedDrive drive(&s.flow);   // real-time ticking: one fix per second
-        drive.setVoiceEnabled(false);
-        const bool started = drive.start();
-        // The FMM path is resolved during the (background) preparation: restore afterwards.
-        const bool prepared = await([&]{ return !s.flow.liveNavigation().preparing && s.flow.liveNavigation().matchStatus; }, 30000);
-        qputenv("P1_FMM_EXECUTABLE", s.options.fmmExecutable.toUtf8());
-        QVERIFY2(started, qPrintable(drive.lastError()));
-        QVERIFY(prepared);
-        QVERIFY2(await([&]{ return s.flow.state().matched.size() >= 2; }, 15000), qPrintable(s.flow.status()));
-        // The vehicle icon needs the drive's snapshot at a matched position.
-        QVERIFY2(await([&]{ return drive.snapshot() && drive.snapshot()->currentPosition && drive.matchedPosition(); }, 6000),
-                 qPrintable(QStringLiteral("trail %1 points, no vehicle · %2").arg(s.flow.state().matched.size()).arg(drive.phase())));
-        // And it keeps following the newest results.
-        const auto first = *drive.matchedPosition();
-        QVERIFY(await([&]{ return drive.matchedPosition() && *drive.matchedPosition() != first; }, 8000));
-        // Shown from the display channel; the confirmed match (navigation decisions) still only
-        // ever holds a latest-fix result, which with this slow FMM is older or absent.
+        QVERIFY2(s.start(), qPrintable(s.flow.status()));
         const auto& live = s.flow.liveNavigation();
-        QVERIFY(live.displayMatch);
-        QVERIFY(!live.match || live.match->locationSeq <= live.displayMatch->locationSeq);
-        drive.stop();
+        std::vector<quint64> shown;
+        for (int second = 0; second < 8; ++second) {   // one fix per second, in real time
+            s.push(second, routeLat, 114.3005 + second * 0.0001);
+            QTest::qWait(1000);
+            if (live.displayMatch && (shown.empty() || shown.back() != live.displayMatch->locationSeq))
+                shown.push_back(live.displayMatch->locationSeq);
+            // The confirmed match (navigation decisions) still only holds a latest-fix result.
+            QVERIFY(!live.match || (live.displayMatch && live.match->locationSeq <= live.displayMatch->locationSeq));
+        }
+        QVERIFY2(shown.size() >= 2, qPrintable(QStringLiteral("shown %1 · %2").arg(shown.size()).arg(s.flow.status())));
+        QVERIFY(std::is_sorted(shown.begin(), shown.end()));
     }
 
     // 1 号（2026-12-03）：“定位到我的位置”——系统定位（GeoClue2，此处用同契约的测试源）优先，
@@ -1421,6 +1454,73 @@ private slots:
         QVERIFY(!s.flow.liveNavigation().match);
         showMeasurements(s.flow,ticks);
         QVERIFY(ticks > 0);
+    }
+
+    // Driving back along the route never gets 15 m away from it (DEC-20261222-1-offroute-direction-01).
+    void turningRoundReroutes() {
+        Scenario s;
+        QVERIFY2(s.load(),qPrintable(s.flow.status()));
+        QVERIFY2(s.start(),qPrintable(s.flow.status()));
+        QSignalSpy requests(&s.flow,&app::NavigationWorkflow::navigationRerouteRequested);
+        QSignalSpy results(&s.flow,&app::NavigationWorkflow::navigationRerouteFinished);
+        const auto& live = s.flow.liveNavigation();
+        const auto settle = [&] { return await([&] { return s.flow.navigationTaskCount() == 0; }); };
+        constexpr double step = 11 * 0.00001044;
+        double lon = 114.3005;
+        int second = 1;
+        for (; lon < 114.3032; lon += step) { s.push(second++,routeLat,lon); QVERIFY(settle()); }
+        // Standing still: the matched direction may flip, but nothing moves.
+        for (int i = 0; i < 12; ++i) { s.push(second++,routeLat,lon); QVERIFY(settle()); }
+        QCOMPARE(requests.count(),0);
+        QVERIFY(!live.offRoute && !live.wrongWay);
+        const auto planned = s.flow.state().route;
+        bool wrongWay = false;
+        int after = 0;
+        for (; after < 15 && results.isEmpty(); ++after) {
+            lon -= step;
+            s.push(second++,routeLat,lon);
+            QVERIFY(settle());
+            if (live.match) QVERIFY(*live.match->distanceToRouteM < 1.0);
+            wrongWay = wrongWay || live.wrongWay;
+        }
+        qInfo() << "reroute" << after << "s after turning round" << s.flow.status();
+        QVERIFY(wrongWay);
+        QCOMPARE(requests.count(),1);
+        QCOMPARE(results.count(),1);
+        QVERIFY2(qvariant_cast<contracts::RoutePlanResult>(results[0][0]).route,qPrintable(results[0][1].toString()));
+        const auto& route = s.flow.state().route;
+        QVERIFY(route != planned);
+        QVERIFY(route[1].x() < route[0].x());  // starts in the direction the vehicle is driving
+        QVERIFY(std::abs(route.last().x() - planned.last().x()) < 1e-9);
+    }
+
+    // The same through the map page's drive: spoken once, and the drive goes on with the new route.
+    void turningRoundInTheDrive() {
+        Scenario s;
+        QVERIFY2(s.load(),qPrintable(s.flow.status()));
+        ManualLocationSource source;
+        ui::SimulatedDrive drive(&s.flow);
+        drive.setAutoTick(false);
+        QVERIFY2(drive.startReal(&source),qPrintable(drive.lastError()));
+        QVERIFY(await([&] { return !s.flow.liveNavigation().preparing; }));
+        constexpr double step = 11 * 0.00001044;
+        double lon = 114.3005;
+        int second = 1;
+        const auto go = [&](double by) {
+            lon += by;
+            source.fix(second++,routeLat,lon);
+            return await([&] { return s.flow.navigationTaskCount() == 0; });
+        };
+        while (lon < 114.3032) QVERIFY(go(step));
+        QCOMPARE(drive.rerouteCount(),0);
+        bool said = false;
+        for (int i = 0; i < 15 && drive.rerouteCount() == 0; ++i) {
+            QVERIFY(go(-step));
+            said = said || drive.phase() == QStringLiteral("行驶方向与路线相反");
+        }
+        QCOMPARE(drive.rerouteCount(),1);
+        QVERIFY(said);
+        QCOMPARE(drive.spokenLog().count(QStringLiteral("您已偏离路线，正在重新规划")),1);
     }
 
     void unreachableCooldown() {

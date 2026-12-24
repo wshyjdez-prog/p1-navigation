@@ -2,6 +2,10 @@
 
 P0 部分实现 C++17 图、轨迹、基础校验和只读快照。命名空间为 `p1::algorithms::model`，仅依赖标准库；类型是第三位组员的内部表示。依据《第三位组员技术架构与分阶段开发方案-2026-10-28.md》修订审核版第 9 节实施。
 
+2026-12-22（1 号授权，`DEC-20261222-1-map-matching-core-01`）：连续导航使用 G5 组的 HMM（`external/g5/`，由 Python 移植，来源见 [SOURCE.md](external/g5/SOURCE.md)）。`g5::HmmModel::build()` 建立只读的道路模型，再用 `FmmMapMatcher::setHmm()` 交给匹配器；窗口、路线层、取消和结果交付不变。批量匹配仍用 FMM，距离表放不下时由 `src/app/BatchMatching.*` 缩小道路范围和阈值；连续导航只在选项指定了其他 FMM 程序时才用它。
+
+2026-12-22（1 号授权，`DEC-20261222-1-route-selector-01`）：接入 G4 组的 CH 与双向 A*（`external/xingdao/`，MIT，来源见 [SOURCE.md](external/xingdao/SOURCE.md)），与本组 A* 并存。在后台线程调用 `RoadModel::prepare(algorithm, profile)`，之后 `route(…, algorithm)` 使用该算法；此前以及内核不能回答时由 A* 计算，`RoutePath::algorithm` 说明实际使用的算法。同一时间只保留一种内核。
+
 2026-11-26（1 号授权，`DEC-20261126-1-road-model-01`）：新增 `roadmodel/` 路网模型，供应用规划使用。它用 Boost.Graph `compressed_sparse_row_graph`（每个路网建一次，行车模式用 `filtered_graph`）、Boost.Geometry R*-tree 吸附、srs 横轴墨卡托投影与 haversine 边长，`astar_search` 以直线距离为下界；测试 `member3-roadmodel`。`core/BoostAStar.h` 的 `findRoute(GraphData)` 与 P0 契约不变，仍供 RoutePlanner 适配器和测试使用。
 
 2026-11-01：按用户新授权新增可选 Boost.Graph A* 核心、固定样例、测试和 RoutePlanner 后台适配器。详见 [A* 接入说明](ASTAR_INTEGRATION.md)，包括来源/许可证、坐标和契约边界、实际 Windows 检查以及 Ubuntu 构建命令。两个新构建开关默认 OFF；以下保留 P0 的数据规则与历史验证记录，后续 P1 授权限制描述属于当时阶段记录。

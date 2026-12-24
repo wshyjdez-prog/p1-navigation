@@ -1,0 +1,154 @@
+Singapore, dense points (parallel run, times inflated):
+TRACK sgbedok-1-follow-default points 250 ok delta 300 nodes 16939/29673 plan 849 prepare 7316 match 1625 total 9792 ms FMM HMM matched
+TRACK sgbedok-1-follow-urban points 250 ok delta 300 nodes 17126/29673 plan 844 prepare 7455 match 1607 total 9908 ms FMM HMM matched
+TRACK sgbedok-2-follow-default points 194 ok delta 500 nodes 14332/29673 plan 799 prepare 14677 match 2903 total 18381 ms FMM HMM matched
+TRACK sgbedok-2-follow-urban points 194 ok delta 500 nodes 14223/29673 plan 813 prepare 14054 match 2848 total 17717 ms FMM HMM matched
+TRACK sgbedok-3-follow-default points 147 ok delta 500 nodes 12263/29673 plan 806 prepare 12957 match 2611 total 16375 ms FMM HMM matched
+TRACK sgbedok-3-follow-urban points 147 ok delta 500 nodes 12355/29673 plan 813 prepare 13000 match 2631 total 16445 ms FMM HMM matched
+TRACK sgcbd-1-follow-default points 239 ok delta 500 nodes 9376/22013 plan 570 prepare 6867 match 1558 total 8995 ms FMM HMM matched
+TRACK sgcbd-1-follow-urban points 239 ok delta 500 nodes 9472/22013 plan 575 prepare 7167 match 1584 total 9326 ms FMM HMM matched
+TRACK sgcbd-2-follow-default points 250 ok delta 500 nodes 14586/22013 plan 605 prepare 11319 match 2481 total 14406 ms FMM HMM matched
+TRACK sgcbd-2-follow-urban points 250 ok delta 500 nodes 14633/22013 plan 592 prepare 11837 match 2507 total 14938 ms FMM HMM matched
+TRACK sgcbd-3-follow-default points 224 ok delta 500 nodes 12740/22013 plan 614 prepare 10714 match 2353 total 13682 ms FMM HMM matched
+TRACK sgcbd-3-follow-urban points 224 ok delta 500 nodes 12647/22013 plan 600 prepare 10649 match 2304 total 13554 ms FMM HMM matched
+TRACK sgjurong-1-follow-default points 246 ok delta 300 nodes 12249/25355 plan 809 prepare 5130 match 1215 total 7157 ms FMM HMM matched
+TRACK sgjurong-1-follow-urban points 246 ok delta 300 nodes 12131/25355 plan 805 prepare 5261 match 1152 total 7220 ms FMM HMM matched
+TRACK sgjurong-2-follow-default points 152 ok delta 500 nodes 10337/25355 plan 678 prepare 9943 match 2128 total 12750 ms FMM HMM matched
+TRACK sgjurong-2-follow-urban points 152 ok delta 500 nodes 10379/25355 plan 684 prepare 9921 match 2175 total 12782 ms FMM HMM matched
+TRACK sgjurong-3-follow-default points 153 ok delta 500 nodes 9567/25355 plan 661 prepare 8199 match 1714 total 10575 ms FMM HMM matched
+TRACK sgjurong-3-follow-urban points 153 ok delta 500 nodes 9542/25355 plan 656 prepare 8113 match 1709 total 10478 ms FMM HMM matched
+TRACK sgorchard-1-follow-default points 187 ok delta 750 nodes 12950/23104 plan 417 prepare 15166 match 3188 total 18771 ms FMM HMM matched
+TRACK sgorchard-1-follow-urban points 187 ok delta 750 nodes 13003/23104 plan 401 prepare 15627 match 3211 total 19240 ms FMM HMM matched
+TRACK sgorchard-2-follow-default points 250 ok delta 750 nodes 13833/23104 plan 418 prepare 16749 match 3348 total 20515 ms FMM HMM matched
+TRACK sgorchard-2-follow-urban points 250 ok delta 750 nodes 14636/23104 plan 403 prepare 17614 match 3660 total 21679 ms FMM HMM matched
+TRACK sgorchard-3-follow-default points 250 ok delta 500 nodes 13087/23104 plan 435 prepare 7060 match 1625 total 9122 ms FMM HMM matched
+TRACK sgorchard-3-follow-urban points 250 ok delta 500 nodes 13052/23104 plan 430 prepare 7041 match 1595 total 9067 ms FMM HMM matched
+TRACK sgpunggol-1-follow-default points 143 ok delta 500 nodes 11255/22897 plan 691 prepare 11534 match 2401 total 14628 ms FMM HMM matched
+TRACK sgpunggol-1-follow-urban points 143 ok delta 500 nodes 11356/22897 plan 703 prepare 11463 match 2476 total 14643 ms FMM HMM matched
+TRACK sgpunggol-2-follow-default points 250 ok delta 300 nodes 21210/22897 plan 761 prepare 7873 match 1809 total 10444 ms FMM HMM matched
+TRACK sgpunggol-2-follow-urban points 250 ok delta 300 nodes 21243/22897 plan 759 prepare 7785 match 1776 total 10323 ms FMM HMM matched
+TRACK sgpunggol-3-follow-default points 200 ok delta 500 nodes 11936/22897 plan 698 prepare 11501 match 2465 total 14665 ms FMM HMM matched
+TRACK sgpunggol-3-follow-urban points 200 ok delta 500 nodes 12102/22897 plan 718 prepare 11624 match 2528 total 14871 ms FMM HMM matched
+TRACK sgthomson-1-follow-default points 147 ok delta 500 nodes 8600/22589 plan 532 prepare 7889 match 1689 total 10111 ms FMM HMM matched
+TRACK sgthomson-1-follow-urban points 147 ok delta 500 nodes 8610/22589 plan 518 prepare 7759 match 1650 total 9928 ms FMM HMM matched
+TRACK sgthomson-2-follow-default points 250 ok delta 500 nodes 11041/22589 plan 509 prepare 7036 match 1552 total 9097 ms FMM HMM matched
+TRACK sgthomson-2-follow-urban points 250 ok delta 500 nodes 11313/22589 plan 495 prepare 7199 match 1612 total 9308 ms FMM HMM matched
+TRACK sgthomson-3-follow-default points 140 ok delta 500 nodes 10277/22589 plan 524 prepare 8490 match 1783 total 10798 ms FMM HMM matched
+TRACK sgthomson-3-follow-urban points 140 ok delta 500 nodes 10320/22589 plan 521 prepare 8334 match 1791 total 10648 ms FMM HMM matched
+
+Singapore, every 20th point:
+TRACK sgbedok-1-follow-default points 13 ok delta 500 nodes 18271/29673 plan 866 prepare 25704 match 4674 total 31246 ms FMM HMM matched
+TRACK sgcbd-1-follow-default points 12 ok delta 750 nodes 10690/22013 plan 590 prepare 20781 match 4254 total 25627 ms FMM HMM matched
+TRACK sgjurong-1-follow-default points 13 ok delta 500 nodes 13635/25355 plan 829 prepare 18487 match 3536 total 22854 ms FMM HMM matched
+TRACK sgorchard-1-follow-default points 10 ok delta 750 nodes 12060/23104 plan 394 prepare 15734 match 3280 total 19408 ms FMM HMM matched
+TRACK sgpunggol-1-follow-default points 8 ok delta 750 nodes 12651/22897 plan 751 prepare 30260 match 5897 total 36910 ms FMM HMM matched
+TRACK sgthomson-1-follow-default points 8 ok delta 750 nodes 9561/22589 plan 535 prepare 21632 match 4557 total 26725 ms FMM HMM matched
+
+Wuhan:
+TRACK whguanggu-1-follow-default points 185 ok delta 2000 nodes 6216/6216 plan 34 prepare 16480 match 3525 total 20040 ms FMM HMM matched
+TRACK whguanggu-1-follow-urban points 185 ok delta 2000 nodes 6216/6216 plan 36 prepare 11 match 3332 total 3380 ms FMM HMM matched
+TRACK whguanggu-2-follow-default points 250 ok delta 2000 nodes 6216/6216 plan 35 prepare 11 match 3641 total 3687 ms FMM HMM matched
+TRACK whguanggu-2-follow-urban points 250 ok delta 2000 nodes 6216/6216 plan 36 prepare 11 match 3453 total 3500 ms FMM HMM matched
+TRACK whguanggu-3-follow-default points 181 ok delta 2000 nodes 6216/6216 plan 36 prepare 15 match 3760 total 3811 ms FMM HMM matched
+TRACK whguanggu-3-follow-urban points 181 ok delta 2000 nodes 6216/6216 plan 38 prepare 14 match 3629 total 3681 ms FMM HMM matched
+TRACK whguanggu-4-follow-default points 214 ok delta 2000 nodes 6216/6216 plan 36 prepare 11 match 3525 total 3571 ms FMM HMM matched
+TRACK whguanggu-4-follow-urban points 214 ok delta 2000 nodes 6216/6216 plan 35 prepare 11 match 3290 total 3337 ms FMM HMM matched
+TRACK whguanggu-5-follow-default points 250 ok delta 2000 nodes 6216/6216 plan 34 prepare 10 match 3098 total 3143 ms FMM HMM matched
+TRACK whguanggu-5-follow-urban points 250 ok delta 2000 nodes 6216/6216 plan 34 prepare 10 match 3681 total 3725 ms FMM HMM matched
+TRACK whhankou-1-follow-default points 245 ok delta 2000 nodes 5557/5557 plan 31 prepare 13400 match 2720 total 16151 ms FMM HMM matched
+TRACK whhankou-1-follow-urban points 245 ok delta 2000 nodes 5557/5557 plan 33 prepare 10 match 3197 total 3240 ms FMM HMM matched
+TRACK whhankou-2-follow-default points 250 ok delta 2000 nodes 5557/5557 plan 31 prepare 11 match 2745 total 2787 ms FMM HMM matched
+TRACK whhankou-2-follow-urban points 250 ok delta 2000 nodes 5557/5557 plan 32 prepare 15 match 2708 total 2755 ms FMM HMM matched
+TRACK whhankou-3-follow-default points 250 ok delta 2000 nodes 5557/5557 plan 36 prepare 14 match 2822 total 2873 ms FMM HMM matched
+TRACK whhankou-3-follow-urban points 250 ok delta 2000 nodes 5557/5557 plan 39 prepare 15 match 2799 total 2853 ms FMM HMM matched
+TRACK whhankou-4-follow-default points 152 ok delta 2000 nodes 5557/5557 plan 29 prepare 10 match 3309 total 3349 ms FMM HMM matched
+TRACK whhankou-4-follow-urban points 152 ok delta 2000 nodes 5557/5557 plan 32 prepare 10 match 3000 total 3043 ms FMM HMM matched
+TRACK whhankou-5-follow-default points 250 ok delta 2000 nodes 5557/5557 plan 31 prepare 10 match 2809 total 2850 ms FMM HMM matched
+TRACK whhankou-5-follow-urban points 250 ok delta 2000 nodes 5557/5557 plan 32 prepare 10 match 2734 total 2776 ms FMM HMM matched
+TRACK whhanyang-1-follow-default points 250 ok delta 2000 nodes 5816/5816 plan 11 prepare 6563 match 1197 total 7771 ms FMM HMM matched
+TRACK whhanyang-1-follow-urban points 250 ok delta 2000 nodes 5816/5816 plan 11 prepare 9 match 1369 total 1390 ms FMM HMM matched
+TRACK whhanyang-2-follow-default points 153 ok delta 2000 nodes 5816/5816 plan 11 prepare 9 match 1128 total 1148 ms FMM HMM matched
+TRACK whhanyang-2-follow-urban points 153 ok delta 2000 nodes 5816/5816 plan 12 prepare 9 match 1131 total 1152 ms FMM HMM matched
+TRACK whhanyang-3-follow-default points 141 ok delta 2000 nodes 5816/5816 plan 12 prepare 9 match 1125 total 1146 ms FMM HMM matched
+TRACK whhanyang-3-follow-urban points 141 ok delta 2000 nodes 5816/5816 plan 11 prepare 9 match 1127 total 1147 ms FMM HMM matched
+TRACK whhanyang-4-follow-default points 141 ok delta 2000 nodes 5816/5816 plan 11 prepare 9 match 1121 total 1142 ms FMM HMM matched
+TRACK whhanyang-4-follow-urban points 141 ok delta 2000 nodes 5816/5816 plan 11 prepare 10 match 1139 total 1160 ms FMM HMM matched
+TRACK whhanyang-5-follow-default points 229 ok delta 2000 nodes 5816/5816 plan 11 prepare 9 match 1156 total 1176 ms FMM HMM matched
+TRACK whhanyang-5-follow-urban points 229 ok delta 2000 nodes 5816/5816 plan 11 prepare 9 match 1154 total 1174 ms FMM HMM matched
+TRACK whwuchang-1-follow-default points 152 ok delta 2000 nodes 4920/10232 plan 85 prepare 14446 match 2786 total 17317 ms FMM HMM matched
+TRACK whwuchang-1-follow-urban points 152 ok delta 2000 nodes 4927/10232 plan 88 prepare 14801 match 2736 total 17626 ms FMM HMM matched
+TRACK whwuchang-2-follow-default points 248 ok delta 1000 nodes 6200/10232 plan 168 prepare 9214 match 1792 total 11174 ms FMM HMM matched
+TRACK whwuchang-2-follow-urban points 248 ok delta 1500 nodes 6586/10232 plan 139 prepare 18295 match 3528 total 21963 ms FMM HMM matched
+TRACK whwuchang-3-follow-default points 250 ok delta 1000 nodes 6170/10232 plan 158 prepare 8128 match 1672 total 9958 ms FMM HMM matched
+TRACK whwuchang-3-follow-urban points 250 ok delta 1000 nodes 6130/10232 plan 160 prepare 8031 match 1664 total 9856 ms FMM HMM matched
+TRACK whwuchang-4-follow-default points 217 ok delta 1500 nodes 8319/10232 plan 131 prepare 17445 match 3487 total 21064 ms FMM HMM matched
+TRACK whwuchang-4-follow-urban points 217 ok delta 1500 nodes 8299/10232 plan 137 prepare 17835 match 3451 total 21424 ms FMM HMM matched
+TRACK whwuchang-5-follow-default points 152 ok delta 2000 nodes 4174/10232 plan 75 prepare 7205 match 1457 total 8737 ms FMM HMM matched
+TRACK whwuchang-5-follow-urban points 152 ok delta 2000 nodes 4131/10232 plan 76 prepare 7140 match 1441 total 8658 ms FMM HMM matched
+
+Larger (768 MiB) and smaller (400 MiB) tables:
+TRACK sgbedok-1-follow-urban points 250 ok delta 500 nodes 19033/29673 plan 863 prepare 23600 match 4439 total 28904 ms FMM HMM matched
+TRACK sgbedok-2-follow-urban points 194 ok delta 500 nodes 14223/29673 plan 823 prepare 14090 match 2854 total 17768 ms FMM HMM matched
+TRACK sgcbd-1-follow-urban points 239 ok delta 750 nodes 11205/22013 plan 577 prepare 19710 match 3990 total 24278 ms FMM HMM matched
+TRACK sgcbd-2-follow-urban points 250 ok delta 750 nodes 16235/22013 plan 609 prepare 30824 match 6223 total 37657 ms FMM HMM matched
+TRACK sgjurong-1-follow-urban points 246 ok delta 500 nodes 14007/25355 plan 813 prepare 16844 match 3655 total 21313 ms FMM HMM matched
+TRACK sgjurong-2-follow-urban points 152 ok delta 750 nodes 11992/25355 plan 694 prepare 26753 match 5174 total 32622 ms FMM HMM matched
+TRACK sgorchard-1-follow-urban points 187 ok delta 1000 nodes 14399/23104 plan 395 prepare 33309 match 6333 total 40039 ms FMM HMM matched
+TRACK sgorchard-2-follow-urban points 250 ok delta 750 nodes 14636/23104 plan 422 prepare 17257 match 3654 total 21334 ms FMM HMM matched
+TRACK sgpunggol-1-follow-urban points 143 ok delta 750 nodes 13125/22897 plan 699 prepare 29809 match 6025 total 36534 ms FMM HMM matched
+TRACK sgpunggol-2-follow-urban points 250 ok delta 500 nodes 21928/22897 plan 763 prepare 23629 match 4936 total 29330 ms FMM HMM matched
+TRACK sgthomson-1-follow-urban points 147 ok delta 750 nodes 9852/22589 plan 527 prepare 20389 match 3953 total 24869 ms FMM HMM matched
+TRACK sgthomson-2-follow-urban points 250 ok delta 750 nodes 13538/22589 plan 500 prepare 21726 match 4364 total 26592 ms FMM HMM matched
+TRACK sgbedok-1-follow-urban points 250 ok delta 300 nodes 17126/29673 plan 897 prepare 7271 match 1616 total 9786 ms FMM HMM matched
+TRACK sgbedok-2-follow-urban points 194 ok delta 500 nodes 14223/29673 plan 826 prepare 13770 match 2842 total 17439 ms FMM HMM matched
+TRACK sgcbd-1-follow-urban points 239 ok delta 500 nodes 9472/22013 plan 616 prepare 6910 match 1567 total 9093 ms FMM HMM matched
+TRACK sgcbd-2-follow-urban points 250 ok delta 500 nodes 14633/22013 plan 617 prepare 11445 match 2481 total 14544 ms FMM HMM matched
+TRACK sgjurong-1-follow-urban points 246 ok delta 300 nodes 12131/25355 plan 818 prepare 4889 match 1164 total 6872 ms FMM HMM matched
+TRACK sgjurong-2-follow-urban points 152 ok delta 500 nodes 10379/25355 plan 708 prepare 9839 match 2118 total 12666 ms FMM HMM matched
+TRACK sgorchard-1-follow-urban points 187 ok delta 750 nodes 13003/23104 plan 433 prepare 15465 match 3196 total 19096 ms FMM HMM matched
+TRACK sgorchard-2-follow-urban points 250 ok delta 750 nodes 14636/23104 plan 418 prepare 17192 match 3674 total 21284 ms FMM HMM matched
+TRACK sgpunggol-1-follow-urban points 143 ok delta 500 nodes 11356/22897 plan 711 prepare 11337 match 2469 total 14518 ms FMM HMM matched
+TRACK sgpunggol-2-follow-urban points 250 ok delta 300 nodes 21243/22897 plan 794 prepare 7935 match 1884 total 10615 ms FMM HMM matched
+TRACK sgthomson-1-follow-urban points 147 ok delta 500 nodes 8610/22589 plan 560 prepare 7329 match 1674 total 9564 ms FMM HMM matched
+TRACK sgthomson-2-follow-urban points 250 ok delta 500 nodes 11313/22589 plan 530 prepare 7288 match 1601 total 9420 ms FMM HMM matched
+
+Whole network and nearby roads, Hankou:
+TRACK whhankou-1-follow-urban points 245 ok delta 2000 nodes 5557/5557 plan 31 prepare 12219 match 2505 total 14756 ms FMM HMM matched
+TRACK whhankou-2-follow-urban points 250 ok delta 2000 nodes 5557/5557 plan 32 prepare 10 match 2534 total 2575 ms FMM HMM matched
+TRACK whhankou-3-follow-urban points 250 ok delta 2000 nodes 5557/5557 plan 30 prepare 10 match 2504 total 2544 ms FMM HMM matched
+TRACK whhankou-4-follow-urban points 152 ok delta 2000 nodes 5557/5557 plan 31 prepare 10 match 2535 total 2576 ms FMM HMM matched
+TRACK whhankou-5-follow-urban points 250 ok delta 2000 nodes 5557/5557 plan 33 prepare 10 match 3110 total 3153 ms FMM HMM matched
+TRACK whhankou-1-follow-urban points 245 ok delta 2000 nodes 3977/5557 plan 58 prepare 7373 match 1578 total 9009 ms FMM HMM matched
+TRACK whhankou-2-follow-urban points 250 ok delta 2000 nodes 4547/5557 plan 64 prepare 11052 match 2289 total 13406 ms FMM HMM matched
+TRACK whhankou-3-follow-urban points 250 ok delta 2000 nodes 4553/5557 plan 64 prepare 10437 match 1999 total 12500 ms FMM HMM matched
+TRACK whhankou-4-follow-urban points 152 ok delta 2000 nodes 3742/5557 plan 57 prepare 6946 match 1423 total 8426 ms FMM HMM matched
+TRACK whhankou-5-follow-urban points 250 ok delta 1500 nodes 5300/5557 plan 83 prepare 7082 match 1492 total 8658 ms FMM HMM matched
+
+fsg    sgcbd     new                      matched 6/6 wrong  15.99%  per track 14 6 8 40 8 19 | 13682 ms
+fsg    sgbedok   new                      matched 6/6 wrong  25.47%  per track 40 55 1 32 0 0 | 16445 ms
+fsg    sgthomson new                      matched 6/6 wrong  19.27%  per track 0 24 3 33 26 34 | 10111 ms
+fsg    sgorchard new                      matched 6/6 wrong  16.52%  per track 9 29 2 40 4 16 | 19255 ms
+fsg    sgjurong  new                      matched 6/6 wrong  26.23%  per track 20 26 2 41 35 37 | 10575 ms
+fsg    sgpunggol new                      matched 6/6 wrong  25.46%  per track 0 67 1 23 6 67 | 14644 ms
+fwh    whhankou  new                      matched 10/10 wrong   0.44%  per track 0 0 0 0 0 2 1 0 0 1 | 2873 ms
+fwh    whwuchang new                      matched 10/10 wrong   6.38%  per track 2 0 0 12 1 21 0 3 1 20 | 17464 ms
+fwh    whguanggu new                      matched 10/10 wrong   8.75%  per track 0 1 0 48 0 1 12 1 14 2 | 3681 ms
+fwh    whhanyang new                      matched 10/10 wrong   3.77%  per track 0 0 0 0 0 0 0 0 13 17 | 1160 ms
+be500  sgcbd     default (8 candidates)   matched 3/5 wrong  49.16%  per track - 42 - 58 48 | 3809 ms
+be500  sgcbd     48 candidates            matched 5/5 wrong  23.21%  per track 6 40 19 29 21 | 3825 ms
+be500  sgcbd     48 + reverse             matched 5/5 wrong  19.89%  per track 2 46 15 23 8 | 3806 ms
+be500  sgorchard default (8 candidates)   matched 3/5 wrong  36.16%  per track 41 40 - - 27 | 2952 ms
+be500  sgorchard 48 candidates            matched 5/5 wrong  20.95%  per track 29 40 16 15 3 | 2976 ms
+be500  sgorchard 48 + reverse             matched 5/5 wrong  24.82%  per track 29 40 16 15 26 | 2975 ms
+be500  whhankou  default (8 candidates)   matched 4/5 wrong   1.45%  per track 0 - 2 0 3 | 268 ms
+be500  whhankou  48 candidates            matched 5/5 wrong   0.87%  per track 0 0 2 0 2 | 279 ms
+be500  whhankou  48 + reverse             matched 5/5 wrong   0.78%  per track 0 0 2 0 1 | 286 ms
+be500  whhankou  24 candidates            matched 5/5 wrong   0.87%  per track 0 0 2 0 2 | 263 ms
+be2000 whhankou  default (8 candidates)   matched 5/5 wrong   1.22%  per track 0 0 2 0 3 | 2453 ms
+be2000 whhankou  48 candidates            matched 5/5 wrong   0.78%  per track 0 0 2 0 1 | 2514 ms
+be2000 whhankou  48 + reverse             matched 5/5 wrong   0.78%  per track 0 0 2 0 1 | 2530 ms
+be2000 whhankou  24 candidates            matched 5/5 wrong   0.78%  per track 0 0 2 0 1 | 2444 ms
+all: Singapore 21.16 % (default 9.99, urban 32.33), Wuhan 4.78 % (2.36, 7.21)
+app, Singapore CBD, run alone: first 18949 ms, again 5629 ms
+ctest: 100% tests passed, 0 tests failed out of 38
+live: Totals: 42 passed, 0 failed, 0 skipped, 0 blacklisted, 102340ms

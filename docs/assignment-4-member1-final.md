@@ -35,7 +35,7 @@ main ──► UserDataService(StorageAdapter, 2 号) ──► MainWindow(theme
 | `UserDataService::findFavorite(spoken)` | 语音识别文本去空白与标点后先找完全相同的收藏名，再找“包含”关系中最短的名称，避免“公司”命中“公司停车场”。 |
 | `UserDataService::favoriteNear(geo, 15 m)` | 用与路网同口径的 haversine（R=6371008.8 m）判断起终点是否为某个收藏，历史记录据此显示“家 → 公司”而不是坐标。 |
 | `UserDataService::addRouteHistory` | 写入后按“保留条数”偏好裁剪；起终点以 JSON payload 保存，坐标顺序与 2 号表一致（lat, lon）。 |
-| `MainWindow::recordRouteHistory` | 只在 `completed("A* 规划", ok=true)` 时记录；同一对起终点连续规划只记一次（`lastRecorded_`）。 |
+| `MainWindow::recordRouteHistory` | 只在 `completed("路线规划", ok=true)` 时记录；同一对起终点连续规划只记一次（`lastRecorded_`）。 |
 | `MainWindow::navigateTo(dest, name, start)` | 收藏导航/再次导航/语音导航共用：设终点 → 切地图页 → 检查有无地图和起点（缺时提示而不是静默失败）→ 调地图页 `navigateNow()`（后台 A* 后自动开始导航）。 |
 | `MainWindow::restoreLastMap()` | 偏好允许且上次数据集仍存在时，在工作线程读摘要，再按上次中心加载附近路网；成功/失败都发 `restoreFinished`，失败给出可理解的提示。 |
 | `MainWindow::registerLazyPage` | 侧栏立即出现条目，页面在首次打开时才创建；“算法实验”和“组件预览”改为延迟创建。 |

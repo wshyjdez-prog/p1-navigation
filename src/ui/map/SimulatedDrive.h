@@ -93,15 +93,13 @@ public:
     std::optional<QPointF> truePosition() const;
     std::optional<QPointF> matchedPosition() const { return matched_; }
     const QVector<navigation::GpsFix>& recentFixes() const { return fixes_; }
-    // Navigation snapshot at the FMM-matched position; empty before the first match.
+    // Navigation snapshot at the map-matched position; empty before the first match.
     const std::optional<contracts::NavigationSnapshot>& snapshot() const { return snapshot_; }
     std::optional<double> matchedDistanceToRouteM() const { return matchedDistanceM_; }
     int rerouteCount() const { return reroutes_; }
     quint64 fixCount() const { return published_; }
     QString phase() const;
     QString lastError() const { return error_; }
-    // Non-empty when the FMM programs were not found at start (map matching cannot run).
-    QString matchingProblem() const { return backendProblem_; }
     // Voice guidance (announcement() is not emitted while disabled).
     void setVoiceEnabled(bool enabled) { voiceEnabled_ = enabled; }
     bool voiceEnabled() const { return voiceEnabled_; }
@@ -152,7 +150,7 @@ private:
     QStringList spoken_;  // everything announced in this run (tests, diagnostics)
     int reroutes_ = 0;
     int settledOnRoute_ = 0;  // consecutive on-route matches while waiting off the route
-    QString error_, backendProblem_;
+    QString error_;
 };
 
 } // namespace p1::ui

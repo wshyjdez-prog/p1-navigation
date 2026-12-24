@@ -29,6 +29,14 @@ int accessValue(const QString& v) {
 }
 }
 QString routeModeName(RouteMode mode) { return mode==RouteMode::Driving?QStringLiteral("行车模式"):QStringLiteral("一般模式"); }
+QString routeAlgorithmName(RouteAlgorithm algorithm) { return QString::fromUtf8(algorithms::roadmodel::algorithmName(algorithm)); }
+QString routeAlgorithmKey(RouteAlgorithm algorithm) {
+    return algorithm==RouteAlgorithm::AStar?QStringLiteral("astar"):algorithm==RouteAlgorithm::BidirectionalAStar?QStringLiteral("bidirectional"):QStringLiteral("ch");
+}
+RouteAlgorithm routeAlgorithmFromKey(const QString& key) {
+    for(const auto a:{RouteAlgorithm::AStar,RouteAlgorithm::BidirectionalAStar}) if(routeAlgorithmKey(a)==key) return a;
+    return RouteAlgorithm::ContractionHierarchy;
+}
 
 bool carAllowed(const data::OsmxDataset& roads, quint32 wayIndex) {
     const auto& way=roads.wayAt(wayIndex);

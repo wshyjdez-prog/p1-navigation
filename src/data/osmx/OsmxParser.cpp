@@ -95,7 +95,8 @@ private:
 QString readString(Cursor& cursor) {
     const qint64 start = cursor.offset();
     const quint32 bytes = cursor.u32();
-    if (bytes == 0) return QString();
+    // A relation member without a role attribute reaches us as a null string.
+    if (bytes == 0 || bytes == kOsmxNullStringBytes) return QString();
     if ((bytes & 1u) != 0u) {
         throw ParseFailure{OsmxErrorCode::BadString,
                            QStringLiteral("字符串字节长度 %1 不是偶数（UTF-16LE 要求）").arg(bytes), start};
@@ -146,10 +147,11 @@ void readHeader(Cursor& cursor, FileHeader& header) {
     }
     cursor.skip(4);
     header.version = cursor.u32();
-    if (header.version != kOsmxVersion) {
+    if (header.version < kOsmxMinVersion || header.version > kOsmxVersion) {
         throw ParseFailure{OsmxErrorCode::UnsupportedVersion,
-                           QStringLiteral("不支持的 OSMX 版本 %1（当前仅支持 %2）")
+                           QStringLiteral("不支持的 OSMX 版本 %1（当前支持 %2–%3）")
                                .arg(header.version)
+                               .arg(kOsmxMinVersion)
                                .arg(kOsmxVersion),
                            4};
     }
@@ -311,13 +313,22 @@ void fillAttributes(const QVector<OsmxTag>& tags, quint32 first, quint32 count, 
     if (positive(u"bridge")) attributes.flags |= RoadBridge;
     if (positive(u"tunnel")) attributes.flags |= RoadTunnel;
 
-    bool accessDenied = false;
-    for (const QStringView key : {u"access", u"vehicle", u"motor_vehicle"}) {
+    // A general access=no/private is lifted by a more specific motor vehicle
+    // "yes" (OSM access hierarchy: motorcar < motor_vehicle < vehicle < access);
+    // a specific denial always counts.
+    const auto accessIn = [&](QStringView key, std::initializer_list<const char*> values) {
         const auto value = valueOf(key);
-        if (!value.has_value()) continue;
+        if (!value.has_value()) return false;
         const QString lowered = value->trimmed().toLower();
-        if (lowered == QLatin1String("no") || lowered == QLatin1String("private")) accessDenied = true;
-    }
+        return std::any_of(values.begin(), values.end(), [&](const char* v) { return lowered == QLatin1String(v); });
+    };
+    bool specificDenied = false;
+    bool specificAllowed = false;
+    for (const QStringView key : {u"vehicle", u"motor_vehicle"})
+        if (accessIn(key, {"no", "private"})) specificDenied = true;
+    for (const QStringView key : {u"vehicle", u"motor_vehicle", u"motorcar"})
+        if (accessIn(key, {"yes", "designated", "official", "permissive"})) specificAllowed = true;
+    const bool accessDenied = specificDenied || (accessIn(u"access", {"no", "private"}) && !specificAllowed);
     if (accessDenied) attributes.flags |= RoadAccessDenied;
 
     bool oneway = false;
@@ -439,7 +450,9 @@ OsmxError OsmxParser::validateHeader(const QString& path) {
         error.message = QStringLiteral("文件头不足 12 字节");
         return error;
     }
-    const quint32 pathBytes = qFromLittleEndian<quint32>(headerBytes.constData() + 8);
+    // The raw length stays in headerBytes; readHeader() decodes it again below.
+    const quint32 storedPathBytes = qFromLittleEndian<quint32>(headerBytes.constData() + 8);
+    const quint32 pathBytes = storedPathBytes == kOsmxNullStringBytes ? 0u : storedPathBytes;
     if ((pathBytes & 1u) != 0u) {
         error.code = OsmxErrorCode::BadString;
         error.message = QStringLiteral("头部来源路径字节长度不是偶数（UTF-16LE 要求）");
@@ -596,6 +609,8 @@ OsmxParseResult OsmxParser::parse(const QString& path, const OsmxParseOptions& o
         data.info.fileBytes = size;
         data.info.bounds = header.bounds;
 
+        // v2 stores a timestamp after each element's tags; v1 stores nothing.
+        const qint64 timestampBytes = header.version >= 2 ? 8 : 0;
         StringPool strings;
         strings.intern(QString()); // index 0 is always the empty string
         const quint64 nodeCount = header.nodeCount;
@@ -627,6 +642,7 @@ OsmxParseResult OsmxParser::parse(const QString& path, const OsmxParseOptions& o
             quint32 first = 0;
             quint32 count = 0;
             readTags(cursor, strings, data.nodeTags, first, count, checkCancel);
+            cursor.skip(timestampBytes);
             node.tagFirst = first;
             node.tagCount = count;
             nodeTagCount += count;
@@ -702,6 +718,7 @@ OsmxParseResult OsmxParser::parse(const QString& path, const OsmxParseOptions& o
             quint32 tagFirst = 0;
             quint32 tagCount = 0;
             readTags(cursor, strings, data.wayTags, tagFirst, tagCount, checkCancel);
+            cursor.skip(timestampBytes);
             way.tagFirst = tagFirst;
             way.tagCount = tagCount;
             wayTagCount += tagCount;
@@ -776,6 +793,7 @@ OsmxParseResult OsmxParser::parse(const QString& path, const OsmxParseOptions& o
             quint32 tagFirst = 0;
             quint32 tagCount = 0;
             readTags(cursor, strings, data.relationTags, tagFirst, tagCount, checkCancel);
+            cursor.skip(timestampBytes);
             relation.tagFirst = tagFirst;
             relation.tagCount = tagCount;
             relationTagCount += tagCount;
@@ -861,7 +879,8 @@ OsmxParseResult OsmxParser::parse(const QString& path, const OsmxParseOptions& o
         result.error.clear();
         reportProgress(callbacks, lastPercent, lastStage, 100, QStringLiteral("加载完成"));
         if (callbacks.log) {
-            callbacks.log(QStringLiteral("OSMX v1：节点 %1、道路 %2（可导航 %3）、关系 %4、有向边 %5。")
+            callbacks.log(QStringLiteral("OSMX v%1：节点 %2、道路 %3（可导航 %4）、关系 %5、有向边 %6。")
+                              .arg(header.version)
                               .arg(result.dataset->nodeCount())
                               .arg(result.dataset->wayCount())
                               .arg(result.dataset->info().routableWayCount)

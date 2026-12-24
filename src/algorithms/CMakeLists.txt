@@ -37,9 +37,25 @@ if(P1_ALGORITHMS_BUILD_ASTAR)
     set_target_properties(p1_algorithms_astar PROPERTIES
         CXX_EXTENSIONS OFF AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
     # Road network model (DEC-20261126-1-road-model-01, scheme A; Boost only).
+    # G4 group's contraction hierarchy and bidirectional A*, unmodified
+    # (external/xingdao/SOURCE.md, DEC-20261222-1-route-selector-01).
+    add_library(p1_algorithms_g4 STATIC external/xingdao/ch.cpp
+        external/xingdao/algorithms.hpp external/xingdao/graph_types.hpp
+        external/xingdao/a4_bidirectional_astar_c_api.cpp
+        external/xingdao/bidirectional_astar_received.cpp
+        external/xingdao/bidirectional_astar_variants.cpp external/xingdao/bidirectional_astar_variants.hpp)
+    if(NOT WIN32) # its exports are written for Windows only
+        set_source_files_properties(external/xingdao/a4_bidirectional_astar_c_api.cpp
+            PROPERTIES COMPILE_OPTIONS "-D__declspec(x)=")
+    endif()
+    target_compile_features(p1_algorithms_g4 PUBLIC cxx_std_17)
+    set_target_properties(p1_algorithms_g4 PROPERTIES
+        CXX_EXTENSIONS OFF AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+    install(FILES external/xingdao/LICENSE DESTINATION share/p1-navigation/xingdao)
     add_library(p1_algorithms_roadmodel STATIC
-        roadmodel/BoostCsrModel.cpp roadmodel/RoadModel.h roadmodel/detail/ModelImpl.h)
-    target_link_libraries(p1_algorithms_roadmodel PUBLIC p1_algorithms_astar PRIVATE Boost::headers)
+        roadmodel/BoostCsrModel.cpp roadmodel/RoadModel.h roadmodel/detail/ModelImpl.h
+        roadmodel/RouteKernel.cpp roadmodel/detail/RouteKernel.h)
+    target_link_libraries(p1_algorithms_roadmodel PUBLIC p1_algorithms_astar PRIVATE p1_algorithms_g4 Boost::headers)
     set_target_properties(p1_algorithms_roadmodel PROPERTIES
         CXX_EXTENSIONS OFF AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
     add_executable(p1_algorithms_astar_demo demo/AStarDemo.cpp)
@@ -105,10 +121,29 @@ if(P1_ALGORITHMS_BUILD_FMM_ADAPTER)
     find_package(Boost 1.74 REQUIRED)
     add_library(p1_algorithms_progress STATIC
         progress/RouteProgress.cpp progress/RouteProgress.h progress/SegmentProjection.h
+        progress/RouteDeparture.cpp progress/RouteDeparture.h
         progress/RouteSnapPrior.cpp progress/RouteSnapPrior.h)
     target_compile_features(p1_algorithms_progress PUBLIC cxx_std_17)
     target_include_directories(p1_algorithms_progress PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(p1_algorithms_progress PUBLIC p1_algorithms_model PRIVATE Boost::headers)
+    # G5 group's HMM matcher, ported from Python (external/g5/SOURCE.md).
+    add_library(p1_algorithms_g5 STATIC external/g5/HmmMatcher.cpp external/g5/HmmMatcher.h)
+    target_link_libraries(p1_algorithms_g5 PUBLIC p1_algorithms_model PRIVATE Boost::headers)
+    set_target_properties(p1_algorithms_g5 PROPERTIES
+        CXX_EXTENSIONS OFF AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+    if(BUILD_TESTING)
+        find_package(Threads REQUIRED)
+        add_executable(p1_algorithms_hmm_tests tests/HmmTests.cpp)
+        target_link_libraries(p1_algorithms_hmm_tests PRIVATE p1_algorithms_g5 Threads::Threads)
+        set_target_properties(p1_algorithms_hmm_tests PROPERTIES
+            CXX_EXTENSIONS OFF AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+        add_test(NAME member3-hmm COMMAND p1_algorithms_hmm_tests)
+        add_executable(p1_algorithms_departure_tests tests/DepartureTests.cpp)
+        target_link_libraries(p1_algorithms_departure_tests PRIVATE p1_algorithms_progress)
+        set_target_properties(p1_algorithms_departure_tests PROPERTIES
+            CXX_EXTENSIONS OFF AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+        add_test(NAME route-departure COMMAND p1_algorithms_departure_tests)
+    endif()
     add_library(p1_algorithms_fmm STATIC
         fmm/FmmClient.cpp fmm/FmmClient.h qt/FmmMapMatcher.cpp qt/FmmMapMatcher.h)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -119,7 +154,7 @@ if(P1_ALGORITHMS_BUILD_FMM_ADAPTER)
     target_compile_features(p1_algorithms_fmm PUBLIC cxx_std_17)
     target_include_directories(p1_algorithms_fmm PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(p1_algorithms_fmm PUBLIC
-        ${member3_contracts_target} p1_algorithms_model p1_algorithms_progress Qt6::Core PRIVATE Qt6::Concurrent)
+        ${member3_contracts_target} p1_algorithms_model p1_algorithms_progress p1_algorithms_g5 Qt6::Core PRIVATE Qt6::Concurrent)
     if(BUILD_TESTING)
         find_package(Qt6 6.4.2 EXACT REQUIRED COMPONENTS Test)
         # This helper tests subprocess scheduling only, NEVER HMM correctness.
@@ -155,7 +190,7 @@ foreach(model_target p1_algorithms_model p1_algorithms_model_tests
         p1_algorithms_astar p1_algorithms_astar_tests p1_algorithms_astar_demo
         p1_algorithms_roadmodel p1_algorithms_roadmodel_tests
         p1_algorithms_route_planner p1_algorithms_route_planner_tests
-        p1_algorithms_fmm p1_algorithms_fmm_tests p1_algorithms_fmm_process_fixture)
+        p1_algorithms_g5 p1_algorithms_hmm_tests p1_algorithms_departure_tests p1_algorithms_fmm p1_algorithms_fmm_tests p1_algorithms_fmm_process_fixture)
     if(TARGET ${model_target})
         target_compile_options(${model_target} PRIVATE
             "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"

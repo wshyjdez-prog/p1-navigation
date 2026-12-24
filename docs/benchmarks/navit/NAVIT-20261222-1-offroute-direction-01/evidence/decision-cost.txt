@@ -1,0 +1,12 @@
+real       rule 0 along   n 12969 us median 0.46 p95 0.77 max 19.9 off 0
+real       rule 0 against n 12969 us median 0.42 p95 0.66 max 61.3 off 0
+real       rule 1 along   n 12969 us median 0.42 p95 0.64 max 13.7 off 0
+real       rule 1 against n 12969 us median 1.00 p95 2.43 max 24.0 off 11385
+real       rule 2 along   n 12969 us median 0.48 p95 0.73 max 31.8 off 1
+real       rule 2 against n 12969 us median 0.53 p95 0.79 max 12.8 off 12562
+20k-point  rule 0 along   n 4000 us median 0.78 p95 0.98 max 16.4 off 0
+20k-point  rule 0 against n 4000 us median 0.78 p95 0.95 max 16.9 off 0
+20k-point  rule 1 along   n 4000 us median 0.78 p95 0.91 max 13.0 off 0
+20k-point  rule 1 against n 4000 us median 14.32 p95 15.44 max 73.5 off 3998
+20k-point  rule 2 along   n 4000 us median 1.61 p95 2.32 max 19.2 off 0
+20k-point  rule 2 against n 4000 us median 16.66 p95 19.41 max 146.1 off 3999

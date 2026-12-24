@@ -31,6 +31,7 @@ public:
     // 使用默认存储路径（P1_STORAGE_DATA_DIR 或 QStandardPaths）的实例并持有。
     explicit MainWindow(ui::Theme& theme, QWidget* parent = nullptr, const QString& importCacheDirectory = {},
                         UserDataService* userData = nullptr);
+    ~MainWindow() override;
     // GUI thread only. On success, transfers ownership to this window; on failure,
     // ownership stays unchanged. One widget may belong to only one route.
     // Replacement keeps the current route; re-registering the same widget updates metadata.
@@ -67,6 +68,8 @@ private slots:
     // 地图页 locateMeNow(true) 的结果（语音“定位我的位置”）。
     void voiceLocationFound(QPointF geo, bool startSet, bool approximate);
     void voiceLocationFailed(const QString& reason);
+    // 地图菜单“GPU 渲染”切换后保存偏好。
+    void saveMapGpu(bool on);
 protected:
     void resizeEvent(QResizeEvent* event) override;
 private:
@@ -80,6 +83,7 @@ private:
     void wireUserSystem(QWidget* map);
     void recordRouteHistory();
     void notify(const QString& message);
+    void connectDatasetRemoval();
     // 语音地点/起终点/地图操作（MainWindowVoice.cpp，构建含语音时定义）。
     void handleVoiceAppCommand(const VoiceCommand& command);
     void voiceReply(const QString& text, bool urgent = false);
@@ -116,6 +120,7 @@ private:
     std::optional<std::pair<QPointF, QPointF>> lastRecorded_;
     quint64 lastSavedDataset_ = 0;
     bool restoring_ = false;
+    QString removedTileCache_;  // 正在删除的数据集的瓦片缓存目录
     QVector<QPair<QString, double>> constructionTrace_;
     bool compact_ = false;
     bool mapOnly_ = true;

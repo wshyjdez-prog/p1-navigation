@@ -1,0 +1,24 @@
+# 3D 导航实测，2026-12-24。软件 OpenGL，窗口 1280x800（屏幕缩放后 2548x1534 像素），4 倍抗锯齿
+# gap：两帧间隔 ms；ground/paint：主线程提交 ms；shift：画面中心每帧移动 m；mem：MiB
+
+== wh 武汉 1x 浅色
+8.9s phase 导航中 · 1× · 可拖动图标 follow 1 zoom 17 tiles 1 buildings 871 labels 236 width 789 bearing 0 handle 637,522 mem 969
+17.9s phase 导航中 · 1× · 可拖动图标 follow 1 zoom 17 tiles 1 buildings 646 labels 242 width 789 bearing 1 handle 637,522 mem 1277
+27.1s phase 导航中 · 1× · 可拖动图标 follow 1 zoom 17 tiles 1 buildings 793 labels 243 width 789 bearing 58 handle 637,522 mem 1526
+frames 333 gap p50 65.0 p95 77.3 max 182.7 | ground p50 5.2 p95 9.1 | paint p50 3.1 p95 17.6 | turn/frame max 6.01 | shift/frame p50 0.59 p95 4.17 max 11.21 | >100ms 7 | mem 584 -> 1526
+after trim 1134
+
+== sg 新加坡 2x 深色
+9.0s phase 导航中 · 2× · 可拖动图标 follow 1 zoom 18 tiles 1 buildings 2267 labels 922 width 680 bearing 360 handle 637,522 mem 1196
+17.9s phase 导航中 · 2× · 可拖动图标 follow 1 zoom 18 tiles 0 buildings 1234 labels 641 width 680 bearing 60 handle 637,522 mem 1372
+27.0s phase 导航中 · 2× · 可拖动图标 follow 1 zoom 18 tiles 1 buildings 1234 labels 741 width 680 bearing 63 handle 637,522 mem 1405
+frames 232 gap p50 90.7 p95 140.5 max 263.5 | ground p50 7.0 p95 23.8 | paint p50 3.4 p95 35.9 | turn/frame max 20.19 | shift/frame p50 2.59 p95 15.76 max 39.23 | >100ms 69 | mem 628 -> 1460
+after trim 1178
+
+== flat 武汉 1x 平面（内存对照，与 3D 同时运行，帧间隔不可比）
+6.2s phase 导航中 · 1× · 可拖动图标 follow 0 zoom 0 tiles 0 buildings 0 labels 0 width 4736 bearing 0 handle 437,649 mem 742
+13.2s phase 导航中 · 1× · 可拖动图标 follow 0 zoom 15 tiles 1 buildings 0 labels 0 width 4736 bearing 0 handle 437,631 mem 915
+19.9s phase 导航中 · 1× · 可拖动图标 follow 0 zoom 15 tiles 1 buildings 0 labels 0 width 4736 bearing 0 handle 438,617 mem 1101
+26.2s phase 导航中 · 1× · 可拖动图标 follow 0 zoom 15 tiles 1 buildings 0 labels 0 width 4736 bearing 0 handle 444,600 mem 1275
+frames 241 gap p50 83.8 p95 104.9 max 173.6 | ground p50 0.0 p95 0.0 | paint p50 3.4 p95 12.6 | turn/frame max 0.00 | shift/frame p50 0.00 p95 0.00 max 0.00 | >100ms 21 | mem 600 -> 1275
+after trim 1191

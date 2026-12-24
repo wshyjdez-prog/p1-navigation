@@ -31,14 +31,29 @@ struct InputEdge {
     bool car{};           // usable by RouteMode::Driving (rule owned by the app)
 };
 
+// Driving must not continue from edge `from` onto edge `to` (from.to == to.from).
+struct TurnBan {
+    model::EdgeId from;
+    model::EdgeId to;
+};
+
 struct Input {
     model::DatasetMetadata metadata; // frame is filled in by the model
     GeoPoint origin;                 // projection origin (network centre)
     std::vector<GeoPoint> nodes;
     std::vector<InputEdge> edges;    // from != to; zero-length edges are dropped
+    std::vector<TurnBan> bans;       // Driving only; bans on dropped/non-car edges are ignored
+    std::vector<std::uint32_t> blocked_nodes; // Driving may start or end here, not pass through
 };
 
 enum class Profile { General, Driving };
+
+// All three give routes of the same (shortest) length. A* works at once; the
+// G4 group's kernels need prepare() first.
+enum class Algorithm { AStar, BidirectionalAStar, ContractionHierarchy };
+constexpr const char* algorithmName(Algorithm a) {
+    return a == Algorithm::ContractionHierarchy ? "CH" : a == Algorithm::BidirectionalAStar ? "双向 A*" : "A*";
+}
 
 class RoadModel {
 public:
@@ -51,8 +66,23 @@ public:
     // Nearest node within max_m that can start (origin) or end a route.
     virtual std::optional<std::uint32_t> snap(GeoPoint geo, Profile profile, bool origin,
                                               double max_m) const = 0;
+    // Driving obeys turn bans and blocked nodes. If no route exists without
+    // passing a blocked node (an endpoint behind a private gate), such nodes are
+    // opened and the successful result says so in `message`. `arriving` is the
+    // edge the vehicle is already on (it ends at `from`), so the first turn is
+    // checked as well. `algorithm` is a wish: A* answers while it is not
+    // prepared and whenever its kernel cannot (RoutePath::algorithm says which).
     virtual RoutePath route(std::uint32_t from, std::uint32_t to, Profile profile,
-                            const Cancellation& cancellation = {}) const = 0;
+                            const Cancellation& cancellation = {},
+                            std::optional<model::EdgeId> arriving = {},
+                            Algorithm algorithm = Algorithm::AStar) const = 0;
+    // Prepares a G4 kernel for one profile; route() uses it from then on. Takes
+    // seconds on a city network and never blocks route(): call it on a worker,
+    // one call at a time. Kernels of another algorithm are dropped, so at most
+    // one per profile is in memory; AStar drops them all. False when cancelled
+    // or not possible (A* stays in use).
+    virtual bool prepare(Algorithm algorithm, Profile profile, const Cancellation& cancellation = {}) const = 0;
+    virtual bool prepared(Algorithm algorithm, Profile profile) const noexcept = 0; // AStar: always
     virtual std::size_t edge_count(Profile profile) const = 0;
     // Projected copy for FMM export and the legacy GraphData A*.
     const model::GraphData& graph() const noexcept { return graph_; }

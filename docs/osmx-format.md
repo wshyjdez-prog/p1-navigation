@@ -1,6 +1,6 @@
-# OSMX 路网文件格式与字段语义（v1）
+# OSMX 路网文件格式与字段语义（v1、v2）
 
-本文是 `OsmxParser` 读取的 **OSMX v1** 二进制格式契约，供 2 号（解析/存储）、3 号（A*/HMM）、5 号（LinuxRenderer）共同使用。解析实现见 `src/data/osmx/OsmxParser.cpp`，数据语义见 [OSMX 数据接口契约](osmx-api.md)，本地存储约定见 [OSMX 数据存储约定](osmx-storage.md)。
+本文是 `OsmxParser` 读取的 **OSMX v1、v2** 二进制格式契约，供 2 号（解析/存储）、3 号（A*/HMM）、5 号（LinuxRenderer）共同使用。解析实现见 `src/data/osmx/OsmxParser.cpp`，数据语义见 [OSMX 数据接口契约](osmx-api.md)，本地存储约定见 [OSMX 数据存储约定](osmx-storage.md)。
 
 状态：2026-11-02 由 2 号实现并核对真实样例 `test.osmx`；该格式为课程统一数据格式，**不是**标准 OSM PBF/XML，也不是旧的“自定义 OSMX 统计文本”。标准 OSM 仍由 `src/data/import/`（libosmium + SQLite）导入，两条路径并存。
 
@@ -12,12 +12,12 @@
 | 对齐 | 无填充、无对齐要求；定长字段后可紧跟奇数偏移的 UTF-16 字符串 |
 | 整型 | `u8`/`u32`/`u64` 无符号；对象 ID 以 `u64` 存储，读出后按有符号 `int64` 使用并保留原始 OSM ID |
 | 浮点 | IEEE-754 `double`（8 字节） |
-| 字符串 | `u32` 字节长度 + UTF-16LE 数据；长度必须为偶数、≤ 1 MiB、不含 NUL、不得有孤立代理项；空串长度 0 |
+| 字符串 | `u32` 字节长度 + UTF-16LE 数据；长度必须为偶数、≤ 1 MiB、不含 NUL、不得有孤立代理项；空串长度 0，或 `0xFFFFFFFF`（Qt 空 `QString`，后面没有数据），两者都读作空串 |
 | 坐标 | WGS84 经纬度（度），不投影、不加密偏移 |
 | 距离 | 米；大地线 haversine，平均地球半径 6,371,008.8 m |
-| 版本 | `u32 version = 1`；布局或语义变化必须升版本，不兼容旧版本 |
+| 版本 | `u32 version`，支持 1 和 2；其他版本拒绝。布局或语义变化必须升版本 |
 
-文件以 `OSMX` 魔数开始，以关系表结束，**v1 不允许尾随数据**（严格模式）。解析器拒绝 history/change 语义：文件必须是一次清洗后的快照。
+文件以 `OSMX` 魔数开始，以关系表结束，**不允许尾随数据**（严格模式）。解析器拒绝 history/change 语义：文件必须是一次清洗后的快照。
 
 ## 2. 文件布局
 
@@ -26,7 +26,7 @@
 | 偏移（相对文件起点） | 长度 | 字段 | 说明 |
 | --- | --- | --- | --- |
 | 0 | 4 | `magic` | ASCII `OSMX` |
-| 4 | 4 | `version` | 当前为 `1` |
+| 4 | 4 | `version` | `1` 或 `2` |
 | 8 | 4 | `sourcePathBytes` | 头部来源路径的 UTF-16LE 字节数 |
 | 12 | N | `sourcePath` | 生成方记录的来源文件路径，**仅作追溯**；不用于定位数据 |
 | 12+N | 1 | `flags` | bit0=1 表示存在边界；其余位必须为 0 |
@@ -73,6 +73,12 @@ member   := u32 type | u64 ref | u32 roleBytes | UTF-16LE role
 
 文件必须在关系表最后一个标签字节处结束；多出字节报 `trailing_data`。
 
+### 2.5 v2 与 v1 的差异
+
+v2 在每个节点、道路、关系记录的标签之后增加 `i64 timestampMs`（UTC 毫秒；`INT64_MIN` 表示未知），其余布局相同。osm_workbench 自 2026-11-01（提交 `4bbbe4b`）起写出 v2。
+
+`OsmxParser` 按版本跳过这 8 字节，不保存时间戳，因此同一数据的 v1 与 v2 得到相同的路网。缓存保存原文件字节，重新打开时版本不变。
+
 ## 3. 字段语义与道路属性推导
 
 ### 3.1 实体与拓扑
@@ -97,7 +103,7 @@ member   := u32 type | u64 ref | u32 roleBytes | UTF-16LE role
 
 1. `highway` 映射到可导航分类；
 2. 不是面要素（`area=yes`、`building` 或 `landuse` 存在）；
-3. `access`/`vehicle`/`motor_vehicle` 不是 `no`/`private`；
+3. `vehicle`/`motor_vehicle` 不是 `no`/`private`；`access` 也不是 `no`/`private`，除非 `vehicle`/`motor_vehicle`/`motorcar` 明确允许（`yes`/`designated`/`official`/`permissive`，2026-12-22 起）；
 4. 节点引用数 ≥ 2，且解析后几何有效。
 
 后续再被排除时（例如几何不足），解析器清除该标志。3 号应使用 `RoadAttributes::isRoutable()` 而不是仅比较分类。

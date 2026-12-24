@@ -1,0 +1,12 @@
+********* Start testing of BusinessTests *********
+Config: Using QtTest library 6.4.2, Qt 6.4.2 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 13.2.0), ubuntu 24.04
+PASS   : BusinessTests::initTestCase()
+QINFO  : BusinessTests::realDriveReroute(singapore-toa-payoh) preparation 102 ms · 等待更多定位点 · HMM needs at least two ordered observations 路网导出 0.0 ms · UBODT 生成 0.0 ms · 加载 — ms · FMM 0.0 ms · A* 0.0 ms · 取消 0.0 ms
+QINFO  : BusinessTests::realDriveReroute(singapore-toa-payoh) per-fix FMM 2.08048 ms (fix spacing 1000 ms)
+QINFO  : BusinessTests::realDriveReroute(singapore-toa-payoh) reroute after 4 simulated s · 等待更多定位点 · HMM needs at least two ordered observations · 拖动真实位置 · GPS 点随之生成 · rerouteError  · matched distance 37.1742 · rejected: 
+QINFO  : BusinessTests::realDriveReroute(singapore-toa-payoh) arrival after 172 ticks · 已到达目的地 · reroutes 1
+QINFO  : BusinessTests::realDriveReroute(singapore-toa-payoh) spoken: 开始导航，全程1.5公里 / 前方170米右转，随后右转 / 当前道路限速50公里 / 前方路口右转，随后右转 / 您已偏离路线，正在重新规划 / 已为您重新规划路线，全程1.5公里 / 前方路口右转，进入Lorong 5 Toa Payoh / 当前道路限速50公里 / 前方160米左转，进入Lorong 7 Toa Payoh / 前方路口左转，进入Lorong 7 Toa Payoh / 沿Lorong 7 Toa Payoh行驶850米后稍向左转 / 前方路段限速40公里 / 前方500米稍向左转，随后稍向左转 / 前方路段限速50公里 / 前方190米稍向左转，随后稍向左转 / 前方路口稍向左转，随后稍向左转 / 前方190米右转，进入Toa Payoh Industrial Park / 前方路口右转，进入Toa Payoh Industrial Park / 即将到达目的地 / 您已到达目的地，本次导航结束
+PASS   : BusinessTests::realDriveReroute(singapore-toa-payoh)
+PASS   : BusinessTests::cleanupTestCase()
+Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 2546ms
+********* Finished testing of BusinessTests *********

@@ -1,0 +1,5 @@
+add_executable(mtrial /tmp/claude-1000/s/761283692242/scratchpad/trial/mtrial.cpp)
+target_link_libraries(mtrial PRIVATE p1_ui)
+add_executable(ntrial /tmp/claude-1000/s/761283692242/scratchpad/trial/ntrial.cpp)
+target_include_directories(ntrial PRIVATE /home/abt/navigation)
+target_link_libraries(ntrial PRIVATE p1_ui p1_navigation)

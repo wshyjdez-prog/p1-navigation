@@ -1,0 +1,12 @@
+********* Start testing of BusinessTests *********
+Config: Using QtTest library 6.4.2, Qt 6.4.2 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 13.2.0), ubuntu 24.04
+PASS   : BusinessTests::initTestCase()
+QINFO  : BusinessTests::realDriveReroute(wuhan-xudong) preparation 52 ms · 等待更多定位点 · HMM needs at least two ordered observations 路网导出 0.0 ms · UBODT 生成 0.0 ms · 加载 — ms · FMM 0.0 ms · A* 0.0 ms · 取消 0.0 ms
+QINFO  : BusinessTests::realDriveReroute(wuhan-xudong) per-fix FMM 0.497167 ms (fix spacing 1000 ms)
+QINFO  : BusinessTests::realDriveReroute(wuhan-xudong) reroute after 4 simulated s · 等待更多定位点 · HMM needs at least two ordered observations · 拖动真实位置 · GPS 点随之生成 · rerouteError  · matched distance 125.419 · rejected: 
+QINFO  : BusinessTests::realDriveReroute(wuhan-xudong) arrival after 296 ticks · 已到达目的地 · reroutes 1
+QINFO  : BusinessTests::realDriveReroute(wuhan-xudong) spoken: 开始导航，全程2.1公里，沿当前道路行驶550米后右转 / 前方500米右转，进入徐东大街 / 您已偏离路线，正在重新规划 / 已为您重新规划路线，全程2.4公里，沿当前道路行驶400米后右转 / 前方180米右转，进入友谊大道 / 前方路口右转，进入友谊大道 / 沿友谊大道行驶550米后右转 / 前方450米右转 / 前方200米右转 / 前方250米右转 / 前方190米右转 / 前方路口右转 / 前方200米左转，进入徐东一路 / 前方190米左转，进入徐东一路 / 前方路口左转，进入徐东一路 / 沿徐东一路行驶350米后左转 / 前方350米左转，进入杨园南路，随后右转 / 前方200米左转，进入杨园南路，随后右转 / 前方路口左转，进入杨园南路，随后右转 / 前方60米右转 / 前方路口右转 / 沿当前道路行驶400米后到达目的地 / 即将到达目的地 / 您已到达目的地，本次导航结束
+PASS   : BusinessTests::realDriveReroute(wuhan-xudong)
+PASS   : BusinessTests::cleanupTestCase()
+Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 1457ms
+********* Finished testing of BusinessTests *********

@@ -1,0 +1,51 @@
+// TRIAL DEC-20261223-1-buildings-3d-01. One variant per process:
+//   p1-buildings3d-trial cache.sqlite workdir A|B|C lon lat viewWidthMetres pitch out.png
+#include "contracts/ImportedDataset.h"
+#include "pal/linux/renderer/BuildingLayer.h"
+#include "ui/common/Theme.h"
+#include "ui/map/BuildingStore.h"
+#include "ui/map/TilePyramid.h"
+#include <QtGui>
+#include <QOffscreenSurface>
+#include <QOpenGLContext>
+#include <QOpenGLFramebufferObject>
+#include <QOpenGLFunctions>
+#include <cstdio>
+using namespace p1;
+static double memory(const char* key){QFile f("/proc/self/status");if(!f.open(QIODevice::ReadOnly))return 0;for(const auto& l:f.readAll().split('\n'))if(l.startsWith(key))return l.mid(int(strlen(key))+1).trimmed().split(' ')[0].toLong()/1024.;return 0;}
+static double at(std::vector<double> v,double q){std::sort(v.begin(),v.end());return v.empty()?0:v[std::min(v.size()-1,size_t(double(v.size())*q))];}
+int main(int argc,char** argv){
+    QGuiApplication app(argc,argv);const auto a=app.arguments();if(a.size()<9)return 2;
+    const auto entry=data::ImportedDataset(a[1]).summary();const QString dir=a[2];const auto letter=a[3];
+    const auto variant=letter=="A"?renderer::BuildingVariant::Merged:letter=="B"?renderer::BuildingVariant::Instanced:renderer::BuildingVariant::Lod;
+    renderer::MapCamera camera;camera.size={1280,800};const auto centre=ui::mapProject({a[4].toDouble(),a[5].toDouble()});const double w=a[6].toDouble();
+    camera.view=QRectF(centre.x()-w/2,centre.y()-w*.3125,w,w*.625);camera.pitch=a[7].toDouble();
+    QElapsedTimer t;t.start();const QString index=dir+"/buildings-1.sqlite";double indexMs=0;
+    if(!QFile::exists(index)){const auto s=ui::buildBuildingIndex(entry,nullptr,index,ui::buildingHeightFolders(),nullptr);indexMs=t.nsecsElapsed()/1e6;
+        printf("index %.0f ms, %d buildings, %d from tags, %d from files, %d flat, %.1f MiB, peak %.0f MiB\n",indexMs,s.buildings,s.tagged,s.filled,s.flat,QFileInfo(index).size()/1048576.,memory("VmHWM:"));return 0;}
+    // Base map
+    renderer::GroundScene scene;const auto colors=ui::mapColors(false);scene.land=colors.land;scene.wallDark=colors.building.darker(145);scene.wallLight=colors.building.darker(105);scene.roof=colors.building.lighter(104);
+    scene.metresPerUnit=std::cos(a[5].toDouble()*std::acos(-1.)/180);
+    {ui::TilePyramid pyramid(nullptr,dir+"/pyramid");pyramid.setDataset(entry,nullptr);QEventLoop loop;
+     QObject::connect(&pyramid,&ui::TilePyramid::frameReady,&loop,[&](QImage i,QRectF v,ui::PyramidStats s){scene.image=i;scene.view=v;if(s.complete)loop.quit();});
+     QTimer::singleShot(60000,&loop,&QEventLoop::quit);const auto area=camera.footprint().boundingRect();pyramid.request(area,(area.size()*camera.pixelsPerMetre()).toSize(),false);loop.exec();}
+    QOpenGLContext context;if(!context.create())return 3;QOffscreenSurface surface;surface.setFormat(context.format());surface.create();if(!context.makeCurrent(&surface))return 4;
+    auto* gl=context.functions();QOpenGLFramebufferObjectFormat format;format.setSamples(4);format.setAttachment(QOpenGLFramebufferObject::CombinedDepthStencil);
+    QOpenGLFramebufferObject target(camera.size,format);target.bind();renderer::BuildingLayer layer;
+    auto frame=[&]{target.bind();t.start();if(!layer.draw(camera,scene,camera.size)){printf("GL: %s\n",qPrintable(layer.error()));exit(5);}gl->glFinish();return t.nsecsElapsed()/1e6;};
+    std::vector<double> ground,full;for(int i=0;i<23;++i){const double ms=frame();if(i>2)ground.push_back(ms);}
+    const double before=memory("VmRSS:");
+    ui::BuildingStore store;store.setVariant(variant);store.setDataset(entry,nullptr,dir);QElapsedTimer load;load.start();
+    auto fill=[&]{QEventLoop loop;QObject::connect(&store,&ui::BuildingStore::ready,&loop,&QEventLoop::quit);
+        for(;;){scene.tiles=store.tiles(camera);if(!scene.tiles.isEmpty()&&store.complete())break;QTimer::singleShot(3000,&loop,&QEventLoop::quit);loop.exec();if(load.elapsed()>20000)break;}};
+    fill();const double loadMs=load.nsecsElapsed()/1e6;const double first=frame();target.toImage().save(a[8]);
+    const auto s=layer.stats();qint64 mesh=0;for(const auto& tile:scene.tiles)mesh+=tile.mesh->bytes();
+    for(int i=0;i<63;++i){const double ms=frame();if(i>2)full.push_back(ms);}
+    const double after=memory("VmRSS:");
+    // Drive 3 km east while turning: new tiles keep arriving.
+    std::vector<double> drive;const auto start=camera.view;for(int i=1;i<=30;++i){camera.view=start.translated(i*100,0);camera.bearing=i*6;load.start();fill();drive.push_back(frame());}
+    printf("%s %.0f m: load %.0f ms, first %.1f | %d tiles %d buildings %lld triangles mesh %.2f MiB | frame P50/P95 %.1f/%.1f ms (ground only %.1f/%.1f) | drive P50/P95 %.1f/%.1f, gpu %.1f MiB, cpu %.1f MiB | RSS +%.0f, peak %.0f MiB | %s err %d\n",
+        qPrintable(letter),w,loadMs,first,s.tiles,s.buildings,(long long)s.triangles,mesh/1048576.,at(full,.5),at(full,.95),at(ground,.5),at(ground,.95),at(drive,.5),at(drive,.95),
+        layer.stats().gpuBytes/1048576.,store.meshBytes()/1048576.,after-before,memory("VmHWM:"),(const char*)gl->glGetString(GL_RENDERER),int(gl->glGetError()));
+    layer.release();return 0;
+}

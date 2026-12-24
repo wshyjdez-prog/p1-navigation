@@ -1,0 +1,206 @@
+# Corrected 2026-12-22: the first version fed the G6 rules and the B1 model a position that ignored the route layer.
+# dev.py: heading from the matched road
+tracks 200 fixes 43358
+## deviate default (50 tracks)
+variant         false  trk     found  med s  p95 s  max s
+local               0    0    50/50       5     36     63
+g6 as-is            1    1    50/50       5      9     10
+g6 conf=.9          4    4    50/50       5      8      8
+g6 no-edge          1    1    50/50       5     11     12
+g6 15m              2    2    50/50       5      8      9
+g6 15m no-edge      2    2    50/50       5      8      9
+way3                1    1    50/50       5      8      9
+way4                0    0    50/50       5      8      9
+way5                0    0    50/50       5      9      9
+## deviate urban (50 tracks)
+variant         false  trk     found  med s  p95 s  max s
+local               9    8    50/50       7     54     77
+g6 as-is           10    9    50/50       6     12     13
+g6 conf=.9         17   15    50/50       6     10     12
+g6 no-edge          9    8    50/50       7     12     13
+g6 15m             11    9    50/50       6     12     13
+g6 15m no-edge     11    9    50/50       6     12     13
+way3               11    9    50/50       6     12     13
+way4               11    9    50/50       7     12     13
+way5               11    9    50/50       7     12     13
+## deviate all (100 tracks)
+variant         false  trk     found  med s  p95 s  max s
+local               9    8   100/100      6     36     77
+g6 as-is           11   10   100/100      6     10     13
+g6 conf=.9         21   19   100/100      5      9     12
+g6 no-edge         10    9   100/100      6     11     13
+g6 15m             13   11   100/100      6     10     13
+g6 15m no-edge     13   11   100/100      6     10     13
+way3               12   10   100/100      6     10     13
+way4               11    9   100/100      6     10     13
+way5               11    9   100/100      6     11     13
+## follow default (50 tracks)
+variant         false  trk     found  med s  p95 s  max s
+local               2    2     0/0      nan    nan    nan
+g6 as-is            2    2     0/0      nan    nan    nan
+g6 conf=.9          8    8     0/0      nan    nan    nan
+g6 no-edge          2    2     0/0      nan    nan    nan
+g6 15m              4    4     0/0      nan    nan    nan
+g6 15m no-edge      4    4     0/0      nan    nan    nan
+way3                3    3     0/0      nan    nan    nan
+way4                2    2     0/0      nan    nan    nan
+way5                2    2     0/0      nan    nan    nan
+## follow urban (50 tracks)
+variant         false  trk     found  med s  p95 s  max s
+local              16   12     0/0      nan    nan    nan
+g6 as-is           20   15     0/0      nan    nan    nan
+g6 conf=.9         38   26     0/0      nan    nan    nan
+g6 no-edge         17   12     0/0      nan    nan    nan
+g6 15m             22   15     0/0      nan    nan    nan
+g6 15m no-edge     22   15     0/0      nan    nan    nan
+way3               22   15     0/0      nan    nan    nan
+way4               20   14     0/0      nan    nan    nan
+way5               19   14     0/0      nan    nan    nan
+## follow all (100 tracks)
+variant         false  trk     found  med s  p95 s  max s
+local              18   14     0/0      nan    nan    nan
+g6 as-is           22   17     0/0      nan    nan    nan
+g6 conf=.9         46   34     0/0      nan    nan    nan
+g6 no-edge         19   14     0/0      nan    nan    nan
+g6 15m             26   19     0/0      nan    nan    nan
+g6 15m no-edge     26   19     0/0      nan    nan    nan
+way3               25   18     0/0      nan    nan    nan
+way4               22   16     0/0      nan    nan    nan
+way5               21   16     0/0      nan    nan    nan
+tracks 160 fixes 8056
+## uturn default (80 tracks)
+variant         false  trk     found  med s  p95 s  max s
+local               0    0     1/80      25     25     25
+g6 as-is            0    0    80/80       7      9     10
+g6 conf=.9          0    0    80/80       7      9     10
+g6 no-edge          0    0    80/80       7      9     10
+g6 15m              0    0    80/80       7      9     10
+g6 15m no-edge      0    0    80/80       7      9     10
+way3                0    0    80/80       7      9     11
+way4                0    0    80/80       8     10     12
+way5                0    0    80/80       9     11     13
+## uturn urban (80 tracks)
+variant         false  trk     found  med s  p95 s  max s
+local               0    0     5/80      17     21     21
+g6 as-is            1    1    80/80       6     11     19
+g6 conf=.9          2    2    80/80       6     11     19
+g6 no-edge          1    1    80/80       6     11     19
+g6 15m              1    1    80/80       6     11     19
+g6 15m no-edge      1    1    80/80       6     11     19
+way3                1    1    80/80       6     11     19
+way4                0    0    80/80       7     12     20
+way5                0    0    80/80       8     13     21
+## uturn all (160 tracks)
+variant         false  trk     found  med s  p95 s  max s
+local               0    0     6/160     17     25     25
+g6 as-is            1    1   160/160      7      9     19
+g6 conf=.9          2    2   160/160      7      9     19
+g6 no-edge          1    1   160/160      7      9     19
+g6 15m              1    1   160/160      7      9     19
+g6 15m no-edge      1    1   160/160      7      9     19
+way3                1    1   160/160      7     10     19
+way4                0    0   160/160      8     11     20
+way5                0    0   160/160      9     12     21
+
+# dev2.py: heading from raw GPS motion
+tracks 200 fixes 43358
+## deviate default (50 tracks)
+variant         false  trk     found  med s  p95 s  max s
+local               0    0    50/50       5     36     63
+g6 road-head        1    1    50/50       5      9     10
+g6 gps-head         0    0    50/50       5      8     10
+g6 gps conf.9       4    4    50/50       5      7      8
+g6 gps noedge       0    0    50/50       5     11     12
+g6 15m gps          1    1    50/50       5      8      9
+way road            1    1    50/50       5      8      9
+way both20          0    0    50/50       5      8      9
+way both30          0    0    50/50       5      8      9
+## deviate urban (50 tracks)
+variant         false  trk     found  med s  p95 s  max s
+local               9    8    50/50       7     54     77
+g6 road-head       10    9    50/50       6     12     13
+g6 gps-head        12   11    50/50       6     12     15
+g6 gps conf.9      21   17    50/50       6     10     12
+g6 gps noedge      11   10    50/50       6     12     15
+g6 15m gps         13   11    50/50       6     12     13
+way road           11    9    50/50       6     12     13
+way both20          9    8    50/50       6     12     15
+way both30          9    8    50/50       6     12     15
+## deviate all (100 tracks)
+variant         false  trk     found  med s  p95 s  max s
+local               9    8   100/100      6     36     77
+g6 road-head       11   10   100/100      6     10     13
+g6 gps-head        12   11   100/100      6     12     15
+g6 gps conf.9      25   21   100/100      5      9     12
+g6 gps noedge      11   10   100/100      6     12     15
+g6 15m gps         14   12   100/100      6     10     13
+way road           12   10   100/100      6     10     13
+way both20          9    8   100/100      6     10     15
+way both30          9    8   100/100      6     10     15
+## follow default (50 tracks)
+variant         false  trk     found  med s  p95 s  max s
+local               2    2     0/0      nan    nan    nan
+g6 road-head        2    2     0/0      nan    nan    nan
+g6 gps-head         1    1     0/0      nan    nan    nan
+g6 gps conf.9       8    8     0/0      nan    nan    nan
+g6 gps noedge       0    0     0/0      nan    nan    nan
+g6 15m gps          4    4     0/0      nan    nan    nan
+way road            3    3     0/0      nan    nan    nan
+way both20          2    2     0/0      nan    nan    nan
+way both30          2    2     0/0      nan    nan    nan
+## follow urban (50 tracks)
+variant         false  trk     found  med s  p95 s  max s
+local              16   12     0/0      nan    nan    nan
+g6 road-head       20   15     0/0      nan    nan    nan
+g6 gps-head        18   14     0/0      nan    nan    nan
+g6 gps conf.9      42   27     0/0      nan    nan    nan
+g6 gps noedge      14   12     0/0      nan    nan    nan
+g6 15m gps         22   15     0/0      nan    nan    nan
+way road           22   15     0/0      nan    nan    nan
+way both20         17   13     0/0      nan    nan    nan
+way both30         17   13     0/0      nan    nan    nan
+## follow all (100 tracks)
+variant         false  trk     found  med s  p95 s  max s
+local              18   14     0/0      nan    nan    nan
+g6 road-head       22   17     0/0      nan    nan    nan
+g6 gps-head        19   15     0/0      nan    nan    nan
+g6 gps conf.9      50   35     0/0      nan    nan    nan
+g6 gps noedge      14   12     0/0      nan    nan    nan
+g6 15m gps         26   19     0/0      nan    nan    nan
+way road           25   18     0/0      nan    nan    nan
+way both20         19   15     0/0      nan    nan    nan
+way both30         19   15     0/0      nan    nan    nan
+tracks 160 fixes 8056
+## uturn default (80 tracks)
+variant         false  trk     found  med s  p95 s  max s
+local               0    0     1/80      25     25     25
+g6 road-head        0    0    80/80       7      9     10
+g6 gps-head         0    0    80/80       5      7     12
+g6 gps conf.9       0    0    80/80       5      6      8
+g6 gps noedge       0    0    80/80       5      7     12
+g6 15m gps          0    0    80/80       5      7     12
+way road            0    0    80/80       7      9     11
+way both20          0    0    80/80       7     11     15
+way both30          0    0    80/80       7     11     19
+## uturn urban (80 tracks)
+variant         false  trk     found  med s  p95 s  max s
+local               0    0     5/80      17     21     21
+g6 road-head        1    1    80/80       6     11     19
+g6 gps-head         0    0    80/80       5      9     15
+g6 gps conf.9       2    2    80/80       5      7     11
+g6 gps noedge       0    0    80/80       5      9     15
+g6 15m gps          0    0    80/80       5      9     15
+way road            1    1    80/80       6     11     19
+way both20          0    0    80/80       7     13     19
+way both30          0    0    80/80       7     15     24
+## uturn all (160 tracks)
+variant         false  trk     found  med s  p95 s  max s
+local               0    0     6/160     17     25     25
+g6 road-head        1    1   160/160      7      9     19
+g6 gps-head         0    0   160/160      5      9     15
+g6 gps conf.9       2    2   160/160      5      7     11
+g6 gps noedge       0    0   160/160      5      9     15
+g6 15m gps          0    0   160/160      5      9     15
+way road            1    1   160/160      7     10     19
+way both20          0    0   160/160      7     12     19
+way both30          0    0   160/160      7     14     24

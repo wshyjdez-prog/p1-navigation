@@ -39,13 +39,13 @@ public:
         endLat_=coordinate("routeEndLatitude",-90,90,30.597);endLon_=coordinate("routeEndLongitude",-180,180,114.309);
         rf->addRow("起点纬度",startLat_);rf->addRow("起点经度",startLon_);rf->addRow("终点纬度",endLat_);rf->addRow("终点经度",endLon_);rl->addLayout(rf);
         auto* pickStart=button("地图选起点");auto* pickEnd=button("地图选终点");pickStart->setObjectName("pickRouteStart");pickEnd->setObjectName("pickRouteEnd");rl->addWidget(pickStart);rl->addWidget(pickEnd);
-        route_=button("计算 A* 路线",true);route_->setObjectName("calculateRoute");rl->addWidget(route_);
-        auto* routeNote=label("WGS84 度；500 m 内吸附节点。通用路网距离最短，可包含步行/骑行道路；非汽车专用规则，不含转向限制与实时路况。","caption");routeNote->setWordWrap(true);rl->addWidget(routeNote);rl->addStretch();tabs->addTab(routePage,"路线");
+        route_=button("计算路线",true);route_->setObjectName("calculateRoute");rl->addWidget(route_);
+        auto* routeNote=label("WGS84 度；500 m 内吸附节点。通用路网距离最短，可包含步行/骑行道路；行车模式只走机动车道并遵守数据中标注的转向限制（不含分时段限制与实时路况）。","caption");routeNote->setWordWrap(true);rl->addWidget(routeNote);rl->addStretch();tabs->addTab(routePage,"路线");
         auto* matchPage=new QWidget;auto* ml=new QVBoxLayout(matchPage);
         auto* format=label("CSV 首行：latitude,longitude\n后续每行一对 WGS84 纬度、经度。支持 2–256 点；相邻点沿路距离不超过 2000 m。","secondary");format->setWordWrap(true);ml->addWidget(format);
         match_=button("选择轨迹并运行 FMM",true);match_->setObjectName("matchTrajectory");ml->addWidget(match_);
         auto* exportRoute=button("导出路线为测试轨迹");exportRoute->setObjectName("exportRouteTrajectory");ml->addWidget(exportRoute);
-        auto* legend=label("绿线：原始轨迹\n橙线：FMM/HMM 匹配路径\n蓝线：A* 规划路线\n\n后台生成本区域 UBODT；取消会终止子进程，任务结束清理临时文件。","caption");legend->setWordWrap(true);ml->addWidget(legend);
+        auto* legend=label("绿线：原始轨迹\n橙线：FMM/HMM 匹配路径\n蓝线：规划路线\n\n后台生成本区域 UBODT；取消会终止子进程，任务结束清理临时文件。","caption");legend->setWordWrap(true);ml->addWidget(legend);
         auto* replay=button("开始模拟 GPS 回放");replay->setObjectName("startNavigationReplay");ml->addWidget(replay);
         auto* pause=button("暂停导航");pause->setObjectName("pauseNavigationReplay");ml->addWidget(pause);
         auto* stop=button("停止导航");stop->setObjectName("stopNavigationReplay");ml->addWidget(stop);

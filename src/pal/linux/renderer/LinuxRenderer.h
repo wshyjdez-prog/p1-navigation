@@ -10,6 +10,8 @@
 
 #include <optional>
 
+class QPainter;
+
 namespace p1::renderer {
 
 enum class RenderMode {
@@ -63,6 +65,11 @@ public:
                                quint64 requestId,
                                const QImage& cachedBase = {},
                                const QString& cachedKey = {});
+
+    // Routes, markers and guidance card on any paint device. The CPU frame above
+    // and the OpenGL map layer share it, so both show the same content.
+    static void paintOverlays(QPainter& painter, const MapScene& scene,
+                              const contracts::NavigationSnapshot* navigation);
 
 signals:
     void frameReady(const QImage& frame, const p1::renderer::RenderStats& stats);

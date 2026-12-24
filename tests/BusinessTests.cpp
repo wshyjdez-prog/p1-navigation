@@ -1,7 +1,9 @@
+#include "app/BatchMatching.h"
 #include "app/MainWindow.h"
 #include "app/ImportPage.h"
 #include "app/NavigationWorkflow.h"
 #include "app/RoutingProfile.h"
+#include "app/user/UserDataService.h"
 #include "ui/map/SimulatedDrive.h"
 #ifdef P1_VOICE_AVAILABLE
 #include "app/voice/VoiceNavigationBridge.h"
@@ -58,6 +60,14 @@ QPoint mapPixel(QWidget* canvas,const app::RoadNetwork& projection,QPointF point
 }
 class BusinessTests:public QObject{
     Q_OBJECT
+    // side x side residential streets, slightly slanted so that no two routes tie.
+    QString gridFile(const QString& name,int side){
+        QByteArray osm=R"(<osm version="0.6">)";
+        for(int r=0;r<side;++r)for(int c=0;c<side;++c)osm+=QString("<node id=\"%1\" lat=\"%2\" lon=\"%3\"/>").arg(r*side+c+1).arg(30.59+r*.0006,0,'f',6).arg(114.30+c*.0007+(r%3)*.0001,0,'f',6).toUtf8();
+        for(int r=0;r<side;++r)for(bool row:{false,true}){osm+=QString("<way id=\"%1\">").arg(1000+r*2+row).toUtf8();
+            for(int c=0;c<side;++c)osm+=QString("<nd ref=\"%1\"/>").arg(row?r*side+c+1:c*side+r+1).toUtf8();osm+="<tag k=\"highway\" v=\"residential\"/></way>";}
+        const auto file=dir_->filePath(name);write(file,osm+"</osm>");return file;
+    }
 private slots:
     void initTestCase(){QCoreApplication::setOrganizationName("P1Linux");QCoreApplication::setApplicationName("p1-navigation");}
     void init(){dir_=std::make_unique<QTemporaryDir>();source_=dir_->filePath("roads.osm");write(source_,fixture());
@@ -170,6 +180,187 @@ private slots:
         while(it.hasNext())if(it.next().contains("-d512/"))dense=true;
         QVERIFY(dense);
     }
+    // Offscreen has no GPU: the switch stays off and disabled, the CPU draws.
+    void drivenRouteIsNotShown(){
+        ui::Theme theme;theme.apply(*qApp);app::MainWindow window(theme,nullptr,dir_->filePath("cache"));window.resize(1200,800);window.show();window.setCurrentPage("map");
+        auto* flow=window.findChild<app::NavigationWorkflow*>();QSignalSpy done(flow,&app::NavigationWorkflow::completed);
+        flow->load(imported_,30.593,114.305,1);QTRY_COMPARE_WITH_TIMEOUT(done.count(),1,10000);
+        flow->setEndpoint(true,{114.305,30.593});flow->setEndpoint(false,{114.307,30.593});
+        flow->plan({114.305,30.593},{114.307,30.593});QTRY_COMPARE_WITH_TIMEOUT(done.count(),2,10000);QVERIFY(done.last()[1].toBool());
+        auto* canvas=window.findChild<QWidget*>("mapRenderCanvas");auto* drive=window.findChild<ui::SimulatedDrive*>("simulatedDrive");QVERIFY(canvas&&drive);
+        window.findChild<QAction*>("fitNavigationResult")->trigger();
+        // Route-blue pixels per metre of view, so that following the vehicle does not matter.
+        auto blue=[&]{QTRY_VERIFY_WITH_TIMEOUT(canvas->property("tilesComplete").toBool(),10000);QTest::qWait(400);
+            const auto image=canvas->grab().toImage();const auto route=ui::mapColors(theme.isDark()).route;int n=0;
+            for(int y=0;y<image.height();++y)for(int x=0;x<image.width();++x){const QColor c=image.pixelColor(x,y);
+                if(std::abs(c.red()-route.red())+std::abs(c.green()-route.green())+std::abs(c.blue()-route.blue())<12)++n;}
+            blue_=n*canvas->property("viewWidthMetres").toDouble();};
+        blue();const double whole=blue_;QVERIFY(whole>0);
+        drive->setAutoTick(false);drive->setVoiceEnabled(false);QVERIFY(drive->start());
+        QTRY_VERIFY_WITH_TIMEOUT(!flow->liveNavigation().preparing,10000);
+        for(int i=0;i<12;++i){drive->tick(1000);QTRY_COMPARE_WITH_TIMEOUT(flow->navigationTaskCount(),0,5000);}
+        QVERIFY(flow->state().liveTrail&&flow->state().matched.size()>1); // kept for matching...
+        blue();QCOMPARE(canvas->property("routeCount").toInt(),1);          // ...but only the route is drawn
+        QVERIFY2(blue_<.8*whole&&blue_>.1*whole,qPrintable(QString("%1 of %2").arg(blue_).arg(whole)));
+        drive->stop();QTRY_COMPARE_WITH_TIMEOUT(canvas->property("routeCount").toInt(),1,5000);
+    }
+    void gpuSwitchWithoutGpu(){
+        ui::Theme theme;theme.apply(*qApp);app::MainWindow window(theme,nullptr,dir_->filePath("cache"));window.show();window.setCurrentPage("map");
+        auto* canvas=window.findChild<QWidget*>("mapRenderCanvas");auto* gpu=window.findChild<QAction*>("mapGpuRendering");QVERIFY(canvas&&gpu);
+        if(canvas->property("gpuAvailable").toBool())QSKIP("this device has a GPU");
+        QVERIFY(!gpu->isEnabled());QVERIFY(!gpu->isChecked());QVERIFY2(gpu->text().startsWith("GPU 渲染（"),qPrintable(gpu->text()));
+        QVERIFY(!window.findChild<QWidget*>("mapGlLayer"));QVERIFY(!canvas->property("gpuActive").toBool());
+        // Not even a direct request turns it on, and no preference is written.
+        QVERIFY(QMetaObject::invokeMethod(window.findChild<QWidget*>("mapPage"),"setGpuRendering",Q_ARG(bool,true)));
+        QVERIFY(!gpu->isChecked());QCOMPARE(window.userData()->preference(app::UserDataService::kScopeNavigation,app::UserDataService::kMapGpu),QString());
+    }
+    // Needs OpenGL on a display; without a GPU run it with P1_MAP_GPU=software.
+    void gpuMatchesCpu(){
+        auto differs=[](const QImage& a,const QImage& b){qint64 sum=0,far=0;for(int y=0;y<a.height();++y)for(int x=0;x<a.width();++x){const auto p=a.pixel(x,y),q=b.pixel(x,y);
+            const int d=std::max({std::abs(qRed(p)-qRed(q)),std::abs(qGreen(p)-qGreen(q)),std::abs(qBlue(p)-qBlue(q))});sum+=d;far+=d>60;}
+            const double n=double(a.width())*a.height();return std::make_pair(sum/n,far/n*100);};
+        {
+            ui::Theme theme;theme.apply(*qApp);app::MainWindow window(theme,nullptr,dir_->filePath("cache"));window.resize(1200,800);window.show();window.setCurrentPage("map");
+            auto* canvas=window.findChild<QWidget*>("mapRenderCanvas");auto* gpu=window.findChild<QAction*>("mapGpuRendering");
+            if(!canvas->property("gpuAvailable").toBool())QSKIP("no GPU (P1_MAP_GPU=software on a display runs it with emulated OpenGL)");
+            QVERIFY(gpu->isEnabled());QVERIFY(gpu->isChecked());QVERIFY(canvas->property("gpuActive").toBool()); // on by default
+            auto* flow=window.findChild<app::NavigationWorkflow*>();QSignalSpy done(flow,&app::NavigationWorkflow::completed);
+            flow->load(imported_,30.593,114.305,1);QTRY_COMPARE_WITH_TIMEOUT(done.count(),1,10000);
+            flow->plan({114.305,30.593},{114.307,30.593});QTRY_COMPARE_WITH_TIMEOUT(done.count(),2,10000);
+            QTRY_VERIFY_WITH_TIMEOUT(canvas->property("tilesComplete").toBool()&&canvas->property("routeCount").toInt()==1,10000);QTest::qWait(500);
+            for(bool dark:{false,true}) {
+                theme.setDark(dark);QTest::qWait(800);QTRY_VERIFY_WITH_TIMEOUT(canvas->property("tilesComplete").toBool(),10000);QTest::qWait(200);
+                const auto onGpu=canvas->grab().toImage().convertToFormat(QImage::Format_RGB32);QVERIFY(canvas->property("gpuFrames").toULongLong()>0);
+                gpu->trigger();QVERIFY(!gpu->isChecked());QVERIFY(!canvas->property("gpuActive").toBool());
+                QTest::qWait(400);const auto onCpu=canvas->grab().toImage().convertToFormat(QImage::Format_RGB32);
+                QCOMPARE(onGpu.size(),onCpu.size());const auto [mean,far]=differs(onGpu,onCpu);
+                if(!qEnvironmentVariableIsEmpty("P1_TEST_SHOTS")){onGpu.save(qEnvironmentVariable("P1_TEST_SHOTS")+(dark?"/gpu-dark.png":"/gpu-light.png"));onCpu.save(qEnvironmentVariable("P1_TEST_SHOTS")+(dark?"/cpu-dark.png":"/cpu-light.png"));}
+                qInfo("GPU vs CPU: mean difference %.3f of 255, %.3f%% pixels far apart, paint %.2f ms",mean,far,canvas->property("gpuPaintMs").toDouble());
+                QVERIFY2(mean<2&&far<1.5,qPrintable(QString("%1 %2").arg(mean).arg(far)));
+                gpu->trigger();QVERIFY(gpu->isChecked());
+            }
+            // The navigation bar and other cards stay above the OpenGL layer.
+            const auto siblings=canvas->findChildren<QWidget*>(Qt::FindDirectChildrenOnly);auto* bar=window.findChild<QPushButton*>("navigationStart");QVERIFY(bar&&bar->isVisible());
+            QCOMPARE(siblings.first()->objectName(),QString("mapGlLayer"));QVERIFY(siblings.size()>1);
+            // Input reaches the canvas through the OpenGL layer.
+            const double before=canvas->property("centerLongitude").toDouble();
+            QTest::mousePress(canvas,Qt::LeftButton,{},QPoint(600,400));QTest::mouseMove(canvas,QPoint(500,400));QTest::mouseMove(canvas,QPoint(450,400));QTest::mouseRelease(canvas,Qt::LeftButton,{},QPoint(450,400));
+            QTRY_VERIFY_WITH_TIMEOUT(canvas->property("centerLongitude").toDouble()>before,3000);
+            for(int i=0;i<10;++i){gpu->trigger();QTest::qWait(30);}
+            QVERIFY(gpu->isChecked());gpu->trigger();
+            QCOMPARE(window.userData()->preference(app::UserDataService::kScopeNavigation,app::UserDataService::kMapGpu),QString("0"));
+        }
+        // The saved choice survives a restart; turning it on again needs none.
+        ui::Theme theme;app::MainWindow window(theme,nullptr,dir_->filePath("cache"));window.show();window.setCurrentPage("map");QTest::qWait(200);
+        auto* gpu=window.findChild<QAction*>("mapGpuRendering");QVERIFY(gpu->isEnabled()&&!gpu->isChecked());
+        gpu->trigger();QTest::qWait(300);QVERIFY(window.findChild<QWidget*>("mapRenderCanvas")->property("gpuFrames").toULongLong()>0);
+    }
+    // Cross roads at node 2 (from 1 in the south): restriction semantics, the
+    // private gate and the whole import -> plan path.
+    void drivingObeysTurnRestrictions(){
+        auto osm=[](const QByteArray& gate,const QByteArray& relations){return QByteArray(R"(<osm version="0.6">
+<node id="1" lat="30.5900" lon="114.3000"/><node id="2" lat="30.5910" lon="114.3000"/><node id="3" lat="30.5920" lon="114.3000"/>
+<node id="4" lat="30.5910" lon="114.2990"/><node id="5" lat="30.5910" lon="114.3010"/><node id="6" lat="30.5920" lon="114.2990">GATE</node>
+<way id="10"><nd ref="1"/><nd ref="2"/><tag k="highway" v="primary"/></way>
+<way id="11"><nd ref="2"/><nd ref="3"/><tag k="highway" v="primary"/></way>
+<way id="12"><nd ref="4"/><nd ref="2"/><tag k="highway" v="secondary"/></way>
+<way id="13"><nd ref="2"/><nd ref="5"/><tag k="highway" v="secondary"/></way>
+<way id="14"><nd ref="3"/><nd ref="6"/><nd ref="4"/><tag k="highway" v="residential"/></way>RELATIONS</osm>)").replace("GATE",gate).replace("RELATIONS",relations);};
+        auto relation=[](int id,int to,const QByteArray& tags){return QByteArray(R"(<relation id="RELID"><member type="way" ref="10" role="from"/><member type="node" ref="2" role="via"/>
+<member type="way" ref="TOWAY" role="to"/><tag k="type" v="restriction"/>TAGS</relation>)")
+            .replace("RELID",QByteArray::number(id)).replace("TOWAY",QByteArray::number(to)).replace("TAGS",tags);};
+        int run=0;
+        auto edges=[&](const QByteArray& gate,const QByteArray& relations,app::RouteMode mode,QString* note=nullptr){
+            const auto file=dir_->filePath(QString("turn%1.osm").arg(++run));write(file,osm(gate,relations));
+            const auto entry=data::OsmImportParser(dir_->filePath("turn-cache")).parse(file,{},{},{});if(!entry.ok) return -1;
+            app::NavigationWorkflow flow;QSignalSpy done(&flow,&app::NavigationWorkflow::completed);
+            flow.load(entry,30.5910,114.3000,1);if(!QTest::qWaitFor([&]{return done.count()==1;},10000)) return -2;
+            flow.setRouteMode(mode);flow.plan({114.3000,30.5900},{114.2990,30.5910});
+            if(!QTest::qWaitFor([&]{return done.count()==2;},10000)||!done.last()[1].toBool()) return -3;
+            if(note) *note=flow.status();
+            return int(flow.state().route.size())-1;};
+        using app::RouteMode;
+        const QByteArray noLeft="<tag k=\"restriction\" v=\"no_left_turn\"/>";
+        QCOMPARE(edges({},{},RouteMode::Driving),2);
+        QVERIFY(edges({},relation(70,12,noLeft),RouteMode::Driving)>2);
+        QCOMPARE(edges({},relation(70,12,noLeft),RouteMode::General),2);
+        QVERIFY(edges({},relation(70,11,"<tag k=\"restriction\" v=\"only_straight_on\"/>"),RouteMode::Driving)>2);
+        QCOMPARE(edges({},relation(70,12,noLeft+"<tag k=\"except\" v=\"bus;motorcar\"/>"),RouteMode::Driving),2);
+        QCOMPARE(edges({},relation(70,12,"<tag k=\"restriction:hgv\" v=\"no_left_turn\"/>"),RouteMode::Driving),2);
+        QCOMPARE(edges({},relation(70,12,"<tag k=\"restriction:conditional\" v=\"no_left_turn @ (Mo-Fr 07:00-09:00)\"/>"),RouteMode::Driving),2);
+        QVERIFY(edges({},relation(70,12,"<tag k=\"restriction:motor_vehicle\" v=\"no_left_turn\"/>"),RouteMode::Driving)>2);
+        // Private gate on the detour: turning round at the dead end (5) is legal, so the gate stays shut.
+        QString note;
+        QVERIFY(edges("<tag k=\"barrier\" v=\"gate\"/><tag k=\"access\" v=\"private\"/>",relation(70,12,noLeft),RouteMode::Driving,&note)>2);
+        QVERIFY2(!note.contains("门禁"),qPrintable(note));
+    }
+    // 1-2-3 is the short way, 1-4-5-3 the detour. access=permit on way 11 (2-3)
+    // or node 2 stays open, as in Navit's car profile; a private gate is avoided,
+    // and without a detour it is passed with a note.
+    void drivingAccessFollowsNavit(){
+        int run=0;QString note;
+        auto edges=[&](const QByteArray& way,const QByteArray& node,bool detour,app::RouteMode mode){
+            const auto file=dir_->filePath(QString("access%1.osm").arg(++run));
+            write(file,QByteArray(R"(<osm version="0.6"><node id="1" lat="30.5900" lon="114.3000"/><node id="2" lat="30.5910" lon="114.3000">NODE</node>
+<node id="3" lat="30.5920" lon="114.3000"/><node id="4" lat="30.5900" lon="114.3020"/><node id="5" lat="30.5920" lon="114.3020"/>
+<way id="10"><nd ref="1"/><nd ref="2"/><tag k="highway" v="primary"/></way>
+<way id="11"><nd ref="2"/><nd ref="3"/><tag k="highway" v="primary"/>WAY</way>DETOUR</osm>)").replace("NODE",node).replace("WAY",way)
+                .replace("DETOUR",detour?R"(<way id="12"><nd ref="1"/><nd ref="4"/><nd ref="5"/><nd ref="3"/><tag k="highway" v="residential"/></way>)":""));
+            const auto entry=data::OsmImportParser(dir_->filePath("access-cache")).parse(file,{},{},{});if(!entry.ok) return -1;
+            app::NavigationWorkflow flow;QSignalSpy done(&flow,&app::NavigationWorkflow::completed);
+            flow.load(entry,30.5910,114.3000,1);if(!QTest::qWaitFor([&]{return done.count()==1;},10000)) return -2;
+            flow.setRouteMode(mode);flow.plan({114.3000,30.5900},{114.3000,30.5920});
+            if(!QTest::qWaitFor([&]{return done.count()==2;},10000)||!done.last()[1].toBool()) return -3;
+            note=flow.status();return int(flow.state().route.size())-1;};
+        using app::RouteMode;
+        const QByteArray permit="<tag k=\"access\" v=\"permit\"/>";
+        QCOMPARE(edges({},{},true,RouteMode::Driving),2);
+        QCOMPARE(edges(permit,{},true,RouteMode::Driving),2);QVERIFY(!note.contains("门禁"));
+        QCOMPARE(edges({},"<tag k=\"barrier\" v=\"gate\"/>"+permit,true,RouteMode::Driving),2);
+        QCOMPARE(edges("<tag k=\"motor_vehicle\" v=\"permit\"/>",{},true,RouteMode::Driving),2);
+        const QByteArray gate="<tag k=\"barrier\" v=\"gate\"/><tag k=\"access\" v=\"private\"/>";
+        QCOMPARE(edges({},gate,true,RouteMode::Driving),3);QVERIFY(!note.contains("门禁"));
+        QCOMPARE(edges({},gate,true,RouteMode::General),2);
+        QCOMPARE(edges({},gate,false,RouteMode::Driving),2);
+        QVERIFY2(note.contains("门禁"),qPrintable(note));
+    }
+    // Every algorithm on the menu gives the same route in both modes. CH and
+    // bidirectional A* are prepared in the background, A* answers meanwhile.
+    void routeAlgorithmsSwitchable(){
+        const auto file=gridFile("kernel.osm",30);
+        const auto entry=data::OsmImportParser(dir_->filePath("kernel-cache")).parse(file,{},{},{});QVERIFY2(entry.ok,qPrintable(entry.error));
+        app::NavigationWorkflow flow;QSignalSpy done(&flow,&app::NavigationWorkflow::completed);int runs=0;
+        auto plan=[&]{flow.plan({114.3003,30.5903},{114.3190,30.6060});return QTest::qWaitFor([&]{return done.count()==runs+1;},10000)&&done.at(runs++)[1].toBool();};
+        flow.load(entry,30.5985,114.31,2);++runs;QTRY_COMPARE_WITH_TIMEOUT(done.count(),runs,10000);QVERIFY2(done.last()[1].toBool(),qPrintable(flow.status()));
+        using A=app::RouteAlgorithm;using M=app::RouteMode;
+        QCOMPARE(flow.routeAlgorithm(),A::ContractionHierarchy);
+        QVERIFY(plan());const double length=flow.state().distanceM; // whichever answers
+        QTRY_VERIFY_WITH_TIMEOUT(flow.routeKernelReady(),10000);
+        QSignalSpy finished(&flow,&app::NavigationWorkflow::routeKernelFinished);
+        for(const auto mode:{M::General,M::Driving})for(const auto algorithm:{A::AStar,A::BidirectionalAStar,A::ContractionHierarchy}){
+            flow.setRouteMode(mode);finished.clear();flow.setRouteAlgorithm(algorithm);QCOMPARE(flow.routeAlgorithm(),algorithm);
+            const auto name=app::routeAlgorithmName(algorithm);
+            if(algorithm==A::AStar)QVERIFY(flow.routeKernelReady());
+            else{QVERIFY(flow.status().contains(name));QTRY_COMPARE_WITH_TIMEOUT(finished.count(),1,10000);QVERIFY(finished[0][0].toBool()&&flow.routeKernelReady());QCOMPARE(flow.status(),name+" 已准备好");}
+            QVERIFY(plan());QVERIFY2(flow.status().contains("· "+name+" 路线")&&!flow.status().contains("由 A* 计算"),qPrintable(flow.status()));
+            QVERIFY(std::abs(flow.state().distanceM-length)<1e-6);
+        }
+        flow.load(entry,30.5985,114.31,1);++runs;QTRY_COMPARE_WITH_TIMEOUT(done.count(),runs,10000);
+        QTRY_VERIFY_WITH_TIMEOUT(flow.routeKernelReady(),10000); // the new network gets its own
+        // Endpoints outside the loaded area: the route brings its own network, and
+        // planning the same pair again keeps it, so that its kernel gets used.
+        flow.load(entry,30.5985,114.31,.3);++runs;QTRY_COMPARE_WITH_TIMEOUT(done.count(),runs,10000);const auto loaded=flow.state().network;
+        QVERIFY(plan());const auto planned=flow.state().network;QVERIFY(planned!=loaded);
+        QVERIFY2(flow.status().contains("CH 尚未准备好，本次由 A* 计算"),qPrintable(flow.status()));
+        QTRY_VERIFY_WITH_TIMEOUT(flow.routeKernelReady(),10000);
+        QVERIFY(plan());QCOMPARE(flow.state().network,planned);QVERIFY2(flow.status().contains("· CH 路线"),qPrintable(flow.status()));
+        // Quick changes and removal of the data while preparing.
+        for(const auto a:{A::BidirectionalAStar,A::ContractionHierarchy,A::AStar,A::BidirectionalAStar})flow.setRouteAlgorithm(a);
+        QTRY_VERIFY_WITH_TIMEOUT(flow.routeKernelReady(),10000);
+        flow.setRouteAlgorithm(A::ContractionHierarchy);QVERIFY(flow.unloadDataset(entry.cachePath));QVERIFY(!flow.routeKernelReady());
+        for(const auto a:{A::AStar,A::BidirectionalAStar,A::ContractionHierarchy})QCOMPARE(app::routeAlgorithmFromKey(app::routeAlgorithmKey(a)),a);
+        QCOMPARE(app::routeAlgorithmFromKey("?"),A::ContractionHierarchy);
+    }
     void drivingModeExcludesNonCarRoads(){
         // A--B: footway 96 m; A-E-B: residential with motorcar=no ~100 m;
         // A-C-D-B: residential detour ~318 m. General takes the footway,
@@ -195,8 +386,8 @@ private slots:
         auto allowed=[&](qint64 id){return app::carAllowed(*ds,*ds->wayIndex(id));};
         QVERIFY(!allowed(20));QVERIFY(!allowed(21));QVERIFY(allowed(22));QVERIFY(!allowed(30));QVERIFY(allowed(31));
         QVERIFY(!allowed(32));QVERIFY(!allowed(33));QVERIFY(allowed(35));QVERIFY(!allowed(36));
-        // access=no already makes the way non-routable at import, so a later motorcar=yes cannot add it back.
-        QCOMPARE(allowed(34),ds->wayAt(*ds->wayIndex(34)).attributes.isRoutable());
+        // access=no with the more specific motorcar=yes stays open to cars.
+        QVERIFY(ds->wayAt(*ds->wayIndex(34)).attributes.isRoutable());QVERIFY(allowed(34));
         app::NavigationWorkflow flow;QSignalSpy done(&flow,&app::NavigationWorkflow::completed);
         flow.load(entry,30.5905,114.3005,1);QTRY_COMPARE_WITH_TIMEOUT(done.count(),1,10000);QVERIFY2(done.last()[1].toBool(),qPrintable(flow.status()));
         QCOMPARE(flow.routeMode(),app::RouteMode::General);
@@ -312,6 +503,8 @@ private slots:
         QTest::mouseClick(navigate,Qt::LeftButton);QTRY_VERIFY_WITH_TIMEOUT(done.count()>=2,10000);QVERIFY2(done[1][1].toBool(),qPrintable(flow->status()));
         QTRY_VERIFY_WITH_TIMEOUT(canvas->property("navigationActive").toBool(),5000);QVERIFY(!navigate->isVisible());
         QVERIFY(flow->liveNavigation().active);
+        // With a GPU navigation opens in 3D; the pixel positions below are those of the flat map.
+        window.findChild<QAction*>("mapFlatLayer")->trigger();
         QCOMPARE(map->findChild<QLabel*>("navigationSource")->text(),QString("模拟导航"));
         // The start announcement does not wait for the first map match.
         QVERIFY2(canvas->property("lastAnnouncement").toString().startsWith(QStringLiteral("开始导航，全程")),qPrintable(canvas->property("lastAnnouncement").toString()));
@@ -373,8 +566,32 @@ private slots:
         QVERIFY(!flow->liveNavigation().active);
         QVERIFY(!canvas->property("dragHandleVisible").toBool());QTRY_VERIFY(navigate->isVisible());
     }
-    // FMM lookup: environment variable first; a wrong path is reported with what to do, and the
-    // map-page drive says so at once instead of after three failed preparations.
+    // The FMM distance table of a batch match must fit its storage limit on dense networks.
+    void batchMatchingPlan(){
+        namespace model=algorithms::model;model::GraphData g;constexpr int side=20;constexpr double step=50;
+        for(int r=0;r<side;++r)for(int c=0;c<side;++c)g.nodes.push_back({model::NodeId(g.nodes.size()+1),{c*step,r*step}});
+        auto link=[&](int a,int b){for(auto [f,t]:{std::pair{a,b},{b,a}}){model::DirectedEdge e;e.id=model::EdgeId(g.edges.size()+1);e.from=g.nodes[f].id;e.to=g.nodes[t].id;
+            e.geometry={g.nodes[f].position,g.nodes[t].position};e.length_m=e.cost_m=step;g.edges.push_back(e);}};
+        for(int r=0;r<side;++r)for(int c=0;c<side;++c){if(c+1<side)link(r*side+c,r*side+c+1);if(r+1<side)link(r*side+c,(r+1)*side+c);}
+        // 400 nodes: the estimate is exact. On a grid the road distance is |dr|+|dc|.
+        qint64 rows=0;for(int a=0;a<side*side;++a)for(int b=0;b<side*side;++b)rows+=a!=b&&(std::abs(a/side-b/side)+std::abs(a%side-b%side))*step<=300;
+        QCOMPARE(app::estimatedTableBytes(g,300,{}),rows*37);
+        std::vector<algorithms::FmmPoint> track;for(int i=0;i<10;++i)track.push_back({20.*i,3});
+        const auto whole=app::planBatchMatching(g,track,100,qint64(1)<<30,{});QVERIFY(!whole.nearby);QCOMPARE(whole.ubodtDeltaM,2000);
+        const qint64 limit=2500000;const auto small=app::planBatchMatching(g,track,100,limit,{});
+        QVERIFY(small.nearby&&small.nearby->nodes.size()<g.nodes.size());QVERIFY(small.ubodtDeltaM<2000);
+        QVERIFY(app::estimatedTableBytes(*small.nearby,small.ubodtDeltaM,{})<=limit);
+        // Every junction a path within the threshold can use is kept.
+        for(const auto& n:g.nodes)if(n.position.x_m<=180+small.ubodtDeltaM/2.&&n.position.y_m<=small.ubodtDeltaM/2.)
+            QVERIFY(std::any_of(small.nearby->nodes.begin(),small.nearby->nodes.end(),[&](const auto& k){return k.id==n.id;}));
+        QString error;try{app::planBatchMatching(g,{{0,0},{900,900}},100,limit,{});}catch(const std::exception& e){error=QString::fromUtf8(e.what());}
+        QVERIFY2(error.contains(QStringLiteral("点距需小于")),qPrintable(error));
+        error.clear();try{app::planBatchMatching(g,track,100,1000,{});}catch(const std::exception& e){error=QString::fromUtf8(e.what());}
+        QVERIFY2(error.contains(QStringLiteral("分段匹配")),qPrintable(error));
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,app::planBatchMatching(g,track,100,limit,std::make_shared<std::atomic_bool>(true)));
+    }
+    // FMM lookup (batch matching only): environment variable first; a wrong path is reported
+    // with what to do. The map-page drive matches in-process and must work without FMM.
     void matchingBackendLookup(){
         const QByteArray previousFmm=qgetenv("P1_FMM_EXECUTABLE"),previousUbodt=qgetenv("P1_UBODT_EXECUTABLE");
         qputenv("P1_FMM_EXECUTABLE",dir_->filePath("missing/fmm").toUtf8());qputenv("P1_UBODT_EXECUTABLE",dir_->filePath("missing/ubodt_gen").toUtf8());
@@ -385,7 +602,10 @@ private slots:
         flow.load(imported_,30.593,114.305,1);QTRY_COMPARE_WITH_TIMEOUT(done.count(),1,10000);
         flow.plan({114.305,30.593},{114.307,30.593});QTRY_COMPARE_WITH_TIMEOUT(done.count(),2,10000);QVERIFY(done.last()[1].toBool());
         ui::SimulatedDrive drive(&flow);drive.setAutoTick(false);drive.setVoiceEnabled(false);
-        QVERIFY(drive.start());QCOMPARE(drive.matchingProblem(),problem);QVERIFY(drive.phase().startsWith(QStringLiteral("无法地图匹配")));
+        QVERIFY(drive.start());
+        QTRY_VERIFY_WITH_TIMEOUT(!flow.liveNavigation().preparing,10000);
+        for(int i=0;i<4;++i){drive.tick(1000);QTRY_COMPARE_WITH_TIMEOUT(flow.navigationTaskCount(),0,5000);}
+        QVERIFY2(drive.matchedPosition(),qPrintable(flow.status()+" / "+drive.phase()));
         drive.stop();
         if(previousFmm.isEmpty())qunsetenv("P1_FMM_EXECUTABLE");else qputenv("P1_FMM_EXECUTABLE",previousFmm);
         if(previousUbodt.isEmpty())qunsetenv("P1_UBODT_EXECUTABLE");else qputenv("P1_UBODT_EXECUTABLE",previousUbodt);
@@ -406,6 +626,38 @@ private slots:
         // Switching with both endpoints set re-plans under the new mode.
         QTRY_COMPARE_WITH_TIMEOUT(done.count(),2,10000);QVERIFY2(done.last()[1].toBool(),qPrintable(flow->status()));QVERIFY(flow->status().contains("行车模式"));
         general->trigger();QCOMPARE(flow->routeMode(),app::RouteMode::General);QTRY_COMPARE_WITH_TIMEOUT(done.count(),3,10000);QVERIFY(flow->status().contains("一般模式"));
+    }
+    // Menu "路径规划算法": an existing route is planned again once the algorithm
+    // is ready; a running navigation is not interrupted.
+    void routeAlgorithmMenu(){
+        const auto entry=data::OsmImportParser(dir_->filePath("algorithm-cache")).parse(gridFile("algorithm.osm",12),{},{},{});QVERIFY2(entry.ok,qPrintable(entry.error));
+        ui::Theme theme;theme.apply(*qApp);app::MainWindow window(theme,nullptr,dir_->filePath("algorithm-cache"));window.resize(1200,800);window.show();window.setCurrentPage("map");
+        auto* flow=window.workflow();flow->setRouteAlgorithm(app::RouteAlgorithm::ContractionHierarchy);
+        QSignalSpy done(flow,&app::NavigationWorkflow::completed);
+        flow->load(entry,30.5933,114.304,1);QTRY_COMPARE_WITH_TIMEOUT(done.count(),1,10000);
+        auto* menu=window.findChild<QMenu*>("mapRouteAlgorithmMenu");QVERIFY(menu);QCOMPARE(menu->title(),QString("路径规划算法"));QCOMPARE(menu->actions().size(),3);
+        auto* ch=window.findChild<QAction*>("routeAlgorithmCh");auto* both=window.findChild<QAction*>("routeAlgorithmBidirectional");auto* astar=window.findChild<QAction*>("routeAlgorithmAStar");QVERIFY(ch&&both&&astar);
+        both->trigger();QVERIFY(both->isChecked()&&!ch->isChecked());QTRY_VERIFY_WITH_TIMEOUT(flow->routeKernelReady(),10000);QTest::qWait(50);QCOMPARE(done.count(),1); // no route yet
+        flow->setEndpoint(true,{114.3003,30.5903});flow->setEndpoint(false,{114.3070,30.5960});QVERIFY(QMetaObject::invokeMethod(window.findChild<QPushButton*>("calculateRoute"),"click"));
+        QTRY_COMPARE_WITH_TIMEOUT(done.count(),2,10000);QVERIFY2(flow->status().contains("· 双向 A* 路线"),qPrintable(flow->status()));const double length=flow->state().distanceM;
+        int planned=2;
+        for(auto* action:{ch,astar,both,ch}){
+            action->trigger();++planned;QTRY_COMPARE_WITH_TIMEOUT(done.count(),planned,10000);QVERIFY(done.last()[1].toBool());
+            const auto name=action==ch?"· CH 路线":action==both?"· 双向 A* 路线":"· A* 路线";
+            QVERIFY2(flow->status().contains(name),qPrintable(flow->status()));QVERIFY(std::abs(flow->state().distanceM-length)<1e-6);
+        }
+        const auto captures=qEnvironmentVariable("P1_BUSINESS_CAPTURE_DIR");
+        if(!captures.isEmpty()){
+            QVERIFY(QDir().mkpath(captures));QTest::qWait(800);
+            for(const bool dark:{false,true}){theme.setDark(dark);QTest::qWait(600);QVERIFY(window.grab().save(QDir(captures).filePath(dark?"route-algorithm-dark.png":"route-algorithm-light.png")));
+                auto* main=window.findChild<QMenu*>("mapMainMenu");main->popup({20,20});menu->popup({320,120});QTest::qWait(150);
+                QVERIFY(main->grab().save(QDir(captures).filePath(dark?"menu-main-dark.png":"menu-main-light.png")));QVERIFY(menu->grab().save(QDir(captures).filePath(dark?"menu-algorithm-dark.png":"menu-algorithm-light.png")));menu->close();main->close();}
+            theme.setDark(false);
+        }
+        auto* drive=window.findChild<ui::SimulatedDrive*>("simulatedDrive");QVERIFY(drive);drive->setVoiceEnabled(false);QVERIFY(drive->start());
+        both->trigger();QTRY_VERIFY_WITH_TIMEOUT(flow->routeKernelReady(),10000);QTest::qWait(100);
+        QVERIFY(drive->active());QCOMPARE(done.count(),planned);drive->stop();
+        QCOMPARE(window.userData()->preference(app::UserDataService::kScopeNavigation,app::UserDataService::kRouteAlgorithm),QString("bidirectional"));
     }
     void poiSearchGoHere(){
         // Roads of the shared fixture plus 25 POIs "测试超市i" spaced 0.0001° east along 30.5932.
@@ -642,6 +894,16 @@ private slots:
             window.resize(1024,720);QTest::qWait(500);QVERIFY(window.grab().save(QDir(captures).filePath("hubei-compact.png")));
         }
     }
+    // Real acceptance (opt-in): dense Singapore roads, where the 2000 m table needs 3 GB.
+    void realTrackMatchingSingapore(){const auto cache=qEnvironmentVariable("P1_REAL_MAP_CACHE_SINGAPORE");if(cache.isEmpty())QSKIP("Set P1_REAL_MAP_CACHE_SINGAPORE");
+        app::NavigationWorkflow flow;QSignalSpy done(&flow,&app::NavigationWorkflow::completed);
+        flow.load(data::ImportedDataset(cache).summary(),1.2830,103.8500,1.6);QTRY_COMPARE_WITH_TIMEOUT(done.count(),1,180000);QVERIFY2(done.last()[1].toBool(),qPrintable(flow.status()));
+        flow.setRouteMode(app::RouteMode::Driving);flow.plan({103.8440,1.2790},{103.8560,1.2900});QTRY_COMPARE_WITH_TIMEOUT(done.count(),2,60000);QVERIFY2(done.last()[1].toBool(),qPrintable(flow.status()));
+        const auto route=flow.state().route;for(const auto& p:route.mid(0,200))flow.addTrackPoint(p);
+        QElapsedTimer t;t.start();flow.matchTrackPoints();QTRY_COMPARE_WITH_TIMEOUT(done.count(),3,120000);
+        qInfo().noquote()<<"Singapore batch match"<<t.elapsed()<<"ms ·"<<flow.status();
+        QVERIFY2(done.last()[1].toBool(),qPrintable(flow.status()));QVERIFY(flow.state().matched.size()>=2);
+    }
     // Real acceptance (opt-in): track points along a real Hubei A* route with a
     // fixed +-8 m jitter, matched by the real FMM backend (P1_FMM_EXECUTABLE /
     // P1_UBODT_EXECUTABLE). Prints CSV lines "track,..." for the report.
@@ -694,22 +956,21 @@ private slots:
     void realDriveReroute(){QFETCH(QString,variable);QFETCH(QPointF,centre);QFETCH(QPointF,start);QFETCH(QPointF,end);
         const auto cache=qEnvironmentVariable(variable.toUtf8().constData());if(cache.isEmpty())QSKIP(qPrintable("Set "+variable+" for the real off-route drive"));
         QVERIFY2(qEnvironmentVariable("P1_FMM_EXECUTABLE").isEmpty(),"run without P1_FMM_* to exercise the app's own lookup");
-        QVERIFY2(app::NavigationWorkflow::matchingBackendProblem().isEmpty(),qPrintable(app::NavigationWorkflow::matchingBackendProblem()));
         const auto imported=data::ImportedDataset(cache).summary();ui::Theme theme;theme.apply(*qApp);app::MainWindow window(theme);window.resize(1440,900);window.show();window.setCurrentPage("map");
         auto& flow=*window.findChild<app::NavigationWorkflow*>();QSignalSpy done(&flow,&app::NavigationWorkflow::completed);
         flow.load(imported,centre.y(),centre.x(),1);QTRY_COMPARE_WITH_TIMEOUT(done.count(),1,180000);QVERIFY2(done.last()[1].toBool(),qPrintable(flow.status()));
-        flow.setRouteMode(app::RouteMode::Driving);
+        flow.setRouteMode(app::RouteMode::Driving);if(qEnvironmentVariableIsSet("P1_REAL_ROUTE_ALGORITHM")){flow.setRouteAlgorithm(app::routeAlgorithmFromKey(qEnvironmentVariable("P1_REAL_ROUTE_ALGORITHM")));QTRY_VERIFY_WITH_TIMEOUT(flow.routeKernelReady(),30000);}
         flow.plan(start,end);QTRY_COMPARE_WITH_TIMEOUT(done.count(),2,60000);QVERIFY2(done.last()[1].toBool(),qPrintable(flow.status()));
         auto* drive=window.findChild<ui::SimulatedDrive*>("simulatedDrive");QVERIFY(drive);drive->setAutoTick(false);drive->setVoiceEnabled(false);
-        QVERIFY2(drive->start(),qPrintable(drive->lastError()));QVERIFY2(drive->matchingProblem().isEmpty(),qPrintable(drive->matchingProblem()));
+        QVERIFY2(drive->start(),qPrintable(drive->lastError()));
         QElapsedTimer clock;clock.start();
         QTRY_VERIFY_WITH_TIMEOUT(!flow.liveNavigation().preparing&&flow.liveNavigation().matchStatus,120000);
         qInfo().noquote()<<"preparation"<<clock.elapsed()<<"ms ·"<<flow.status()<<flow.metrics();
-        QVERIFY2(clock.elapsed()<30000,"UBODT preparation must not keep the drive unmatched for long");
+        QVERIFY2(clock.elapsed()<30000,"preparation must not keep the drive unmatched for long");
         auto second=[&](int n=1){for(int i=0;i<n;++i){drive->tick(int(1000/drive->speedMultiplier()));
             QElapsedTimer w;w.start();while(flow.navigationTaskCount()&&w.elapsed()<15000)QTest::qWait(10);}};
         second(5);QVERIFY2(drive->matchedPosition(),qPrintable(flow.status()+" / "+drive->phase()));
-        qInfo().noquote()<<"per-fix FMM"<<flow.liveNavigation().matchMs<<"ms (fix spacing 1000 ms)";
+        qInfo().noquote()<<"per-fix match"<<flow.liveNavigation().matchMs<<"ms (fix spacing 1000 ms)";
         QVERIFY2(flow.liveNavigation().matchMs<1000,"each match must finish before the next 1 Hz fix");
         QVERIFY2(*drive->matchedDistanceToRouteM()<15,qPrintable(QString::number(*drive->matchedDistanceToRouteM())));
         // Off the route: 150 m to the north-west of the vehicle, roughly perpendicular to this north-east route.
@@ -786,7 +1047,7 @@ private slots:
             {"policy","regional shortest distance, node snap <=500m, no turn restrictions"},{"samples",samples},{"redraws",redraws},{"viewport",viewport}};
         qInfo().noquote()<<"P1_ROUTE_MEASUREMENTS"<<QJsonDocument(output).toJson(QJsonDocument::Compact);
     }
-private:std::unique_ptr<QTemporaryDir> dir_;QString source_;app::ImportResult imported_;
+private:std::unique_ptr<QTemporaryDir> dir_;double blue_=0;QString source_;app::ImportResult imported_;
 };
 QTEST_MAIN(BusinessTests)
 #include "BusinessTests.moc"

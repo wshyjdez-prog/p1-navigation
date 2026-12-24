@@ -1,0 +1,12 @@
+load 451.4 ms nodes 185847 ways 63318 edges 325349
+build rss delta 86.1 MiB
+build ms med 147.468 p95 155.191 n 5
+bans 16835 relations 16818 blocked nodes 481
+general ok 172 unreachable 27 snapfail 1 edges 325349
+  snap2 ms med 0.007 p95 0.009 n 200
+  route ms med 2.131 p95 22.334 n 199
+  sum km 996.687 violating 14 through gate 9 (noted 0) with U-turn 0 revisiting a node 0
+driving ok 165 unreachable 29 snapfail 6 edges 137764
+  snap2 ms med 0.008 p95 0.012 n 200
+  route ms med 1.647 p95 28.231 n 194
+  sum km 1050.578 violating 0 through gate 1 (noted 1) with U-turn 4 revisiting a node 5

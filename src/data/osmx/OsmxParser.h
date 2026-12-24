@@ -51,12 +51,13 @@ struct OsmxParseResult {
     bool ok() const { return dataset != nullptr; }
 };
 
-// Reads one OSMX v1 file into an immutable OsmxDataset. The parser validates
+// Reads one OSMX v1 or v2 file into an immutable OsmxDataset. The parser validates
 // the header, counts, UTF-16 strings, coordinates, duplicate IDs and every
 // structural slice before publishing; malformed input yields an OsmxError with
 // a byte offset instead of a partially usable dataset. All work happens on the
 // calling thread; call it from a worker (ImportTask does) when the file is
-// large. No exceptions escape parse().
+// large. No exceptions escape parse(). v2 element timestamps are skipped: no
+// consumer needs them.
 class OsmxParser final {
 public:
     OsmxParser() = default;

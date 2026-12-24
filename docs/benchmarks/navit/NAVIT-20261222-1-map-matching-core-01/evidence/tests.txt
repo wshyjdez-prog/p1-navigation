@@ -1,0 +1,14 @@
+ctest fmm: 100% tests passed, 0 tests failed out of 38
+live fmm: Totals: 41 passed, 0 failed, 0 skipped, 0 blacklisted, 96328ms
+real map fmm wuhan-xudong: Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 1765ms
+real map fmm singapore-toa-payoh: Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 2964ms
+ctest b1: 100% tests passed, 0 tests failed out of 38
+live b1: Totals: 41 passed, 0 failed, 0 skipped, 0 blacklisted, 95303ms
+real map b1 wuhan-xudong: Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 1484ms
+real map b1 singapore-toa-payoh: Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 1155ms
+ctest b2: 100% tests passed, 0 tests failed out of 38
+live b2: Totals: 41 passed, 0 failed, 0 skipped, 0 blacklisted, 95479ms
+real map b2 wuhan-xudong: Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 1468ms
+real map b2 singapore-toa-payoh: Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 1160ms
+address,undefined: hmm matcher tests passed
+thread: hmm matcher tests passed

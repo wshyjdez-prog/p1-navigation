@@ -5,8 +5,12 @@
 
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <random>
+#include <algorithm>
+#include <atomic>
 #include <string>
+#include <thread>
 
 using namespace p1::algorithms;
 using namespace p1::algorithms::roadmodel;
@@ -40,6 +44,39 @@ Input grid(int rows, int cols, double step_m) {
             if (r + 1 < rows) link(i, i + std::uint32_t(cols));
         }
     return in;
+}
+// Reference for turn rules: Bellman-Ford over (arrival edge) states.
+double exhaustive(const RoadModel& m, const Input& in, std::uint32_t from, std::uint32_t to, bool noUTurn, bool open) {
+    const auto& edges = m.graph().edges;
+    const double inf = std::numeric_limits<double>::infinity();
+    if (from == to) return 0;
+    std::vector<double> best(edges.size(), inf);
+    auto closed = [&](std::uint64_t node) {
+        return !open && std::find(in.blocked_nodes.begin(), in.blocked_nodes.end(), std::uint32_t(node - 1)) != in.blocked_nodes.end();
+    };
+    auto banned = [&](model::EdgeId a, model::EdgeId b) {
+        return std::any_of(in.bans.begin(), in.bans.end(), [&](const TurnBan& x) { return x.from == a && x.to == b; });
+    };
+    for (std::size_t i = 0; i < edges.size(); ++i)
+        if (edges[i].from.value == from + 1) best[i] = edges[i].length_m;
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (std::size_t a = 0; a < edges.size(); ++a) {
+            if (best[a] == inf || closed(edges[a].to.value)) continue;
+            const auto legal = [&](std::size_t b) { return edges[b].from == edges[a].to && !banned(edges[a].id, edges[b].id); };
+            bool onward = false; // any legal exit that is not a reversal
+            for (std::size_t b = 0; b < edges.size(); ++b) onward |= legal(b) && edges[b].to != edges[a].from;
+            for (std::size_t b = 0; b < edges.size(); ++b)
+                if (legal(b) && !(noUTurn && onward && edges[b].to == edges[a].from) && best[a] + edges[b].length_m < best[b] - 1e-9) {
+                    best[b] = best[a] + edges[b].length_m;
+                    changed = true;
+                }
+        }
+    }
+    double result = inf;
+    for (std::size_t i = 0; i < edges.size(); ++i)
+        if (edges[i].to.value == to + 1) result = std::min(result, best[i]);
+    return result;
 }
 } // namespace
 
@@ -146,5 +183,190 @@ int main() {
             require(threw, "graph with only zero-length edges accepted");
         });
     }
+    // 3x3 grid, nodes 0..8; edge id of a->b.
+    const auto edgeId = [](const Input& in, std::uint32_t a, std::uint32_t b) {
+        for (const auto& e : in.edges) if (e.from == a && e.to == b) return e.id;
+        throw std::runtime_error("no such edge");
+    };
+    test("banned turn is avoided in driving only", [&] {
+        auto in = grid(3, 3, 200);
+        in.nodes.push_back({in.nodes[1].lat_deg - 0.002, in.nodes[1].lon_deg}); // 9: stub below 1
+        in.edges.push_back({model::EdgeId(100), 9, 1, true});
+        in.bans = {{model::EdgeId(100), edgeId(in, 1, 0)}}; // no left turn 9->1->0
+        const auto m = build(in);
+        const auto car = m->route(9, 0, Profile::Driving);
+        const auto any = m->route(9, 0, Profile::General);
+        require(any.edges.size() == 2, "general mode must ignore the ban");
+        require(car.status == RouteStatus::Success && car.edges.size() > 2, "ban ignored");
+        for (std::size_t i = 1; i < car.edges.size(); ++i)
+            require(!(car.edges[i - 1] == in.bans[0].from && car.edges[i] == in.bans[0].to), "banned pair used");
+        // Same via node from another approach is still allowed.
+        require(m->route(2, 0, Profile::Driving).edges.size() == 2, "ban leaked to another approach");
+        for (std::size_t i = 2; i < car.nodes.size(); ++i) require(car.nodes[i] != car.nodes[i - 2], "reversed on the spot");
+    });
+    test("arriving edge restricts the first turn", [&] {
+        auto in = grid(3, 3, 200);
+        in.bans = {{edgeId(in, 3, 4), edgeId(in, 4, 5)}};
+        const auto m = build(in);
+        require(m->route(4, 5, Profile::Driving).edges.size() == 1, "free start");
+        const auto p = m->route(4, 5, Profile::Driving, {}, edgeId(in, 3, 4));
+        require(p.status == RouteStatus::Success && p.edges.size() > 1, "first turn not checked");
+    });
+    test("blocked node: endpoint allowed, passage only when unavoidable", [&] {
+        auto in = grid(3, 3, 200);
+        in.blocked_nodes = {4};
+        const auto m = build(in);
+        const auto round = m->route(3, 5, Profile::Driving);
+        require(round.status == RouteStatus::Success && round.edges.size() == 4 && round.message.empty(), "passed the gate");
+        require(m->route(3, 4, Profile::Driving).edges.size() == 1, "gate as destination");
+        require(m->route(4, 3, Profile::Driving).edges.size() == 1, "gate as origin");
+        require(m->route(3, 5, Profile::General).edges.size() == 2, "general mode changed");
+        auto line = base();
+        line.nodes = {{30.55, 114.32}, {30.551, 114.32}, {30.552, 114.32}};
+        line.edges = {{model::EdgeId(1), 0, 1, true}, {model::EdgeId(2), 1, 2, true}};
+        line.blocked_nodes = {1};
+        const auto through = build(line)->route(0, 2, Profile::Driving);
+        require(through.status == RouteStatus::Success && !through.message.empty(), "fallback missing or silent");
+    });
+    test("all exits banned is unreachable, cancellation works", [&] {
+        auto in = base();
+        in.nodes = {{30.55, 114.32}, {30.551, 114.32}, {30.552, 114.32}};
+        in.edges = {{model::EdgeId(1), 0, 1, true}, {model::EdgeId(2), 1, 2, true}};
+        in.bans = {{model::EdgeId(1), model::EdgeId(2)}};
+        require(build(in)->route(0, 2, Profile::Driving).status == RouteStatus::Unreachable, "ban ignored");
+        auto big = grid(60, 60, 100);
+        big.bans = {{edgeId(big, 0, 1), edgeId(big, 1, 2)}};
+        auto flag = std::make_shared<std::atomic_bool>(true);
+        require(build(big)->route(0, 3599, Profile::Driving, flag).status == RouteStatus::Cancelled, "not cancelled");
+        in.bans = {{model::EdgeId(2), model::EdgeId(1)}};
+        bool threw = false;
+        try { build(in); } catch (const std::runtime_error&) { threw = true; }
+        require(threw, "non-adjacent ban accepted");
+    });
+    test("random rules match exhaustive search", [&] {
+        std::mt19937 rng(20261222);
+        int opened = 0;
+        for (int round = 0; round < 12; ++round) {
+            auto in = grid(5, 5, 150);
+            std::uniform_real_distribution<double> jitter(-0.0004, 0.0004);
+            for (auto& n : in.nodes) { n.lat_deg += jitter(rng); n.lon_deg += jitter(rng); }
+            for (const auto& a : in.edges)
+                for (const auto& b : in.edges)
+                    if (a.to == b.from && rng() % 4 == 0) in.bans.push_back({a.id, b.id});
+            if (round % 2) in.blocked_nodes = {std::uint32_t(rng() % 25)};
+            const auto m = build(in);
+            for (int i = 0; i < 25; ++i) {
+                const std::uint32_t a = rng() % 25, b = rng() % 25;
+                const auto p = m->route(a, b, Profile::Driving);
+                // Preferred: no reversal on the spot; otherwise the legal optimum.
+                double want = exhaustive(*m, in, a, b, true, false);
+                if (!std::isfinite(want)) want = exhaustive(*m, in, a, b, false, false);
+                const bool relaxed = !std::isfinite(want);
+                if (relaxed) want = exhaustive(*m, in, a, b, false, true);
+                if (!std::isfinite(want)) { require(p.status == RouteStatus::Unreachable, "impossible route"); continue; }
+                opened += relaxed;
+                require(p.status == RouteStatus::Success && p.message.empty() != relaxed && std::abs(p.total_cost_m - want) < 1e-6 * (1 + want), "not optimal");
+                for (std::size_t k = 1; k < p.edges.size(); ++k)
+                    require(std::none_of(in.bans.begin(), in.bans.end(), [&](const TurnBan& x) {
+                        return x.from == p.edges[k - 1] && x.to == p.edges[k]; }), "banned pair used");
+            }
+        }
+        require(opened > 0, "relaxed case not covered");
+    });
+    // Every kernel answer must equal the A* answer of an identical model.
+    for (const auto algorithm : {Algorithm::ContractionHierarchy, Algorithm::BidirectionalAStar}) {
+    const std::string name = algorithmName(algorithm);
+    test(name + " equals A*", [&] {
+        std::mt19937 rng(20261223);
+        int byKernel = 0, general = 0, relaxed = 0, unreachable = 0, turned = 0;
+        for (int round = 0; round < 40; ++round) {
+            auto in = grid(6, 6, 150);
+            std::uniform_real_distribution<double> jitter(-0.0004, 0.0004);
+            for (auto& n : in.nodes) { n.lat_deg += jitter(rng); n.lon_deg += jitter(rng); }
+            for (auto& e : in.edges) e.car = rng() % 8 != 0;
+            if (round % 5 == 0) // no way into nodes 0..5, so General has unreachable pairs as well
+                in.edges.erase(std::remove_if(in.edges.begin(), in.edges.end(), [](const auto& e) { return e.to < 6; }), in.edges.end());
+            if (round % 4) // every fourth network has no junction rules
+                for (const auto& a : in.edges)
+                    for (const auto& b : in.edges)
+                        if (a.to == b.from && rng() % 4 == 0) in.bans.push_back({a.id, b.id});
+            if (round % 4 > 1) in.blocked_nodes = {std::uint32_t(rng() % 36), std::uint32_t(rng() % 36)};
+            const auto plain = build(in), fast = build(in);
+            for (const auto profile : {Profile::Driving, Profile::General})
+                require(!fast->prepared(algorithm, profile) && fast->prepare(algorithm, profile) && fast->prepared(algorithm, profile), "not prepared");
+            for (int i = 0; i < 120; ++i) {
+                const auto profile = i % 4 > 1 ? Profile::General : Profile::Driving;
+                const std::uint32_t a = rng() % 36, b = rng() % 36;
+                std::optional<model::EdgeId> arriving;
+                if (i % 2) for (const auto& e : in.edges) if (e.to == a && (!arriving || rng() % 2)) arriving = e.id;
+                const auto want = plain->route(a, b, profile, {}, arriving);
+                const auto got = fast->route(a, b, profile, {}, arriving, algorithm);
+                require(got.status == want.status && got.message == want.message, "status or note differs");
+                require(std::abs(got.total_cost_m - want.total_cost_m) < 1e-6 * (1 + want.total_cost_m), "length differs");
+                require(got.nodes.size() == got.edges.size() + (got.status == RouteStatus::Success), "broken path");
+                require(got.algorithm == name || std::string(got.algorithm) == "A*", "wrong algorithm name");
+                (profile == Profile::General ? general : byKernel) += got.algorithm == name;
+                relaxed += !want.message.empty() && want.status == RouteStatus::Success;
+                unreachable += want.status == RouteStatus::Unreachable && profile == Profile::General;
+                turned += arriving && want.status == RouteStatus::Success;
+                require(std::string(fast->route(a, b, profile).algorithm) == "A*", "A* was not asked");
+            }
+        }
+        require(byKernel > 1000 && general > 1000 && relaxed > 0 && unreachable > 0 && turned > 0, "case not covered");
+        // Cancelled preparation leaves A* in charge.
+        auto flag = std::make_shared<std::atomic_bool>(true);
+        const auto m = build(grid(60, 60, 100));
+        require(!m->prepare(algorithm, Profile::Driving, flag) && !m->prepared(algorithm, Profile::Driving), "preparation ignored cancellation");
+        require(m->route(0, 3599, Profile::Driving, {}, {}, algorithm).status == RouteStatus::Success, "A* unavailable");
+    });
+    test(name + " answers several threads while others still use A*", [&] {
+        auto in = grid(40, 40, 120);
+        std::mt19937 rng(5);
+        std::uniform_real_distribution<double> jitter(-0.0003, 0.0003);
+        for (auto& n : in.nodes) { n.lat_deg += jitter(rng); n.lon_deg += jitter(rng); }
+        for (const auto& a : in.edges) if (rng() % 9 == 0)
+            for (const auto& b : in.edges) if (a.to == b.from && a.from != b.to) { in.bans.push_back({a.id, b.id}); break; }
+        const auto m = build(in);
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> pairs;
+        std::vector<double> want;
+        for (int i = 0; i < 60; ++i) {
+            pairs.push_back({rng() % 1600, rng() % 1600});
+            want.push_back(m->route(pairs[i].first, pairs[i].second, Profile::Driving).total_cost_m);
+        }
+        std::atomic_int wrong{0}, byKernel{0};
+        std::atomic_bool stop{false};
+        std::vector<std::thread> readers;
+        for (int t = 0; t < 4; ++t) readers.emplace_back([&] {
+            for (bool last = false; !last;) {
+                last = stop;
+                for (std::size_t i = 0; i < pairs.size(); ++i) {
+                    const auto p = m->route(pairs[i].first, pairs[i].second, Profile::Driving, {}, {}, algorithm);
+                    wrong += std::abs(p.total_cost_m - want[i]) > 1e-6 * (1 + want[i]);
+                    byKernel += p.algorithm == name;
+                }
+            }
+        });
+        // Dropped and prepared again while the readers go on.
+        bool prepared = m->prepare(algorithm, Profile::Driving);
+        prepared = m->prepare(Algorithm::AStar, Profile::Driving) && !m->prepared(algorithm, Profile::Driving) &&
+                   m->prepare(algorithm, Profile::Driving) && prepared;
+        stop = true;
+        for (auto& r : readers) r.join();
+        require(prepared && wrong == 0 && byKernel > 0, "concurrent answers differ");
+    });
+    }
+    test("only the chosen kernel stays in memory", [&] {
+        const auto m = build(grid(10, 10, 100));
+        const auto ch = Algorithm::ContractionHierarchy, bi = Algorithm::BidirectionalAStar;
+        require(m->prepare(ch, Profile::General) && m->prepare(ch, Profile::Driving), "CH not prepared");
+        require(m->prepared(ch, Profile::General), "profiles exclude each other");
+        require(m->prepare(bi, Profile::Driving) && m->prepared(bi, Profile::Driving), "bidirectional A* not prepared");
+        require(!m->prepared(ch, Profile::General) && !m->prepared(ch, Profile::Driving), "CH kept");
+        require(m->prepare(Algorithm::AStar, Profile::General) && !m->prepared(bi, Profile::Driving), "kernel kept with A*");
+        // The landmarks need 8 mutually reachable nodes; A* serves smaller networks.
+        const auto tiny = build(grid(2, 2, 100));
+        require(!tiny->prepare(bi, Profile::General) && tiny->prepare(ch, Profile::General), "tiny network");
+        require(tiny->route(0, 3, Profile::General, {}, {}, bi).status == RouteStatus::Success, "tiny network not routable");
+    });
     return test.finish();
 }

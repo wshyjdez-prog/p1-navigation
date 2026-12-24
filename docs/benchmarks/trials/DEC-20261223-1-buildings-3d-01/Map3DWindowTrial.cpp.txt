@@ -1,0 +1,28 @@
+// TRIAL DEC-20261223-1-buildings-3d-01: the real window on a real map.
+//   p1-map3d-window cache.sqlite lon lat viewZoomSteps lon2 lat2 out-prefix
+#include "app/MainWindow.h"
+#include "app/NavigationWorkflow.h"
+#include "contracts/ImportedDataset.h"
+#include "ui/common/Theme.h"
+#include <QtTest>
+#include <QAction>
+#include <QOpenGLWidget>
+using namespace p1;
+static void memory(const char* when){QFile f("/proc/self/status");if(f.open(QIODevice::ReadOnly))for(const auto& l:f.readAll().split('\n'))if(l.startsWith("VmRSS")||l.startsWith("VmHWM"))printf("%s %s\n",when,l.simplified().constData());}
+int main(int argc,char** argv){
+    QApplication app(argc,argv);QCoreApplication::setOrganizationName("P1Trial");QCoreApplication::setApplicationName("map3d");const auto a=app.arguments();if(a.size()<8)return 2;
+    ui::Theme theme;theme.apply(app);theme.setDark(false);QTemporaryDir dir;app::MainWindow window(theme,nullptr,dir.path());window.resize(1280,800);window.show();window.setCurrentPage("map");
+    auto* canvas=window.findChild<QWidget*>("mapRenderCanvas");auto* page=window.findChild<QWidget*>("mapPage");auto* flow=window.findChild<app::NavigationWorkflow*>();
+    auto wait=[&](auto&& ok,int ms){QElapsedTimer t;t.start();while(!ok()&&t.elapsed()<ms)QTest::qWait(30);return ok();};
+    flow->load(data::ImportedDataset(a[1]).summary(),a[3].toDouble(),a[2].toDouble(),1.5);
+    if(!wait([&]{return flow->state().network&&!flow->busy();},15000))return 3;
+    const QPointF from(a[2].toDouble(),a[3].toDouble()),to(a[5].toDouble(),a[6].toDouble());flow->setEndpoint(true,from);flow->setEndpoint(false,to);flow->plan(from,to);wait([&]{return !flow->busy();},15000);
+    QMetaObject::invokeMethod(page,"showRoute");for(int i=0;i<a[4].toInt();++i)QMetaObject::invokeMethod(page,"zoomIn");
+    auto ready=[&]{return canvas->property("tilesComplete").toBool()&&canvas->property("buildingsComplete").toBool()&&canvas->property("buildingCount").toInt()>0;};
+    QTest::qWait(500);wait([&]{return canvas->property("tilesComplete").toBool();},15000);qobject_cast<QOpenGLWidget*>(window.findChild<QWidget*>("mapGlLayer"))->grabFramebuffer().save(a[7]+"-flat.png");
+    memory("flat");window.findChild<QAction*>("map3dView")->trigger();QTest::qWait(500);printf("ready %d\n",wait(ready,15000));QTest::qWait(400);qobject_cast<QOpenGLWidget*>(window.findChild<QWidget*>("mapGlLayer"))->grabFramebuffer().save(a[7]+"-3d.png");
+    printf("zoom %d buildings %d triangles %lld ground %.1f ms paint %.1f ms routes %d gpu bytes %lld\n",canvas->property("tileZoom").toInt(),canvas->property("buildingCount").toInt(),canvas->property("buildingTriangles").toLongLong(),canvas->property("groundPaintMs").toDouble(),canvas->property("gpuPaintMs").toDouble(),canvas->property("routeCount").toInt(),canvas->property("buildingGpuBytes").toLongLong());
+    memory("3d");
+    QTest::mousePress(canvas,Qt::LeftButton,Qt::ControlModifier,{600,400});QTest::mouseMove(canvas,{700,400});QTest::mouseRelease(canvas,Qt::LeftButton,Qt::ControlModifier,{700,400});
+    theme.setDark(!theme.isDark());QTest::qWait(700);wait(ready,15000);QTest::qWait(400);qobject_cast<QOpenGLWidget*>(window.findChild<QWidget*>("mapGlLayer"))->grabFramebuffer().save(a[7]+"-dark.png");return 0;
+}

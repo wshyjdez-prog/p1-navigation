@@ -9,6 +9,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QListWidget>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -111,6 +112,7 @@ private slots:
 
     void importsOsmxThroughPageAndPublishesSharedDataset();
     void reopensCachedDatasetAfterRestart();
+    void deletesSelectedDatasetAfterConfirmation();
 
 private:
     ImportResult runImport(ImportPage& page, const QString& path);
@@ -235,6 +237,60 @@ void ImportPageTests::reopensCachedDatasetAfterRestart() {
     QCOMPARE(dataset->info().importedAt, importedAt);
     QCOMPARE(dataset->nodeCount(), quint32(3));
     QCOMPARE(dataset->info().directedEdgeCount, quint32(4));
+}
+
+void ImportPageTests::deletesSelectedDatasetAfterConfirmation() {
+    const QString path = writeFixture(QStringLiteral("wuhan-mini.osmx"));
+    QVERIFY(!path.isEmpty());
+    ImportPage page(*theme_, nullptr, cacheDirectory_);
+    auto* list = page.findChild<QListWidget*>(QStringLiteral("importedDatasets"));
+    auto* remove = page.findChild<QPushButton*>(QStringLiteral("removeDatasetButton"));
+    QVERIFY(list && remove);
+    QTRY_COMPARE_WITH_TIMEOUT(list->count(), 1, 10000);  // placeholder row
+    list->setCurrentRow(0);
+    QVERIFY(!remove->isEnabled());
+
+    const ImportResult imported = runImport(page, path);
+    QVERIFY2(imported.ok, qPrintable(imported.error));
+    QTRY_VERIFY_WITH_TIMEOUT(remove->isEnabled(), 10000);
+    QSignalSpy removed(&page, &ImportPage::datasetRemoved);
+    const auto answer = [&page](const char* box, const QString& button) {
+        auto* dialog = page.findChild<QMessageBox*>(QString::fromLatin1(box));
+        if (!dialog) return false;
+        for (auto* b : dialog->buttons())
+            if (b->text().contains(button)) { b->click(); return true; }
+        return false;
+    };
+
+    // Blocked by the application (e.g. navigating): explained, nothing deleted.
+    page.setDatasetUsageQuery([](const ImportResult&) { return ImportPage::DatasetUsage{true, QStringLiteral("正在导航")}; });
+    remove->click();
+    QVERIFY(!page.findChild<QMessageBox*>(QStringLiteral("datasetRemoveConfirm")));
+    auto* blocked = page.findChild<QMessageBox*>(QStringLiteral("datasetRemoveBlocked"));
+    QVERIFY(blocked);
+    blocked->close();
+    page.setDatasetUsageQuery({});
+
+    // Cancel is the default and keeps the data.
+    remove->click();
+    auto* confirm = page.findChild<QMessageBox*>(QStringLiteral("datasetRemoveConfirm"));
+    QVERIFY(confirm);
+    QCOMPARE(confirm->defaultButton(), confirm->button(QMessageBox::Cancel));
+    QVERIFY(confirm->text().contains(QStringLiteral("wuhan-mini.osmx")));
+    confirm->button(QMessageBox::Cancel)->click();
+    QTRY_VERIFY(!page.findChild<QMessageBox*>(QStringLiteral("datasetRemoveConfirm")));
+    QVERIFY(QFileInfo(imported.cachePath).isDir());
+
+    remove->click();
+    QVERIFY(answer("datasetRemoveConfirm", QStringLiteral("删除")));
+    QVERIFY(page.isRemoving() && !remove->isEnabled());
+    QTRY_COMPARE_WITH_TIMEOUT(removed.count(), 1, 10000);
+    QCOMPARE(removed.at(0).at(1).toString(), QString());
+    QVERIFY(!QFileInfo::exists(imported.cachePath));
+    QVERIFY(QFile::exists(path));
+    QVERIFY(!data::OsmxStore::shared().active());
+    QTRY_VERIFY_WITH_TIMEOUT(list->count() == 1 && list->item(0)->text().contains(QStringLiteral("尚无导入数据")), 10000);
+    QVERIFY(!remove->isEnabled());
 }
 
 }  // namespace p1::app

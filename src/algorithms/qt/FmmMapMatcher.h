@@ -1,5 +1,6 @@
 #pragma once
 #include "contracts/NavigationController.h"
+#include "external/g5/HmmMatcher.h"
 #include "fmm/FmmClient.h"
 #include "progress/RouteProgress.h"
 #include "progress/RouteSnapPrior.h"
@@ -46,8 +47,15 @@ public:
     // locationSeq may start at 0; subsequent samples must strictly increase.
     // Invalid requests return 0 without changing current work.
     std::uint64_t requestMatch(const contracts::MapMatchRequest&) override;
-    // Same, with the fix's reported horizontal accuracy (metres) for adaptive error.
-    std::uint64_t requestMatch(const contracts::MapMatchRequest&, std::optional<double> horizontalAccuracyM);
+    // Same, with the fix's reported horizontal accuracy (metres) for adaptive error,
+    // and the fix's time, which only the in-process HMM uses (speed gate for the heading).
+    std::uint64_t requestMatch(const contracts::MapMatchRequest&, std::optional<double> horizontalAccuracyM,
+                               std::optional<std::int64_t> timestampMs = {});
+    // Match with the in-process HMM instead of the FMM programs; the window, adaptive
+    // error, route snap, cancellation and delivery stay the same. The config then only
+    // names the dataset and network version. The reference route also counts inside
+    // the HMM, so call this before setReferenceRoute().
+    void setHmm(std::shared_ptr<const g5::HmmModel> model);
     void setAdaptiveError(std::optional<FmmAdaptiveError> adaptive) { adaptive_ = adaptive; }
     // Concrete extensions; public MapMatcher remains unchanged. Cancellation
     // is silent. resetWindow() is required on stop/new location session/gap.
@@ -55,6 +63,8 @@ public:
     void resetWindow();
     void setReferenceRoute(QString routeId,
                            std::shared_ptr<const std::vector<model::MetricPoint>> geometry);
+    // Index of the reference route; null without a usable one.
+    std::shared_ptr<const RouteProgressIndex> referenceRoute() const { return referenceIndex_; }
     // Combination B (DEC-20261203-1-map-matching-01): route prior / heading /
     // hysteresis on the reported point, see progress/RouteSnapPrior.h. Off by default.
     void setRouteSnap(bool enabled) { routeSnap_ = enabled; snapState_ = {}; }
@@ -73,6 +83,9 @@ private:
     std::size_t windowSize_;
     std::vector<contracts::GeoCoordinate> window_;
     std::vector<std::optional<double>> accuracy_;  // parallel to window_
+    std::vector<std::optional<std::int64_t>> times_;  // parallel to window_
+    std::shared_ptr<const g5::HmmModel> hmm_;
+    std::shared_ptr<const g5::RoutePrior> hmmRoute_;  // of the reference route
     std::optional<FmmAdaptiveError> adaptive_;
     std::optional<QString> routeId_;
     QString referenceId_;

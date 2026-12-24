@@ -1,0 +1,2 @@
+add_executable(xbench <工作目录>/bench/xbench.cpp)
+target_link_libraries(xbench PRIVATE p1_ui dl)

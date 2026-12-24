@@ -1,0 +1,14 @@
+# final code (B1 only): replay of 360 tracks and decision cost; 20/20 result files identical to the trial
+b1  uturn    tracks 160 false 0 | found 160 med 7 p95 13 max 20 | new route 160 med 7 p95 13 max 20 | requests 303 rejected 0 max/track 3 | after new route: off 25.6%
+b1  follow   tracks 100 false 15 | requests 21 rejected 1 max/track 3 | after new route: off 3.3%
+b1  deviate  tracks 100 false 8 | found 100 med 6 p95 10 max 21 | new route 100 med 6 p95 10 max 21 | requests 475 rejected 7 max/track 8 | after new route: off 16.5%
+real       rule 1 along   n 12969 us median 0.43 p95 0.66 max 1428.6 off 0
+real       rule 1 against n 12969 us median 1.00 p95 2.37 max 177.8 off 11385
+20k-point  rule 1 along   n 4000 us median 0.79 p95 0.93 max 17.0 off 0
+20k-point  rule 1 against n 4000 us median 14.30 p95 15.70 max 1429.3 off 3998
+100% tests passed, 0 tests failed out of 40
+Total Test time (real) =  34.03 sec
+live navigation, real map, sanitizer (address, undefined, leak):
+Totals: 44 passed, 0 failed, 0 skipped, 0 blacklisted, 102936ms
+Totals: 4 passed, 0 failed, 0 skipped, 0 blacklisted, 3081ms
+Totals: 11 passed, 0 failed, 0 skipped, 0 blacklisted, 41856ms

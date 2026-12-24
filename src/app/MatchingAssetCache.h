@@ -262,9 +262,11 @@ inline QString cachePath() {
     return qEnvironmentVariable("P1_FMM_CACHE_DIR", QDir(root).filePath("p1-navigation/fmm-assets-v2"));
 }
 
+inline qint64 cacheBudget() { return qMin(envBytes("P1_FMM_CACHE_BYTES",2*1024*MiB),2*1024*MiB); }
+
 class Cache {
 public:
-    explicit Cache(QString path) : root_(std::move(path)), budget_(qMin(envBytes("P1_FMM_CACHE_BYTES",2*1024*MiB),2*1024*MiB)) {}
+    explicit Cache(QString path) : root_(std::move(path)), budget_(cacheBudget()) {}
     using Build = std::function<std::shared_ptr<const Seal>(const QString&,qint64,algorithms::managed::Lease)>;
 
     std::shared_ptr<const Seal> acquire(const QString& key, qint64 shapeBytes, qint64 nodeCount,

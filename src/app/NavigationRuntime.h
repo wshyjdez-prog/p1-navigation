@@ -2,16 +2,17 @@
 
 #include "algorithms/core/BoostAStar.h"
 #include "algorithms/fmm/FmmClient.h"
+#include "app/RoutingProfile.h"
 #include <QPointF>
 #include <QDeadlineTimer>
 #include <algorithm>
+#include <optional>
 #include <QTemporaryDir>
 #include <stdexcept>
 
 namespace p1::app {
 
 struct RoadNetwork;
-enum class RouteMode;
 
 struct MatchingNetwork {
     std::shared_ptr<QTemporaryDir> files;
@@ -44,11 +45,14 @@ MatchingNetwork prepareMatchingNetwork(const RoadNetwork&, const algorithms::mod
     const QString& ubodt = {}, int timeoutMs = 30000, int ubodtDeltaM = 2000);
 
 algorithms::RoutePath planOnSnapshot(const RoadNetwork&, const algorithms::model::GraphData&,
-    RouteMode, QPointF start, QPointF end, const algorithms::Cancellation&);
+    RouteMode, QPointF start, QPointF end, const algorithms::Cancellation&,
+    RouteAlgorithm = RouteAlgorithm::AStar);
 
 // Same as planOnSnapshot, but from a given network node (node index) instead of a snapped point.
 algorithms::RoutePath planFromNode(const RoadNetwork&, const algorithms::model::GraphData&,
-    RouteMode, quint32 startNode, QPointF end, const algorithms::Cancellation&);
+    RouteMode, quint32 startNode, QPointF end, const algorithms::Cancellation&,
+    std::optional<algorithms::model::EdgeId> arriving = {}, // edge being driven, ends at startNode
+    RouteAlgorithm = RouteAlgorithm::AStar);
 
 QVector<QPointF> geographicRoute(const RoadNetwork&, const std::vector<algorithms::model::MetricPoint>&);
 

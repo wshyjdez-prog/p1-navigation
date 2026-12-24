@@ -42,6 +42,8 @@ public:
     static constexpr const char* kRestoreLastMap = "startup.restoreMap"; // "1" / "0"
     static constexpr const char* kLastDataset = "startup.lastDataset";   // 导入缓存路径
     static constexpr const char* kRouteMode = "route.mode";              // "general" / "driving"
+    static constexpr const char* kRouteAlgorithm = "route.algorithm";    // "ch" / "bidirectional" / "astar"
+    static constexpr const char* kMapGpu = "map.gpu";                    // "1" / "0"；未保存时有 GPU 即开启
     static constexpr const char* kVoiceGuidance = "voice.guidance";      // "1" / "0"
     static constexpr const char* kHistoryLimit = "history.limit";        // 整数，0 = 不限制
     static constexpr int kDefaultHistoryLimit = 200;

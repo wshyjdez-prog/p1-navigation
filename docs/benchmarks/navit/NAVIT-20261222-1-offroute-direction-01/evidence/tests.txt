@@ -1,0 +1,21 @@
+== b1
+100% tests passed, 0 tests failed out of 40
+Total Test time (real) =  25.28 sec
+Totals: 44 passed, 0 failed, 0 skipped, 0 blacklisted, 102543ms
+Totals: 4 passed, 0 failed, 0 skipped, 0 blacklisted, 2274ms
+Totals: 11 passed, 0 failed, 1 skipped, 0 blacklisted, 41856ms
+QINFO  : BusinessTests::realDriveReroute(wuhan-xudong) reroute after 4 simulated s · 等待更多定位点 · HMM needs at least two ordered observations · 拖动真实位置 · GPS 点随之生成 · rerouteError  · matched distance 125.419 · rejected: 
+QINFO  : BusinessTests::realDriveReroute(wuhan-xudong) arrival after 296 ticks · 已到达目的地 · reroutes 1
+QINFO  : BusinessTests::realDriveReroute(singapore-toa-payoh) reroute after 4 simulated s · 等待更多定位点 · HMM needs at least two ordered observations · 拖动真实位置 · GPS 点随之生成 · rerouteError  · matched distance 37.1742 · rejected: 
+QINFO  : BusinessTests::realDriveReroute(singapore-toa-payoh) arrival after 172 ticks · 已到达目的地 · reroutes 1
+== b2
+100% tests passed, 0 tests failed out of 40
+Total Test time (real) =  24.35 sec
+Totals: 44 passed, 0 failed, 0 skipped, 0 blacklisted, 102553ms
+Totals: 4 passed, 0 failed, 0 skipped, 0 blacklisted, 2329ms
+Totals: 11 passed, 0 failed, 1 skipped, 0 blacklisted, 41858ms
+QINFO  : BusinessTests::realDriveReroute(wuhan-xudong) reroute after 4 simulated s · 等待更多定位点 · HMM needs at least two ordered observations · 拖动真实位置 · GPS 点随之生成 · rerouteError  · matched distance 125.419 · rejected: 
+QINFO  : BusinessTests::realDriveReroute(wuhan-xudong) arrival after 296 ticks · 已到达目的地 · reroutes 1
+QINFO  : BusinessTests::realDriveReroute(singapore-toa-payoh) reroute after 4 simulated s · 等待更多定位点 · HMM needs at least two ordered observations · 拖动真实位置 · GPS 点随之生成 · rerouteError  · matched distance 37.1742 · rejected: 
+QINFO  : BusinessTests::realDriveReroute(singapore-toa-payoh) arrival after 172 ticks · 已到达目的地 · reroutes 1
+peak RSS, ntrial sgcbd: now 166828, b1 166820, b2 166840 KiB

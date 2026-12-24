@@ -1,6 +1,6 @@
 # P1 Linux 导航应用：总体规划与实现状态
 
-最后更新：2026-12-18（Asia/Shanghai）。组员：1、2、3、4、5。
+最后更新：2026-12-22（Asia/Shanghai）。组员：1、2、3、4、5。
 
 当前第四次集成增量（2026-12-18，1 号）：版本 1.0.0。新增“收藏历史”“离线数据”页与设置页持久偏好（经 2 号 `UserStore`/`AsyncStorageService`），语音“导航到 + 收藏名”/重新规划/缩放/开关播报接入地图页真实导航，首帧后恢复上次地图、非首屏页面延迟创建，`BUILD_TESTING=OFF` 发布构建修复，安装附带 README/用户手册/API 文档。统一 Ubuntu 全量 CTest 37/37，安装态冒烟通过；启动对标 `NAVIT-20261218-1-startup-user-01`（窗口可见中位 158 ms，修改前 162 ms，Navit 51 ms）。见下方 2026-12-18 记录与 [1 号第 4 次作业说明](docs/assignment-4-member1-final.md)。
 
@@ -97,7 +97,7 @@ PDF 总任务中的“适配四大平台”未列出平台清单；本组明确�
 
 当前新增地图金字塔能力：`src/ui/map/TilePyramid.*` 提供 256 像素 Web Mercator XYZ 多级底图、后台可见瓦片与受限总览预生成、父级补位、128 MiB 内存 LRU 与每数据/样式命名空间 2 GiB PNG 磁盘缓存。`include/contracts/MapGeometry.h`、`src/data/import/MapGeometry.cpp` 由数据侧流式提供几何，派生只读 RTree 索引不影响原始缓存和路由图；OSMX 使用整个已加载文件，标准 OSM 使用整个已导入缓存。默认显示 0–18 级，道路类别与绘制点密度随层级变化。1 号集成，影响 2 号地图几何供数与 5 号渲染。用户明确仅本次忽略多方案对比，采用 C；本次不新增 AI/决策/性能日志条目。源码与 Windows Qt 6.4.2 编译预检、金字塔测试 4/4 和地图部件隔离测试 6/6 通过，Ubuntu 24.04 / GCC 13.3.0 / Qt 6.4.2 下增量构建与根 CTest 19/19（13.33 秒）通过，新版已安装于 `/home/navigation/p1-pyramid-20261103-174714/install/bin/p1-navigation`，启动检查通过、桌面快捷方式已更新。首次打开已有数据集时后台建立派生索引与瓦片；完整湖北数据首次构建耗时及新场景 Navit 性能仍未测，模块整体验收保持进行中。
 
-所有 UI 设计、实现与评审统一使用根目录 [design.md](design.md) v1.1：应用控件沿用 Clay 明暗主题；地图默认只显示画布与浮动菜单，右键设起终点，路网使用独立灰色系，规划路线使用蓝色。详细表单与监控位于算法页。1 号维护外壳、主题与本次集成；涉及 5 号地图交互/标记和 2 号区域读取，沿用公共只读契约、既有缓存渲染和区域查询方式，不新增外部地图接口。
+所有 UI 设计、实现与评审统一使用根目录 [design.md](design.md) v1.1：应用控件沿用 Clay 明暗主题；地图默认只显示画布与浮动菜单，右键设起终点，路网使用独立灰色系并按等级分深浅，规划路线使用蓝色。详细表单与监控位于算法页。1 号维护外壳、主题与本次集成；涉及 5 号地图交互/标记和 2 号区域读取，沿用公共只读契约、既有缓存渲染和区域查询方式，不新增外部地图接口。
 
 地图浏览当前源码：`src/ui/map/MapView.cpp`、`MapRegionLoader.*`；拖动/缩放后后台加载已导入标准 OSM 的当前区域，过滤过时请求，保持视角与端点；空区域有提示，OSMX 限文件覆盖范围。`NavigationWorkflow` 共享右键端点，端点超出当前规划区域时通过原数据契约重建区域路网；沿用既有范围/规模限制，不提供跨省全量路由或在线下载。浏览不取消算法任务，Qt 部件只在主线程操作。Windows/Qt 6.4.2 源码编译预检、合成 SQLite 区域测试 7/7 与地图部件隔离测试 6/6 通过；部件测试未调用路线算法或标准 OSM 解析器，不能替代统一 Ubuntu 桌面、完整路由回归及新场景 Navit 对标，模块保持“进行中”。按用户要求，本次不新增 AI、决策或性能报告记录。
 
@@ -141,9 +141,9 @@ FFI 是 PDF 明确要求，不能因主体为 C++ 就静默省略；1、4 号与
 | ID | 外部组 / 本组负责人 | 接口与验收要求 | 待选择/确认 |
 | --- | --- | --- | --- |
 | X01 | G1 / 2 | 导入格式、字段、坐标系、版本、样例、异常 | 接 G1 或按 PDF 自行实现简单解析；固定样例仅用于并行开发 |
-| X02 | G2（条件依赖）/ 2，3 配合 | 有向路网、ID、单行道、权重/限制与序列化 | 核实算法库是否自带图模型；需直接依赖才单独对接 |
-| X03 | G3（条件依赖）/ 3，2 配合 | 候选路段查询、空间索引、生命周期 | 随算法库复用或单独接入；未经确认不新增强制依赖 |
-| X04 | G4（沿用的算法来源候选）/ 3 | A* C++ 源码/头文件、图输入、路径输出、线程安全与 CMake 集成 | 真实接入或确认允许的自实现方案；C++ 本地集成不再使用 NAPI |
+| X02 | G2（条件依赖）/ 2，3 配合 | 有向路网、ID、单行道、权重/限制与序列化 | 2026-12-22 组员 1 选方案 B：保留本组 Boost 模型，参照 G2 规则范围自行实现转向限制（`DEC-20261222-1-turn-restriction-01`）；未直接依赖 G2 代码 |
+| X03 | G3（条件依赖）/ 3，2 配合 | 候选路段查询、空间索引、生命周期 | 2026-12-22 组员 1 选方案 A：保留本组 Boost R*-tree 与 SQLite R-tree，不接入 G3 代码，见 [Comparison.md](Comparison.md) |
+| X04 | G4（沿用的算法来源候选）/ 3 | A* C++ 源码/头文件、图输入、路径输出、线程安全与 CMake 集成 | 2026-12-22 组员 1 选方案 C：接入 G4 组 xingdao `dc9bfa2` 的 CH 与双向 A*（MIT），本组 A* 可选并作后备，地图菜单切换（`DEC-20261222-1-route-selector-01`） |
 | X05 | G5（沿用的算法来源候选）/ 3 | HMM C++ 输入/参数、输出、依赖、线程安全 | 核实真实库及来源；最近邻/Mock 不替代 HMM 完成证据 |
 | X06 | G6 / 4 牵头，全员配合 | 状态/事件、偏航重算、引导、PAL 接口、异常与线程/回调契约 | 第 4 次必须完成真实联调并输出报告；临时本地状态机/Mock 不能替代该报告。记录双方版本、环境、样例、预期/实际、缺陷/复测结论。第 3 次：G6 未提供接口，按**方案 B 本组实现**（`DEC-20261202-4-x06-01`，2026-12-02 补录） |
 | X07 | G7 / 2，1 配合 | SQLite schema、离线包清单/版本/校验、下载/更新恢复、随应用分发 | 按 G7 方案实现 Linux 适配；待交付时先做本地样例，替代方案不能自动等价于指定要求。**2026-12-10**：G7 仍无具体协议，2 号按“方案 A”实现——`PackageSourceReader` 传输缝（`contracts/StorageAdapter.h`）+ `LocalMirrorPackageSource`（本地目录 / `file://` 离线仓库）+ 版本比对/增量更新/断点续传；`http(s)://` 明确返回 `InvalidArgument`，不隐式联网、不引入 Qt Network。G7 交付后新增一个 `PackageSourceReader` 实现并按对方协议补字段即可，调用方与契约不变；本记录不代表 G7 协议已验收 |
@@ -156,6 +156,10 @@ FFI 是 PDF 明确要求，不能因主体为 C++ 就静默省略；1、4 号与
 | --- | --- | --- |
 | 2026-10-18 | X01–X09、Linux 环境与 PAL | 依据新 PDF 更新职责和约束；具体外部接口、实现版本与选型均未确认 |
 | 2026-10-26 | 开发环境 | 用户确认 Linux 桌面虚拟机；团队统一 Ubuntu Desktop 24.04 LTS amd64 / Qt 6.4.2 / GCC-G++ 13.3.0 / CMake 3.28.3；外部接口与 PAL 后端仍待确认 |
+| 2026-12-22 | X01 / OSMX 格式 | 1 号对比 osm_workbench `668e992` 后选择方案 A：保留 libosmium + SQLite，`OsmxParser` 同时支持 OSMX v1、v2。该仓库是否为 G1 交付待确认，见 [Comparison.md](Comparison.md) |
+| 2026-12-22 | X03 / 空间索引 | 1 号对比 G3 组 gis_navigation `26a49da` 后选择方案 A：保留现有索引，代码未改，见 [Comparison.md](Comparison.md) |
+| 2026-12-22 | X08 / 渲染 | 对比 G8 组 gis-g8-homework `2c79ab3` 后选择方案 B：保留本组渲染，自行实现道路分级等，不接入 G8 代码，见 [Comparison.md](Comparison.md)（组员编号待确认） |
+| 2026-12-22 | X04 / 路径规划 | 1 号对比 G4 组 xingdao `dc9bfa2` 后选择方案 C，试验 CH 与双向 A* 后采用 CH；同日改为三种并存、地图菜单切换，见 [Comparison.md](Comparison.md) |
 | 2026-11-23 | X09 / 语音 PAL | G10 无接口，组员 1 要求以开源实现代替；语音后端经 DEC-20261123-1-voice-backend-01 选定 Piper+Vosk |
 
 关键算法方案的候选组合、2–3 种试验、实测指标、最终确认及清理记录仍使用 [decision_log.md](decision_log.md)；该文件当前只有模板。项目当前方案与模块进度需引用正式抉择 ID，不得把本次平台调整当成已测出的算法选型结果。
@@ -196,7 +200,7 @@ FFI 是 PDF 明确要求，不能因主体为 C++ 就静默省略；1、4 号与
 | UI 设计规范 | 1，2/5 协作 | 已完成（文档） | design.md v1.0；主题/公共组件已有实现与 offscreen 截图；完整桌面、地图/导入业务验收待完成 |
 | Qt 工程/框架/CMake | 1 | 进行中 | 真实源码与更新 Linux 包已产出；offscreen/Wayland 测试各 8/0，常规桌面与文件选择已补测；高 DPI/200% 字号和完整人工键盘验收仍待进行 |
 | 第二次作业应用集成 | 1 汇总，2/3/4/5 协作 | 进行中 | 五人源码已共同装配，Ubuntu CTest 17/17、Wayland UI 13/13、OSMX 页面4/4；真实 A* 桥与 FMM 调用层进入根构建。算法调用页/监控和生产数据转换未贯通；见 docs/assignment-2-team-integration.md |
-| 窗口/导航/主题/公共组件基线 | 1 | 已完成（基础子项） | 真实 Wayland 桌面启动、屏幕适配、主题/组件与文件选择回传通过；源码、双平台测试、实际桌面截图与安装入口见框架说明；不包含真实导入和完整缩放验收 |
+| 窗口/导航/主题/公共组件基线 | 1 | 已完成（基础子项） | 真实 Wayland 桌面启动、屏幕适配、主题/组件与文件选择回传通过；源码、双平台测试、实际桌面截图与安装入口见框架说明；不包含真实导入和完整缩放验收。**2026-12-22**：修复导航中关闭主窗口时的段错误，`user-system` 新增回归用例 |
 | 数据导入/StorageAdapter/离线包 | 2（1 号整合） | 进行中 | 标准 OSM/PBF 与 OSMX 均进入根工程，Ubuntu 导入/缓存/重开测试通过；真实 OSMX 样例本次缺失跳过，完整存储及 G7/X07 离线包仍待办。**2026-11-11**：标准 OSM 改为 libosmium 提取 POI/道路/面（schema 2，POI 不上图），云端容器根 CTest 19/19；统一虚拟机复验、真实 PBF、Navit 对标（NAVIT-20261111-1-osm-feature-import-01）未完成，旧缓存需重新导入，见 docs/osm-import.md。**2026-12-01**：StorageAdapter 存储 PAL 已实现（SQLite 用户数据 + 本地文件系统离线包、随应用安装分发、用户偏好/收藏/历史），本机 Qt 6.11 预检 20/20、0 warning、安装与 CLI 冒烟通过；统一 Ubuntu 复验未执行，见 docs/storage-adapter.md；**2026-12-01**：安装暂存改为 libarchive 安全写入（1 号授权，`DEC-20261201-1-offline-package-01`），`storage-adapter` 19/1 跳过。**2026-12-10**：新增 G7 离线包下载/版本比对/文件级增量更新（断点续传、未变化文件本地复用）与 `AsyncStorageService` 异步层（不阻塞 UI），X07 按方案 A 接入本地/离线仓库；**本轮宿主终端不可用、无 Ubuntu 环境，新增源码未构建/未 CTest**，G7 协议本体与页面接入仍待办 |
 | C++ A*/HMM/性能页 | 3（1/4 号整合） | 第三号算法侧候选已验收（整组联调待完成） | 连续 FMM、同一触发帧的匹配起点、有向入边重算及资源恢复已验收。Ubuntu 根 CTest 23/23、独立算法 5/5、连续导航 3/3；实采定位和真实湖北连续导航待验收；**2026-12-01**：偏航距离/沿线里程改为 Boost.Geometry R*-tree（1 号授权，`DEC-20261201-1-route-progress-01`），回归 6/6 含真实 FMM；**2026-12-03**：连续匹配改为方案 B（1 号授权，`DEC-20261203-1-map-matching-01`），新加坡错路率 7.17% → 2.64%，根 CTest 30/30、真实 FMM 35/35；**2026-12-05**，三号第四次作业选定 C，通过发布安装态批量、连续匹配和正常停退。见 [3 号交付实测](docs/verification/member3-fmm-release.md) |
 | LocationAdapter/导航/G6 联调 | 4 | 进行中（G6 适配层已交付）| 位置源契约、固定轨迹读取与 Mock 回放已完成；main（`9cc04b1`）Linux 复验通过（ctest 7/7）。**第二次作业对接层已交付（2026-11-01）**：`AsyncPlannerBridge`（QThread+Worker 线程化对接，落实契约"计算不阻塞 UI"）、`StubRoutePlanner`（确定性桩，延迟/失败/取消可注入）、`RecordingController`（验证桩）、`p1-planner-demo` 与 7 例集成测试；虚拟机实测 configure/build 零警告、全量 ctest **9/9**（新增 navigation-integration、navigation-planner-demo）。接口选择见 DEC-20261101-4-planner-bridge-interface-01（契约先行，3 号真实 A*/HMM 实现既定 `RoutePlanner` 接口即插即换）、DEC-20261101-4-async-model-01（本次忽略）。Navit 对标受阻未测（NAVIT-20261101-4-planner-bridge-01）。**第三次作业已交付（2026-11-26）**：`NavigationStateMachine` 五态状态机照契约第⑤节转换表逐条实现（requestId 单调生成、陈旧结果丢弃、stop 静默、引导推进、剩余距离/时长推算），`OffRouteDetector` 落实第⑥节策略（>15 m 且 ≥3 s ≥3 帧判偏航；重算 10 s 最小间隔、在途单请求、按样本时间戳）；补定阈值见 `DEC-20261126-4-state-machine-01`（到达 25 m、定位丢失 30 s 中止、精度 >50 m 不参与判定、回归对称判定）；`GeoClue2LocationSource`（src/pal/linux/location，权限拒绝/服务不可用可验证，Qt6::DBus 缺失自动跳过）。虚拟机全新构建 0 错误、根 CTest 全绿 25/25（新增 navigation-state 30 例 / navigation-state-demo / navigation-geoclue2）；**2026-12-01 已对齐新 main 复验**：rebase 到 3d2b513（新提交 528dee3），全新构建 212 目标 0 错误、全量 CTest 26 项（导航相关 14/14 全过；voice-adapter 冷启动超时为 1 号模块既有 flake，复跑通过）；并完成 1 号 roadmodel 开源化的评审（通过，无阻塞，见 2026-12-01 记录）。**第三次作业补齐（2026-12-02，PR #19–#26）**：GeoClue2 三处解析缺陷修复（`47e5956`）；Flatpak/系统级授权配置样例（`92a7d21`）；`NavigationSession` 会话封装（Mock↔External/倍速/暂停/单步/重新开程）；设计文档导航状态机第 5 节、Navit 对标报告、`RouteTrackBuilder` 路线轨迹构造、会话对接说明；`GuidanceGenerator`+`GuidanceRoutePlanner` 转向引导生成（方案 B：Boost.Geometry haversine 原语 + 自写方位角分档，DEC-20261202-4-guidance-01）；第三方核对四项修复（`usePlanner` 替换语义/短段真并段/引导折线一次性注入/回放轨迹弧长与帧字段）与测试补强；开源路由算法性能基准 `p1_algorithms_route_bench` 入库（2026-11-23 完成但遗漏推送，本日补齐）。虚拟机验证：全新构建 0 错误、4 号零警告，全量 CTest 29 项（导航相关 14/14 全过；voice-adapter 冷启动抖动为 1 号模块既有 flake，复跑通过）。缺口：GeoClue2 真实取位需第 4 次真机联调，G6 正式联调报告属第 4 次；会话接入应用（`src/app`/`src/ui` 零引用，1/5 号）；偏离量来源（3 号 `MapMatchResult` 两字段，契约 6.1）。；**2026-12-01**：五态与偏航去抖改为 Boost.MSM、`GeoProjector` 改为 Boost.Geometry srs（1 号授权，`DEC-20261201-1-nav-fsm-01`、`DEC-20261201-1-geo-projector-01`），转换表与阈值不变，导航回归 Release 16/16、Debug 5/5；**2026-12-13 第四次作业：G6 导航引擎接入已交付**（提交 `0ca8054`，直接推 main）：新增 `G6NavigationClient`（`src/pal/g6/`，实现 `contracts::NavigationController`，Qt6::Network 调 G6 HTTP 的 sessions/snapshot/actions，快照轮询 + 字段映射 + 边沿事件，作为自研 NavigationStateMachine/OffRouteDetector/GuidanceGenerator 的**同契约替代实现**，接口替换就绪、应用装配待 1/5 号）、`G6ClientDemo` 联调演示、根 CMake 开关 `P1_BUILD_G6_CLIENT`（默认 ON）；配套 docs/G6-field-mapping.md（逐字段映射 + 实测枚举全集）、docs/G6-联调测试报告.md（双方版本/环境/样例/预期实际/缺陷复测）。验证：G6Service 9 项官方验收全过 + 融合三场景 `verify --verify-fusion` 全过；统一 Ubuntu VM 编译 0 错误 0 警告；跨网络带令牌端到端联调通过（状态/事件/引导/剩余距离映射正确）。G6 新版（2026-12-11）新增 G5 EKF 融合定位 `fusion/*` 接口，导航接口复验一致，适配层无需改动。缺口：真实定位（mode=live）/真实 GPS 待真机联调；会话接应用替换归 1/5 号装配；融合定位归属待确认（初步判断 3 号）；**2026-12-13~17 审查修复与补测**：第三方审查发现并修复——baseUrl 默认缺尾斜杠（已改带斜杠）、网络错误 errorString 兜底、stop 静默/会话代际核对、引导 index 按 maneuver.id 单调递增、failed 显式中止、immediate 重算 route_id 比较补发 RouteUpdated、超时+防堆积、字段对齐（engine_session/timestamp/精度不伪造）。demo 增加 `--diverge/--confirm`，偏航→确认重算→RouteUpdated 链路端到端实测通过（guidance index 0→1→2→3，两次偏航无 409）。新增模拟服务自动化测试 `p1-g6-mock-tests`（QTcpServer + G6 examples fixtures，4 例全过，无需真实 G6 服务），证据入库 docs/benchmarks/g6-integration/；提交 `d8ca7b9`、`59d5f4b`、`b173381`、`27029dd`、`c052769`、`f54d6a4`；**2026-12-18 二次审查修复 + 边界记录**：接入多候选（`alternativeRoutes()`/`alternativeRoutesChanged`/`switchRoute()`）、补新版复验证据（`--verify-new-g4 --verify-fusion`）；修复快照 404/401 静默卡死（改为报错中止）、连续网络错误 10 次判连接丢失、暂停丢偏航状态（paused+confirmed 保留 OffRoute）、routeCount 越界拒绝、pendingRequests 跨会话负数、补回 baseUrl 斜杠测试且测试名字与内容对齐（8 项全过）；收录 G6 上游文档脚本到 `docs/g6-upstream/`，新增 `docs/G6-替换边界与决策.md`（厘清应用主链路为 1 号 NavigationWorkflow、定位送不进 G6、路网不一致待组长决策）。 |
@@ -875,3 +879,189 @@ Navit 对标报告 ID、双方基线、主要差异、限制/未测或不适用�
 - 第 7 节：不触发——复用已有契约查询与名称索引（DEC-20261111-1-poi-index-01），未新增或更换空间索引/检索算法；类别词表与排序规则属于结果呈现。
 - 限制与下一步：真人麦克风未测（识别文本注入测试）；GeoClue2 本机不可用，“定位我的位置”实测走网络定位分支；类别词表按湖北数据标签编写，其他地区可能需补充；100 km 档受契约 10000 行上限。日志 ID：ai_log 对话编号 54。
 
+### 2026-12-22：OSMX v2 读取兼容（1 号，跨模块改 2 号导入）
+
+- 负责人：1（主责 2 号，请知悉）。状态：子项**已完成**；数据导入整体进度不变。
+- 能力：`OsmxParser` 接受 OSMX v1、v2，跳过 v2 的元素时间戳；Qt 空 `QString`（长度 `0xFFFFFFFF`）读作空串。之前 osm_workbench 当前版本导出的文件会被拒绝。
+- 代码：`src/data/osmx/OsmxParser.*`、`OsmxTypes.h`（新增 `kOsmxMinVersion`，`kOsmxVersion` 改为 2）、`src/app/OsmxImportAdapter.cpp`、`OsmxDatasetLoader.cpp`（来源名称显示实际版本）。对 3、5 号：`OsmxDataset` 接口与语义不变。
+- 接口：X01 选择方案 A，依据与双方实测见 [Comparison.md](Comparison.md)；格式见 [docs/osmx-format.md](docs/osmx-format.md)。
+- 测试：`p1-osmx-tests` 22 通过、1 跳过；全量 CTest 37/37（本机 Ubuntu 24.04.5 / Qt 6.4.2 / GCC 13.3.0 Release）。湖北全省 v1、v2 文件读出内容一致；v1 读取耗时修改前后中位数 9.89 / 9.61 s。
+- 第 7 节：不触发，属于格式兼容修复，未更换算法。Navit 对标：不适用，OSMX 是课程自有格式，没有等价的 Navit 读取任务。
+- 限制与下一步：未取得经确认的 G1 交付文件；导入页未人工检查。需确认 osm_workbench 是否为 G1 交付。日志 ID：ai_log 对话编号 55。
+
+### 2026-12-22：行车路线遵守转向限制（1 号授权，跨模块改 2、3、4 号）
+
+- 负责人：1；请 2 号（导入）、3 号（路网模型）、4 号（重新规划）评审。状态：**进行中**。功能、方案选择（B1N）、清理与复验已完成；尚缺评审、Navit 对标与桌面检查。
+- 能力：行车模式遵守数据中标注的转向限制，不穿过明确禁行的节点（别无他路时放行并提示）；导航中重新规划时第一个路口也受约束。`access=no` 但明确允许机动车的道路恢复通行。一般模式不变。
+- 代码：`src/app/TurnRestrictions.*`（规则解释）、`src/algorithms/roadmodel/`（`Input::bans/blocked_nodes`、`route(..., arriving)`；`detail/ModelImpl.h` 中按边搜索的 A*，只有别无合法走法时才原地掉头）、`src/data/import/`（新表 `turn_restrictions`、`node_access`，见 [docs/osm-import.md](docs/osm-import.md)）。
+- 接口：X02 选择方案 B（保留本组模型，参照 G2 规则范围自行实现），见 [Comparison.md](Comparison.md)。公共契约 `include/contracts/` 未改。
+- **已有数据需重新导入后才有转向限制**；旧缓存仍可使用。
+- 测试：新增路网模型 5 项、导入 1 项、业务 1 项用例。路网模型测试 12/12，其中随机用例改为与同一规则的穷举结果逐条相等。全量 CTest 跑两次：一次 37/37，一次 36/37，失败项为 `voice-bridge` 的语音识别用例（“暂停导航”被听成“三挺导航”）。该用例不涉及寻路，语音代码未改；合成语音带随机噪声，单独重复 100 次全部通过。改动前的程序 120 次未失败，但也出现过一次听错（“停止到行”）。新加坡违规路线 20/165 → 0。
+- 性能：清理后复测（武汉 / 新加坡，3 轮中位数）：行车查询中位 1.49 / 1.80 ms，P95 7.98 / 67.6 ms；建网 70.7 / 141.4 ms；内存 66.7 / 76.7 MiB。354 个查询的结果与试验版逐条相同；G2 规则解析器核对违规为 0。
+- 限制：带时段条件和经由道路的限制未采用；桌面界面未人工检查；Navit 对标受阻（`NAVIT-20261222-1-turn-restriction-01`）。
+- 下一步：2、3、4 号评审；重新导入数据后做桌面检查；取得 Navit 源码后补测。记录：`DEC-20261222-1-turn-restriction-01`；日志 ID：ai_log 对话编号 56。未提交 Git。
+
+### 2026-12-22：数据导入页删除本地数据集（1 号，跨模块改 2、3/4、5 号）
+
+- 负责人：1；请 2 号（导入页、数据契约）、3/4 号（工作流）、5 号（地图页、瓦片缓存）知悉。状态：子项**已完成**；数据导入整体进度不变。
+- 能力：在“本地数据集”列表选中一份数据，确认后从本机删除，标准 OSM 与 OSMX 都支持。同时删除它的瓦片缓存、清掉启动恢复记录；若地图页正在使用它，则卸下地图并清空起终点、路线和轨迹点。原始文件、收藏和路线历史保留。导航中，或地图正在加载、计算时，拒绝删除正在使用的地图并说明原因。列表与确认框显示导入时间，以区分同一文件的多次导入。
+- 代码：`src/app/ImportPage.*`（按钮、确认、后台删除）、`src/app/MainWindow.*`（`connectDatasetRemoval`）、`include/contracts/ImportedDataset.h` 与 `src/data/import/ImportedDataset.cpp`（新增 `removeImportedDataset`）、`src/data/osmx/OsmxStore.*`（`remove`）、`src/app/NavigationWorkflow.*`（`usesDataset`、`unloadDataset`）、`src/ui/map/TilePyramid.*`（`clearDataset`、`cacheDirectory`、`discardCache`）、`src/ui/map/MapView.cpp`（两个公开槽；路网被卸下时回到未加载状态）。
+- 接口与数据：公共契约只新增一个函数，已有函数不变；只允许删除导入目录中的 `.sqlite`。说明见 [API 文档](docs/api.md) 3.2.0、[用户手册](docs/user-manual.md) 第 3 节、[design.md](design.md) 第 8 节。未涉及跨组接口。
+- 测试：`data-import` 新增 `removesOneDataset`（只删指定缓存，拒绝目录外、非缓存和不存在的文件）；`import-page-osmx` 新增 `deletesSelectedDatasetAfterConfirmation`（未选中时禁用、被拒绝、取消、确认删除）；`user-system` 新增 `deleteDatasetInUse`（完整窗口：导航中拒绝、删除在用地图后清空、瓦片缓存与启动记录清除、另一份数据仍可加载），单独重复 15 次全部通过。全量 CTest **37/37**（Ubuntu 24.04.5 / Qt 6.4.2 / GCC 13.3.0 Release）。截图：[浅色](docs/verification/assignment4-member1/import-delete-light.png)、[深色紧凑](docs/verification/assignment4-member1/import-delete-dark-compact.png)。
+- 第 7 节：不触发，未涉及算法。Navit 对标：不适用。核查 Navit 0.5.7 发行包 `libgui_internal.so` 的符号与界面文字，只有地图下载（`gui_internal_cmd_map_download`）和书签、途经点删除，没有删除本地地图的功能。
+- 限制与下一步：真实桌面未人工检查；大数据集的删除耗时未测（在后台线程执行）；FMM 匹配缓存按内容共用并有容量上限，不随数据集删除；无法读取的数据集不会出现在列表中，因此不能在界面删除。日志 ID：ai_log 对话编号 57。未提交 Git。
+
+### 2026-12-22（追加）：行车路线避开需许可的道路——已撤回（1 号授权，跨模块改 3 号）
+
+**当前口径：对 `permit` 放行，与 Navit 一致。**组员 1 原文：“还原到对 permit 放行，以对标Navit”。
+
+- 撤回范围：只撤回 `permit` 规则。带 `permit` 的道路和门禁恢复放行，不再提示；转向限制、明确禁行（`no`/`private`）的门禁规则和禁止原地掉头都保留。
+- 核对：武汉、新加坡两种模式共 721 个查询，路线与加入该规则之前逐条相同；转向违规仍为 0。
+- 测试：路网模型 12/12，全量 CTest 37/37。业务用例 `drivingAccessFollowsNavit` 固定了“`permit` 放行、私有门禁避开”的行为。
+- 已知影响：武汉 7/158、新加坡 3/165 条测试路线会经过需许可的路段或门禁，界面没有提示。
+
+以下为撤回前的实施记录，仅供追溯，所列代码已删除：
+
+- 负责人：1。当时状态：子项已完成；行车转向限制整体仍为进行中（待评审、Navit 对标与桌面检查）。
+- 规则：最具体的通行标签（`motorcar` > `motor_vehicle` > `vehicle` > `access`）为 `permit` 时，道路和门禁都按禁行处理；没有其他路时仍放行，结果中提示“路线经过标注为禁行、私有或需许可的道路或门禁”。一般模式不变。
+- 路线：武汉 6 条、新加坡 3 条改道，经过需许可路段或禁行门禁的路线从 7 / 4 条降到 1 / 1 条；剩下的两条没有其他路，都已提示，且各只经过一处门禁。成功路线数不变（158 / 165），转向违规仍为 0。
+- 代价：武汉 6 条改道多绕 147–2,795 m，新加坡 3 条各多 5 m。
+- 性能（3 轮中位数）：行车查询中位 1.59 / 1.79 ms，P95 6.8 / 64.2 ms；建网 72.6 / 142.3 ms，与改动前相当。
+- 测试：路网模型 13/13，全量 CTest 37/37。
+- **不需要重新导入数据**（以 2026-12-22 已含转向限制的数据为准）。
+- 代码：`src/app/RoutingProfile.*`（`carNeedsPermit`）、`src/app/TurnRestrictions.cpp`、`src/algorithms/roadmodel/RoadModel.h`（`InputEdge::restricted`）、`detail/ModelImpl.h`、`src/app/NavigationWorkflow.cpp`。
+- 限制：“没有其他路”以当前规划区域为准；分时段禁行仍未识别。Navit 0.5.7 对 `permit` 放行，此处有意不同；性能对标仍受阻（`NAVIT-20261222-1-turn-restriction-01`）。
+- 依据：[Comparison.md](Comparison.md) 第二次对比；`DEC-20261222-1-turn-restriction-01` 规则补充。日志 ID：ai_log 对话编号 58。未提交 Git。
+
+### 2026-12-22：行车查询接入 G4 组的 CH 内核（1 号授权，跨模块改 3、4 号）
+
+> 其后已改为三种算法并存（见本文末尾的同日记录）；下文的 `DrivingKernel.*`、`prepareDriving()` 等名称已变更。
+
+- 负责人：1；请 3 号（路网模型）、4 号（重新规划）评审。状态：**进行中**。功能、方案选择、清理与复测已完成；尚缺评审、Navit 对标与桌面检查。
+- 能力：行车模式的路线查询改用 G4 组的 CH（收缩层次），路线与原有 A* 完全相同，查询更快。转向限制、门禁和禁止原地掉头仍然有效。一般模式不变。
+- 准备方式：切到行车模式或换到新路网后，在后台准备；没准备好、算不出路线或结果异常时都由原有 A* 处理。换路网、切回一般模式或退出时取消准备。
+- 代码：`src/algorithms/external/xingdao/`（G4 源码，未修改，来源见其中 `SOURCE.md`）、`src/algorithms/roadmodel/DrivingKernel.cpp` 与 `detail/DrivingKernel.h`（把路口规则写进图）、`RoadModel.h`（新增 `prepareDriving()`、`drivingPrepared()`）、`detail/ModelImpl.h`、`core/BoostAStar.h`（`RoutePath::algorithm`）、`src/app/NavigationWorkflow.*`（`routeKernelReady()`、后台准备）。
+- 接口：X04 选择方案 C，见 [Comparison.md](Comparison.md)。公共契约 `include/contracts/` 与数据格式未改，已有数据不用重新导入。G4 的 MIT 许可证随应用安装。
+- 测试：路网模型 14/14（新增与 A* 对照、并发 2 项）；业务用例新增 `drivingKernelPreparedInBackground`；线程与内存检查工具无告警；全量 CTest 两次 37/37；真实数据导航（偏航、重算并到达）武汉、新加坡通过。
+- 性能（武汉 / 新加坡）：查询中位 1.55 → 0.18 / 1.77 → 0.11 ms；后台准备 4.3 / 0.71 s；长期增加内存 45 / 32 MiB。武汉到十堰：18.8 → 0.30 ms，准备 6.9 s，增加 102 MiB。
+- 限制：用户基本感觉不到查询变快；准备期间多用一个 CPU 核心，低内存设备未测；没有合法路线时仍要等 A* 放宽规则（新加坡 P95 约 45 ms）；CH 只支持最短距离，换路线目标需重新准备。Navit 对标受阻（`NAVIT-20261222-1-route-kernel-01`）。
+- 下一步：3、4 号评审；桌面检查；取得 Navit 源码后补测。记录：`DEC-20261222-1-route-kernel-01`；日志 ID：ai_log 对话编号 60。未提交 Git。
+
+### 2026-12-22：修复导航中关闭主窗口时的段错误（1 号）
+
+- 负责人：1。状态：子项**已完成**。
+- 现象：导航进行中销毁主窗口（例如直接关闭程序）时可能段错误。原有问题，与接入 CH 内核无关。
+- 原因：窗口没有先停止导航，要等地图页析构时才由 `SimulatedDrive` 停止，并发出 `NavigationWorkflow::changed`。`MainWindow::wireUserSystem` 中的槽函数随后访问已析构的对象。当前页最后析构：当前页是地图页时，收藏页已经析构；当前页是收藏页时，窗口自建的 `UserDataService` 已经析构。
+- 修复：`src/app/MainWindow.*` 新增析构函数，在子对象仍完整时先调用 `stopNavigation()`。
+- 接口与数据：公共契约、跨组接口和数据格式均未改。
+- 测试：`tests/UserSystemTests.cpp` 新增 `destroyWindowWhileNavigating`，覆盖上述两种析构顺序。修复前，Release 版两种都段错误，AddressSanitizer 都报 heap-use-after-free；修复后都通过，整套 `user-system` 用例在 AddressSanitizer 下无告警（未开启泄漏检查）。全量 CTest **37/37**（Release，仓库外构建）。
+- 第 7 节：不触发，未涉及算法选择。Navit 对标：不适用，只修复关闭时的崩溃，没有新增或优化可比较的功能。
+- 限制：用例使用模拟定位，真实 GeoClue2 定位下关闭窗口未单独测；真实桌面未人工检查。日志 ID：ai_log 对话编号 61。未提交 Git。
+
+### 2026-12-22：路径规划算法可在地图页切换（1 号授权，跨模块改 3、4、5 号）
+
+- 负责人：1；请 3 号（路网模型）、4 号（重新规划）、5 号（地图页）评审。状态：**进行中**。功能与测试已完成；尚缺评审、Navit 对标与真实桌面检查。
+- 能力：地图页“菜单 → 路径规划算法”可选 CH（默认）、双向 A*、A*，对一般模式和行车模式都有效，选择保存到本地偏好 `navigation/route.algorithm`。三种算法的路线相同。
+- 切换行为：CH 与双向 A* 在后台准备，完成前由 A* 计算并在状态中说明；已有路线在准备好后自动重新规划；导航中不打断，下次重算起生效。
+- **行为变化**：一般模式默认由 A* 变为 CH；长途或区域外的同一对起终点再次规划时，沿用上次加载的路网。
+- 代码：`src/algorithms/external/xingdao/`（新增双向 A* 源码，未修改）、`roadmodel/RouteKernel.cpp` 与 `detail/RouteKernel.h`（由 `DrivingKernel.*` 改名）、`RoadModel.h`（`Algorithm`、`prepare()`、`prepared()`，`route()` 增加算法参数）、`src/app/RoutingProfile.*`（名称与偏好键）、`NavigationWorkflow.*`（`setRouteAlgorithm()`、`routeKernelFinished`）、`src/ui/map/MapView.cpp`（菜单）。
+- 接口：公共契约 `include/contracts/` 与数据格式未改，不用重新导入数据。规划任务的内部名称由“A* 规划”改为“路线规划”。
+- 测试：路网模型 17/17（两种算法各 4,800 个随机查询与 A* 对照、并发、只保留当前算法）；业务用例 `routeAlgorithmsSwitchable`、`routeAlgorithmMenu`；偏好重启保持；线程与内存检查工具无告警；最终代码全量 CTest 37/37；CH 与双向 A* 的真实数据导航在武汉、新加坡均通过。
+- 性能：见 [Comparison.md](Comparison.md)。CH 查询最快；双向 A* 准备最快，但行车模式下武汉增加 126 MiB、武汉到十堰增加 398 MiB。
+- 限制：双向 A* 的准备不能中途停止，切换或退出最多多等约 3 秒；路网中互相连通的节点少于 8 个时不能用，自动改用 A*。界面只有离屏截图（[菜单](docs/verification/assignment4-member1/route-algorithm-menu.png)）。
+- 记录：`DEC-20261222-1-route-selector-01`、`NAVIT-20261222-1-route-selector-01`；日志 ID：ai_log 对话编号 62。未提交 Git。
+
+### 2026-12-22：连续导航改用 G5 的 HMM 匹配（1 号授权，跨模块改 3 号，影响 4、5 号）
+
+- 负责人：1；请 3 号（匹配）、4 号（偏航与重新规划）、5 号（地图页）评审。状态：**进行中**。功能与测试已完成；尚缺评审、Navit 对标、真实桌面与实车检查。
+- 能力：连续导航的匹配核心由 FMM 换成 G5 组的 HMM（B2：规划路线参与匹配），已移植为 C++（`src/algorithms/external/g5/`，[来源](src/algorithms/external/g5/SOURCE.md)），在进程内运行，保留原有路线层。
+- **行为变化**：连续导航不再需要 `fmm`、`ubodt_gen`，也不生成距离表；批量匹配（“进行地图匹配”）仍用 FMM。界面文字由“FMM 匹配”改为“地图匹配”。
+- 入口：`FmmMapMatcher::setHmm()`，由 `NavigationWorkflowLive.cpp` 在准备阶段建立 `g5::HmmModel`。选项中指定了其他 FMM 程序时仍走 FMM。
+- 接口与数据：公共契约和数据格式未改。
+- 测试：新增 `member3-hmm`；全量 CTest 38/38，连续导航用例 41/41，武汉、新加坡真实地图重新规划通过，内存与线程检查无告警。
+- 效果：模拟 GPS 的 200 条轨迹，错路率 4.37% → 2.33%，误判偏航 66 → 27 次；每点耗时中位 1.42 → 0.12 ms。掉头后转为正确方向的中位时间由 1–2 秒变为 3–4 秒，最长由 11 秒变为 8 秒。
+- 遗留：FMM 常驻进程正常使用中不再启动，去留待 3 号决定。
+- 记录：`DEC-20261222-1-map-matching-core-01`、`NAVIT-20261222-1-map-matching-core-01`；日志 ID：ai_log 对话编号 63。未提交 Git。
+
+### 2026-12-22：修复新加坡批量匹配失败（1 号授权，改 3 号的批量匹配流程）
+
+- 负责人：1；请 3 号评审。状态：**进行中**（功能与测试已完成，待评审与 Navit 对标）。
+- 原因：固定 2,000 m 的距离表在新加坡超过 768 MiB 上限；且每点只有 8 条候选，密集处漏掉正确道路。
+- 修复：`src/app/BatchMatching.{h,cpp}` 先估算表的大小，放不下时只取轨迹附近的道路并缩小阈值；`NavigationWorkflow::runMatch()` 的候选改为 48 条。算法、公共契约和数据格式未改。
+- 测试：`batchMatchingPlan`、`batchMatchingFitsTableLimit`、`realTrackMatchingSingapore`（需真实数据）；全量 CTest 38/38，连续导航与匹配用例 42/42。
+- 效果：新加坡 36/36 条轨迹匹配成功；汉口错路率 0.83% → 0.44%，武昌 10.55% → 6.38%。
+- 限制：新加坡高楼区误差下错路率仍有 32%；放不下整个路网时，换一条轨迹要重新生成距离表（约 10 到 20 秒）。
+- 记录：[Comparison.md](Comparison.md) 第 9 节、`NAVIT-20261222-1-map-matching-core-01`；日志 ID：ai_log 对话编号 63。未提交 Git。
+
+### 2026-12-22：偏航判定加入行驶方向（1 号授权，跨模块改 4 号的偏航规则）
+
+- 负责人：1；请 4 号（偏航）、3 号（重新规划起点）评审。状态：**进行中**。功能与测试已完成；尚缺评审、Navit 对标、真实桌面与实车检查。
+- 原因：原规则只看离路线的距离，车辆掉头后沿原路返回时基本发现不了。与 G6 导航引擎对比时发现。
+- 能力：离路线 15 m 以内，但匹配道路和 GPS 移动方向都与路线相反（135° 以上），且附近没有同向的计划路段时，也计为偏航。仍需持续 3 秒且至少 3 个点；原有 15 m 规则和 10 秒重算间隔不变。
+- 入口：`src/algorithms/progress/RouteDeparture.{h,cpp}`，由 `NavigationWorkflowLive.cpp` 调用；`LiveNavigationState` 新增 `offRoute`、`wrongWay`，`SimulatedDrive` 据此显示“行驶方向与路线相反”。
+- 接口与数据：公共接口和数据格式未改，只在 `NavigationController.h` 第 ⑥ 节补充说明。4 号的 `NavigationStateMachine` 没有接入应用，仍只按距离判断。
+- 跨组：X06 只借鉴 G6 v3.0.6（`d79dfc6`）“看行驶方向”的思路，代码自行编写；G6 联调状态不变。
+- 测试：新增 `route-departure`、`offroute-direction`；全量 CTest 40/40，连续导航用例 44/44，武汉、新加坡真实地图重新规划通过，内存检查无告警。
+- 效果：模拟 GPS，发现掉头 6/160 → 160/160；驶离路线后最慢发现时间 77 → 21 秒；误判轨迹 22 → 23 条（共 200 条）。
+- 限制：掉头后要先开出约 20 m 再持续 3 秒；相距 15 m 以内的平行道路仍发现不了；没有实车数据。
+- 记录：[Comparison.md](Comparison.md)、`DEC-20261222-1-offroute-direction-01`、`NAVIT-20261222-1-offroute-direction-01`；日志 ID：ai_log 对话编号 64。未提交 Git。
+
+### 2026-12-22：底图道路分级、并行生成与 GPU 渲染开关（影响 5 号）
+
+- 负责人：组员编号待确认；主责 5 号，待评审。状态：**进行中**。已选定 B2 并完成清理与复测；尚缺 5 号评审、Navit 对标与真实显卡验证。
+- 能力：道路按 7 级灰色和宽度区分；图块最多 4 线程生成；导航中只画前方路线；路名沿道路书写；地图菜单新增“GPU 渲染”开关。路线不画方向箭头。
+- 显示变化：导航中的匹配痕迹和观测线不再画出（`AlgorithmState::liveTrail` 标记），影响 3 号、4 号在地图上观察连续匹配；数据仍保留在 `state().matched`。轨迹点和 CSV 的匹配结果照常显示。
+- GPU：没有 GPU 时开关关闭并禁用，有则默认开启。GPU 负责底图缩放、路线、标记和文字，图块仍由 CPU 生成。环境变量 `P1_MAP_GPU=off` 完全停用，`software` 接受软件 OpenGL（仅测试）。
+- **维护注意**：OpenGL 控件必须在窗口显示前创建，之后只切换显隐。Qt 6.4.2 在 Wayland 下于显示后加入会崩溃（实测 8/10）。
+- 入口：`src/ui/map/TilePyramid.cpp`、`RoadStyle.h`、`MapGlLayer.h`、`MapView.cpp`；`src/pal/linux/renderer/GpuSupport.*`、`LinuxRenderer::paintOverlays()`。
+- 接口与数据：公共契约和导入数据未改；构建新增 `Qt6::OpenGLWidgets`（统一环境已包含）。
+- 跨组：X08 选择自行实现，只借鉴 G8 思路，没有接入其代码。
+- 测试：全量 CTest 40/40；GPU 与 CPU 画面平均相差约 0.1/255；武汉、新加坡真实地图导航通过；内存检查无告警。
+- 效果：城市全景首次显示完整 1855 → 约 460 ms，试验程序峰值内存 171 → 约 240 MiB。
+- 限制：本机没有 GPU，真实显卡未测；未做线程竞争检查；Navit 对标受阻。
+- 下一步：5 号评审；在有 GPU 的电脑上验证。
+- 记录：[Comparison.md](Comparison.md) 第 8、9 节、`DEC-20261222-render-style-01`、`NAVIT-20261222-render-style-01`；日志 ID：ai_log 对话编号 65。未提交 Git。
+
+### 2026-12-23：道路按级别切换样式，新增铁路显示（影响 2 号、5 号）
+
+- 负责人：组员编号待确认；主责 5 号（渲染）、2 号（导入），均待评审。状态：**进行中**，尚缺评审、Navit 对标与真实显卡验证。
+- 能力：14 级及以下道路按深浅分级，16 级及以上统一颜色、只靠宽度区分；国铁和城市轨道用黑白相间线，地下段用虚线；专用线 15 级、站场股道 16 级起用浅色细线显示。
+- 入口：`src/ui/map/RoadStyle.h`、`TilePyramid.cpp`；`src/pal/linux/renderer/RailPainter.h`；`src/data/import/OsmImportParser.cpp`、`MapGeometry.cpp`、`FeatureRules.h`。
+- 接口与数据：`contracts/MapGeometry.h` 新增 `MapRail`、`visitMapRails()` 和 `MapRoad::link`；导入缓存新增 `railways` 表，版本号不变，旧缓存仍可用但没有铁路。路网、规划和匹配不受影响。
+- 注意：地图几何索引升级为 `xyz-v6-rail`，每张地图首次打开重建一次（约 5 到 6 秒）；旧索引目录不会自动删除。
+- 测试：全量 CTest 40/40，新增 `railwayBandsAgreeEverywhere`、`railwaysReachTheTiles`；内存检查无告警；武汉、新加坡真实导航通过；显示耗时与之前相当。
+- 限制：Navit 对标受阻（原因同 `NAVIT-20261222-render-style-01`）；OSMX 格式的铁路读取没有单独测试。
+- 记录：[Comparison.md](Comparison.md) 第 10 节、`DEC-20261222-render-style-01`；日志 ID：ai_log 对话编号 66。未提交 Git。
+
+### 2026-12-23：3D 视图与建筑高度数据（影响 2 号、5 号）
+
+- 负责人：1 号；主责 5 号（渲染）、2 号（导入），均待评审。状态：**进行中**。已选定方案 C 并完成清理与复测；尚缺 2 号、5 号评审、真实显卡验证与 Navit 对标。
+- 能力：地图可倾斜 20 到 55 度并任意旋转，16 级起显示有高度的建筑；路线、标记、点击和拖动在 3D 中照常使用。
+- 开关：地图右下角“图层”按钮和菜单“图层”，可选平面或 3D 城市，后者需要“GPU 渲染”开启（2026-12-24 取代原“3D”按钮，见下一条记录）。
+- 入口：`src/pal/linux/renderer/MapCamera.h`（平面与 3D 共用的坐标换算）、`BuildingMesh.*`、`BuildingLayer.*`；`src/ui/map/BuildingStore.*`、`MapView.cpp`。
+- 接口与数据：`contracts/MapGeometry.h` 的 `MapArea` 新增 `height`、`base`、`part`、`osmType`、`osmId`；导入缓存新增 `building_heights` 表，版本号不变，旧缓存仍可用。武汉、新加坡的旧地图不必重新导入，高度从随应用分发的数据文件读取。
+- 绘制：每个 16 级瓦片合成一个网格，远处自动换成简化网格；软件 OpenGL 下每帧 6 到 23 ms（1280×800，两城三种视野）。
+- 高度来源：地图标签优先，其次 `resources/building-heights/`（两城，估算值），都没有的保持平面。
+- 索引：首次打开 3D 时为每张地图建一次，实测约 0.5 秒，武汉所在的湖北 3.5 MiB、新加坡 11.7 MiB。
+- 构建：新增 `Qt6::OpenGL`（统一环境已包含）和 `third_party/earcut`。
+- 测试：全量 CTest 41/41，新增 `map-buildings-3d`；软件 OpenGL 下 3D 窗口测试、GPU 与 CPU 平面画面对比通过；ASan/UBSan（未开泄漏检查）无告警。
+- 限制：本机没有 GPU，真实显卡未测；3D 开关不保存；估算高度有误差。
+- 下一步：2 号、5 号评审。3D 导航已完成，见 2026-12-24 记录。
+- 记录：`DEC-20261223-1-buildings-3d-01`、`NAVIT-20261223-1-buildings-3d-01`；日志 ID：ai_log 对话编号 67。未提交 Git。
+
+### 2026-12-24：3D 导航（影响 4 号、5 号）
+
+- 负责人：1 号；主责 5 号（地图），导航显示涉及 4 号，均待评审。状态：**进行中**。功能可用；尚缺评审、真实显卡验证与 Navit 对标。
+- 开关：GPU 渲染开启时，开始导航自动进入 3D（1 号确认：“自动进入 3D”）；导航中改选平面图层后，本次运行不再自动进入。没有 GPU 时仍为平面导航。
+- 图层：按 1 号要求（“加一个图层按钮，支持切换平面图层和3D城市图层，其中3D城市图层只在高分辨率时显示3D建筑，其他时候还是显示出平面图层。”），“图层”按钮取代“3D”按钮；3D 城市图层在 16 级及以上倾斜并显示建筑，更小比例显示平面地图，导航中同样适用。
+- 能力：3D 下导航时镜头跟随车辆、行驶方向朝上、按车速调整比例；车辆图标平滑移动；移开地图后可一键回到车辆；车辆附近的高楼半透明；3D 中的名称始终正着读。
+- 入口：`src/ui/map/FollowCamera.*`（车辆平滑与镜头）、`SceneLabels.*`（屏幕上的名称）、`MapView.cpp`；半透明在 `src/pal/linux/renderer/BuildingLayer.cpp`。
+- 接口与数据：公共契约、导航状态机、匹配和重算都没有改动，只读取现有的匹配位置与路线。3D 使用不带文字的瓦片，缓存目录为 `raster-style10-plain-*`，与原瓦片分开存放。
+- 修复：地图移动时会反复取消尚未建完的地图索引，新地图在导航中可能一直没有底图。现在只有更换或关闭地图才会取消。
+- 未走第 7 节多方案对比：没有更换路径、匹配或索引算法；镜头是插值与平滑，名称避让沿用 `DEC-20261111-1-area-labels-01` 的规则并改为逐帧稳定。如组员认为应做对比，可补建决策记录。
+- 测试：全量 CTest 41/41，新增 4 项（车辆平滑、镜头位置、名称朝向、索引不被取消），3D 窗口测试加入完整导航操作（含自动进入和拖动车辆）；软件 OpenGL 窗口测试通过；ASan/UBSan（未开泄漏检查）无告警。
+- 实测：武汉、新加坡真实地图的模拟导航正常。软件 OpenGL、2548×1534 像素下帧间隔中位数为 65 ms（武汉 1×）和 91 ms（新加坡 2×），约 15 和 11 帧/秒，不代表真实显卡。
+- 已知：手动设置 `P1_MAP_GPU=software` 跑全部业务测试时，`uiPipeline`、`poiSearchGoHere`、`panZoomKeepsVisibleMapBeforeWorkerReturns` 会失败；它们只适用于 CPU 绘制，默认的 CTest 中都通过。
+- 限制：本机没有 GPU；真实定位（GeoClue2）下的 3D 导航未实测；路口不会自动放大；所选图层不保存。
+- 待查：导航开始后约半分钟内进程内存从约 600 MiB 涨到 1,250 到 1,530 MiB，平面导航同样上涨，不是 3D 引起，原因未查。
+- 记录：`NAVIT-20261224-1-navigation-3d-01`；日志 ID：ai_log 对话编号 68。未提交 Git。

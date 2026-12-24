@@ -10,6 +10,9 @@
 #include <QIODevice>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QRegularExpression>
+#include <algorithm>
+#include <iterator>
 #include <optional>
 #include <stdexcept>
 
@@ -26,12 +29,35 @@ inline QString displayName(const TagMap& t) {
     return local.isEmpty() ? t.value(QStringLiteral("name")) : local;
 }
 
+// "12", "12.5 m", "40 ft", "40'"; anything else, and heights no building has, is 0.
+inline float metresOf(const QString& text) {
+    static const QRegularExpression pattern(QStringLiteral("^\\s*(\\d+(?:\\.\\d+)?)\\s*(m|metres?|meters?|ft|')?\\s*$"));
+    const auto match = pattern.match(text);
+    if (!match.hasMatch()) return 0;
+    const auto unit = match.captured(2);
+    const double value = match.captured(1).toDouble() * (unit == QLatin1String("ft") || unit == QLatin1String("'") ? .3048 : 1.);
+    return value < 900 ? float(value) : 0.f;
+}
+inline constexpr float kMetresPerLevel = 3.2f;
+inline void buildingHeight(const TagMap& t, MapArea& a) {
+    a.height = metresOf(t.value("height"));
+    if (a.height <= 0) a.height = metresOf(t.value("building:height"));
+    if (a.height <= 0) a.height = metresOf(t.value("building:levels")) * kMetresPerLevel;
+    if (a.height >= 900) a.height = 0;
+    a.base = metresOf(t.value("min_height"));
+    if (a.base <= 0) a.base = metresOf(t.value("building:min_level")) * kMetresPerLevel;
+    if (a.height > 0 && a.base >= a.height) a.base = 0;
+}
+
 // Polygon themes drawn by the map. Anything else is not stored as an area.
 inline std::optional<MapArea> classifyArea(const TagMap& t) {
     if (t.value("area") == "no") return {};
     MapArea a; a.name = displayName(t);
     const auto land = t.value("landuse"), natural = t.value("natural"), leisure = t.value("leisure");
-    if (tagSet(t, "building") || tagSet(t, "building:part")) { a.kind = MapAreaKind::Building; a.minZoom = 15; }
+    if (tagSet(t, "building") || tagSet(t, "building:part")) {
+        a.kind = MapAreaKind::Building; a.minZoom = 15; a.part = !tagSet(t, "building");
+        buildingHeight(t, a);
+    }
     else if (natural == "water" || t.value("waterway") == "riverbank" || land == "reservoir" || land == "basin") {
         a.kind = MapAreaKind::Water; a.minZoom = 8;
     } else if (natural == "wood" || natural == "scrub" || natural == "grassland" || natural == "heath" ||
@@ -42,6 +68,26 @@ inline std::optional<MapArea> classifyArea(const TagMap& t) {
     } else if (tagSet(t, "landuse")) { a.kind = MapAreaKind::Landuse; a.minZoom = 11; }
     else return {};
     return a;
+}
+
+// Tracks in use that the map draws. Construction, disused and abandoned lines
+// carry their own railway=* values and are left out.
+inline bool isRailTrack(const QString& railway) {
+    static const char* const values[] = {"rail", "narrow_gauge", "subway", "light_rail", "tram", "monorail", "funicular"};
+    return std::any_of(std::begin(values), std::end(values), [&](const char* v) { return railway == QLatin1String(v); });
+}
+// tag: looks a tag up by key; missing tags are empty.
+template <typename Lookup> std::optional<MapRail> classifyRail(const Lookup& tag) {
+    const QString railway = tag("railway");
+    if (!isRailTrack(railway)) return {};
+    auto yes = [&](const char* key) { const QString v = tag(key); return !v.isEmpty() && v != QLatin1String("no"); };
+    MapRail rail;
+    rail.kind = railway == QLatin1String("rail") || railway == QLatin1String("narrow_gauge") ? MapRailKind::Main : MapRailKind::Urban;
+    rail.service = yes("service"); rail.tunnel = yes("tunnel"); rail.bridge = !rail.tunnel && yes("bridge");
+    // Yard tracks lie about 5 m apart: below level 16 (some 2 m per pixel) they
+    // would merge into one dark block.
+    rail.minZoom = tag("service") == QLatin1String("yard") ? 16 : rail.service ? 15 : rail.kind == MapRailKind::Main ? 10 : 12;
+    return rail;
 }
 
 // POI rule: the first matching key is the category, its value the kind.

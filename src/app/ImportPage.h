@@ -5,6 +5,7 @@
 #include <QWidget>
 #include <QVector>
 
+#include <functional>
 #include <memory>
 
 class QLabel;
@@ -47,9 +48,26 @@ public:
     // from <cachePath>/data.osmx and published to OsmxStore again, so other
     // modules can read it after an application restart.
     void openSelectedDataset();
+    // Deletes the dataset selected in the local catalog: asks for confirmation,
+    // then removes the local copy on a worker thread. The source file is never
+    // touched.
+    void requestRemoveSelectedDataset();
+    bool isRemoving() const { return removing_; }
+
+    // What the application knows about a dataset before it is deleted. The page
+    // itself does not know which map is loaded.
+    struct DatasetUsage {
+        bool inUse = false;  // loaded on the map page
+        QString blocked;     // non-empty: why it cannot be deleted now
+    };
+    void setDatasetUsageQuery(std::function<DatasetUsage(const ImportResult&)> query) { usage_ = std::move(query); }
 
 signals:
     void importFinished(const ImportResult& result);
+    // Emitted while the local copy still exists, right before it is deleted.
+    void datasetRemoving(const p1::app::ImportResult& dataset);
+    // error is empty on success.
+    void datasetRemoved(const p1::app::ImportResult& dataset, const QString& error);
 
 protected:
     void resizeEvent(QResizeEvent* event) override;
@@ -70,6 +88,7 @@ private:
     void refreshCatalog();
     void showSummary(const ImportResult& result);
     void updateOpenButtonState();
+    void removeDataset(const ImportResult& dataset);
     // Starts one background import/load with the shared task lifecycle. The
     // page keeps ownership of the task until it reports completion.
     void startTask(std::unique_ptr<ImportParser> parser, const QString& filePath, const QString& initialStage);
@@ -77,6 +96,8 @@ private:
     ui::Theme& theme_;
     QString selectedPath_;
     bool importing_ = false;
+    bool removing_ = false;
+    std::function<DatasetUsage(const ImportResult&)> usage_;
     QString cacheDirectory_;
     int catalogGeneration_ = 0;
     QVector<ImportResult> datasets_;
@@ -101,6 +122,7 @@ private:
     QPushButton* startButton_ = nullptr;
     QPushButton* cancelButton_ = nullptr;
     QPushButton* openButton_ = nullptr;
+    QPushButton* removeButton_ = nullptr;
     QProgressBar* progressBar_ = nullptr;
     QPlainTextEdit* logView_ = nullptr;
     ImportTask* task_ = nullptr;

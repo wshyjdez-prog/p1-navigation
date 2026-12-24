@@ -1,6 +1,9 @@
-find_package(Qt6 6.4.2 EXACT REQUIRED COMPONENTS Gui Concurrent)
+find_package(Qt6 6.4.2 EXACT REQUIRED COMPONENTS Gui OpenGL Concurrent)
 
 add_library(p1_renderer STATIC
+    GpuSupport.cpp
+    BuildingMesh.cpp
+    BuildingLayer.cpp
     MapScene.cpp
     MockMapScene.cpp
     LinuxRenderer.cpp
@@ -8,7 +11,8 @@ add_library(p1_renderer STATIC
 target_include_directories(p1_renderer PUBLIC
     "${CMAKE_SOURCE_DIR}/src"
     "${CMAKE_SOURCE_DIR}/include")
-target_link_libraries(p1_renderer PUBLIC Qt6::Gui PRIVATE Qt6::Concurrent)
+target_include_directories(p1_renderer SYSTEM PRIVATE "${CMAKE_SOURCE_DIR}/third_party")
+target_link_libraries(p1_renderer PUBLIC Qt6::Gui PRIVATE Qt6::OpenGL Qt6::Concurrent)
 target_compile_options(p1_renderer PRIVATE
     "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"
     "$<$<CXX_COMPILER_ID:MSVC>:/utf-8;/W4>")

@@ -26,6 +26,7 @@
 #include <QTemporaryDir>
 #include <QUuid>
 #include <cmath>
+#include <cstring>
 #include <functional>
 #include <utility>
 
@@ -36,11 +37,12 @@
 // Pass 2 streams everything through this handler chain:
 //   Features (validation, statistics, POI nodes)
 //   -> NodeLocationsForWays (attaches coordinates to way node references)
-//   -> Features::way (roads)
+//   -> Features::way (roads), Features::relation (via-node turn restrictions)
 //   -> MultipolygonManager (closed ways and multipolygons become osmium::Area,
 //      rings assembled by osmium::area::Assembler) -> Features::area
-// Only the three feature kinds are stored: POIs, roads and areas. Raw nodes,
-// ways and relations are not kept, so the cache is no longer an OSM mirror.
+// Stored: POIs, roads, railway tracks (display only), areas, plus two small rule tables for driving routes
+// (turn restrictions and access tags on nodes). Other raw nodes, ways and
+// relations are not kept, so the cache is no longer an OSM mirror.
 namespace p1::data {
 using namespace detail;
 namespace {
@@ -79,11 +81,17 @@ osmium::TagsFilter areaFilter() {
     return filter;
 }
 
+// Node keys that decide whether a car may pass through the node (gates etc.).
+constexpr const char* kNodeAccessKeys[] = {"access", "vehicle", "motor_vehicle", "motorcar"};
+
 struct Features : osmium::handler::Handler {
-    Statement poiInsert, roadInsert, areaInsert;
+    Statement poiInsert, roadInsert, areaInsert, restrictionInsert, nodeAccessInsert, railInsert, heightInsert;
+    Db& database;
     app::ImportResult& result;
     std::function<void()> check;
+    std::function<osmium::Location(osmium::object_id_type)> locate; // node position, valid once ways are read
     quint64 missingNodeRefs = 0, roadsSkipped = 0, areasSkipped = 0;
+    quint64 restrictions = 0, restrictionsSkipped = 0, rails = 0;
     osmium::item_type lastType = osmium::item_type::undefined;
 
     Features(Db& db, app::ImportResult& r, std::function<void()> callback)
@@ -91,6 +99,10 @@ struct Features : osmium::handler::Handler {
           roadInsert(db, "INSERT INTO roads VALUES(?,?,?,?,?,?,?,?,?,?)"),
           areaInsert(db, "INSERT INTO areas(osm_type,osm_id,kind,name,min_zoom,min_lon,min_lat,max_lon,max_lat,geometry) "
                          "VALUES(?,?,?,?,?,?,?,?,?,?)"),
+          restrictionInsert(db, "INSERT OR REPLACE INTO turn_restrictions VALUES(?,?,?,?,?,?,?)"),
+          nodeAccessInsert(db, "INSERT INTO node_access VALUES(?,?,?,?)"),
+          railInsert(db, "INSERT INTO railways VALUES(?,?,?,?)"),
+          heightInsert(db, "INSERT INTO building_heights VALUES(?,?,?,?)"), database(db),
           result(r), check(std::move(callback)) {}
 
     void object(const osmium::OSMObject& obj) {
@@ -130,6 +142,12 @@ struct Features : osmium::handler::Handler {
         if (n.tags().empty()) return;
         const auto tags = tagList(n.tags());
         poi(NodeType, n.id(), lat, lon, tags, tagMap(tags));
+        for (const char* key : kNodeAccessKeys) {
+            if (!n.tags().has_key(key)) continue;
+            nodeAccessInsert.integer(1, n.id()); nodeAccessInsert.real(2, lat); nodeAccessInsert.real(3, lon);
+            nodeAccessInsert.text(4, encodeTags(tags)); nodeAccessInsert.insert();
+            break;
+        }
     }
     // Runs after NodeLocationsForWays: node references already carry locations.
     void way(const osmium::Way& w) {
@@ -138,6 +156,7 @@ struct Features : osmium::handler::Handler {
         quint64 missing = 0;
         for (const auto& ref : w.nodes()) if (!ref.location().valid()) ++missing;
         missingNodeRefs += missing;
+        if (const char* railway = w.tags().get_value_by_key("railway")) rail(w, utf8(railway), missing > 0);
         const char* highway = w.tags().get_value_by_key("highway");
         if (!highway || !*highway) return;
         // A road with a gap is rejected as a whole: no fabricated links.
@@ -157,9 +176,38 @@ struct Features : osmium::handler::Handler {
         roadInsert.blob(9, pack(refs)); roadInsert.blob(10, pack(points)); roadInsert.insert();
         ++result.stats.roads;
     }
+    // Tracks are drawn, never routed, so they stay out of the roads table.
+    void rail(const osmium::Way& w, const QString& railway, bool incomplete) {
+        if (incomplete || w.nodes().size() < 2 || !isRailTrack(railway)) return;
+        const auto tags = tagList(w.tags());
+        QVector<QPointF> points; points.reserve(int(w.nodes().size()));
+        for (const auto& ref : w.nodes()) points.append({ref.location().lon(), ref.location().lat()});
+        railInsert.integer(1, w.id()); railInsert.text(2, displayName(tagMap(tags))); railInsert.text(3, encodeTags(tags));
+        railInsert.blob(4, pack(points)); railInsert.insert();
+        ++rails;
+    }
     void relation(const osmium::Relation& r) {
         object(r);
         ++result.stats.relations; result.stats.relationMembers += r.members().size();
+        const char* type = r.tags().get_value_by_key("type");
+        if (type && std::strcmp(type, "restriction") == 0) restriction(r);
+    }
+    // One "from" way, one "via" node, one "to" way. Restrictions whose via is a
+    // way (or that are malformed) are counted, not guessed.
+    void restriction(const osmium::Relation& r) {
+        qint64 from = 0, via = 0, to = 0; int froms = 0, vias = 0, tos = 0; bool simple = true;
+        for (const auto& m : r.members()) {
+            const bool way = m.type() == osmium::item_type::way, node = m.type() == osmium::item_type::node;
+            if (std::strcmp(m.role(), "from") == 0) { ++froms; simple = simple && way; from = m.ref(); }
+            else if (std::strcmp(m.role(), "via") == 0) { ++vias; simple = simple && node; via = m.ref(); }
+            else if (std::strcmp(m.role(), "to") == 0) { ++tos; simple = simple && way; to = m.ref(); }
+        }
+        const auto at = simple && froms == 1 && vias == 1 && tos == 1 && locate ? locate(via) : osmium::Location{};
+        if (!at.valid()) { ++restrictionsSkipped; return; }
+        restrictionInsert.integer(1, r.id()); restrictionInsert.integer(2, from); restrictionInsert.integer(3, via);
+        restrictionInsert.integer(4, to); restrictionInsert.real(5, at.lat()); restrictionInsert.real(6, at.lon());
+        restrictionInsert.text(7, encodeTags(tagList(r.tags()))); restrictionInsert.insert();
+        ++restrictions;
     }
     // Called with the polygons libosmium assembled. One cache row per outer
     // ring; its inner rings are the holes the assembler assigned to it.
@@ -193,6 +241,10 @@ struct Features : osmium::handler::Handler {
             areaInsert.real(6, bounds.bottom_left().lon()); areaInsert.real(7, bounds.bottom_left().lat());
             areaInsert.real(8, bounds.top_right().lon()); areaInsert.real(9, bounds.top_right().lat());
             areaInsert.blob(10, pack(ring, holes)); areaInsert.insert();
+            if (theme->height > 0 || theme->base > 0 || theme->part) {
+                heightInsert.integer(1, sqlite3_last_insert_rowid(database.value)); heightInsert.real(2, theme->height);
+                heightInsert.real(3, theme->base); heightInsert.integer(4, theme->part); heightInsert.insert();
+            }
             ++result.stats.areas;
         }
     }
@@ -282,7 +334,12 @@ app::ImportResult OsmImportParser::parse(const QString& path, const app::ImportP
                 " refs BLOB NOT NULL,coords BLOB NOT NULL);"
                 "CREATE TABLE areas(id INTEGER PRIMARY KEY,osm_type INTEGER NOT NULL,osm_id INTEGER NOT NULL,"
                 " kind INTEGER NOT NULL,name TEXT NOT NULL,min_zoom INTEGER NOT NULL,"
-                " min_lon REAL NOT NULL,min_lat REAL NOT NULL,max_lon REAL NOT NULL,max_lat REAL NOT NULL,geometry BLOB NOT NULL);");
+                " min_lon REAL NOT NULL,min_lat REAL NOT NULL,max_lon REAL NOT NULL,max_lat REAL NOT NULL,geometry BLOB NOT NULL);"
+                "CREATE TABLE turn_restrictions(id INTEGER PRIMARY KEY,from_way INTEGER NOT NULL,via_node INTEGER NOT NULL,"
+                " to_way INTEGER NOT NULL,via_lat REAL NOT NULL,via_lon REAL NOT NULL,tags TEXT NOT NULL);"
+                "CREATE TABLE building_heights(area_id INTEGER PRIMARY KEY,height REAL NOT NULL,base REAL NOT NULL,part INTEGER NOT NULL);"
+                "CREATE TABLE railways(id INTEGER PRIMARY KEY,name TEXT NOT NULL,tags TEXT NOT NULL,coords BLOB NOT NULL);"
+                "CREATE TABLE node_access(id INTEGER PRIMARY KEY,lat REAL NOT NULL,lon REAL NOT NULL,tags TEXT NOT NULL);");
             message("使用 libosmium " LIBOSMIUM_VERSION_STRING " 两遍读取：提取 POI、道路与面（面由 libosmium 组装）；"
                     "缓存为单事务 SQLite，失败/取消不发布。");
             const auto fileBytes=result.filePath.toUtf8(); const auto formatBytes=result.sourceFormat.toUtf8();
@@ -314,6 +371,7 @@ app::ImportResult OsmImportParser::parse(const QString& path, const app::ImportP
             Locations locations(positive,negative); locations.ignore_errors();
             report(20,"解析并保存 POI、道路和面");
             Features features(db,result,checkCancel);
+            features.locate=[&](osmium::object_id_type id) { return locations.get_node_location(id); };
             {
                 osmium::io::Reader reader(file);
                 quint64 buffers=0; QElapsedTimer last; last.start();
@@ -359,7 +417,12 @@ app::ImportResult OsmImportParser::parse(const QString& path, const app::ImportP
                 result.warnings.append(QString("POI：%1 个与同名 POI 相距不超过 %2 m，已合并为一个点。").arg(result.stats.poisMerged).arg(kPoiDuplicateMeters));
             db.exec("CREATE INDEX roads_bounds ON roads(min_lat,max_lat,min_lon,max_lon);"
                     "CREATE INDEX pois_position ON pois(lat,lon);"
-                    "CREATE INDEX pois_category ON pois(category);");
+                    "CREATE INDEX pois_category ON pois(category);"
+                    "CREATE INDEX turn_restrictions_position ON turn_restrictions(via_lat,via_lon);"
+                    "CREATE INDEX node_access_position ON node_access(lat,lon);");
+            message(QString("转向限制：保存 %1 条；%2 条因经由道路、成员不完整或节点缺失未采用。")
+                .arg(features.restrictions).arg(features.restrictionsSkipped));
+            message(QString("铁路：保存 %1 段，仅用于显示。").arg(features.rails));
             checkCancel();
             const QFileInfo after(result.filePath);
             if(after.size()!=before.size() || after.lastModified()!=before.lastModified())

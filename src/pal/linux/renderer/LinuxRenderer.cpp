@@ -10,6 +10,7 @@
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <numeric>
 #include <utility>
@@ -167,18 +168,18 @@ void drawOverlays(QPainter& painter,
             continue;
         }
         if (marker.kind == MarkerKind::CurrentPosition) {
+            painter.save();
+            painter.translate(marker.position);
+            if (marker.tiltDeg != 0) painter.scale(1, std::cos(marker.tiltDeg * std::acos(-1.0) / 180));
             painter.setPen(Qt::NoPen);
             QColor halo = markerColor(marker);
             halo.setAlpha(42);
             painter.setBrush(halo);
-            painter.drawEllipse(marker.position, marker.radius + 7, marker.radius + 7);
+            painter.drawEllipse(QPointF(), marker.radius + 7, marker.radius + 7);
 
             painter.setPen(QPen(Qt::white, 3));
             painter.setBrush(markerColor(marker));
-            painter.drawEllipse(marker.position, marker.radius, marker.radius);
-
-            painter.save();
-            painter.translate(marker.position);
+            painter.drawEllipse(QPointF(), marker.radius, marker.radius);
             painter.rotate(marker.headingDeg);
             QPainterPath arrow;
             arrow.moveTo(0, -marker.radius + 2);
@@ -218,6 +219,13 @@ void drawOverlays(QPainter& painter,
 
 const char* toString(RenderMode mode) {
     return mode == RenderMode::CachedBase ? "cached-base" : "immediate";
+}
+
+void LinuxRenderer::paintOverlays(QPainter& painter, const MapScene& scene,
+                                  const contracts::NavigationSnapshot* navigation) {
+    painter.save();
+    drawOverlays(painter, scene, navigation);
+    painter.restore();
 }
 
 LinuxRenderer::LinuxRenderer(QObject* parent)

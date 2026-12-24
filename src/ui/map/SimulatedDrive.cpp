@@ -85,8 +85,6 @@ bool SimulatedDrive::begin(contracts::LocationSource* external) {
         return false;
     }
     liveSession_ = flow_->liveNavigation().sessionId;
-    // Matching needs the FMM programs: say so right away instead of after three failed preparations.
-    backendProblem_ = app::NavigationWorkflow::matchingBackendProblem();
     active_ = true;
     spoken_.clear();
     offRouteSaid_ = false;
@@ -267,7 +265,7 @@ void SimulatedDrive::onMatchUpdated() {
     const QPointF matched(match->matched->longitudeDeg, match->matched->latitudeDeg);
     matched_ = matched;
     matchedDistanceM_ = match->distanceToRouteM;
-    if (matchedDistanceM_ && *matchedDistanceM_ <= 15.0) offRouteSaid_ = false;  // back on the route
+    if (matchedDistanceM_ && !live.offRoute) offRouteSaid_ = false;  // back on the route
     // Progress, guidance and remaining distance at the matched position. The
     // end of the route is reserved for the arrival rule below.
     if (const auto hit = display_.nearestOnRoute(matched))
@@ -294,7 +292,7 @@ void SimulatedDrive::onMatchUpdated() {
     // Released off the route but the matching keeps the vehicle on it (no deviation will be
     // declared): rejoin the route instead of waiting for a reroute that never comes.
     if (free_ && !dragging_ && !external_) {
-        const bool onRoute = matchedDistanceM_ && *matchedDistanceM_ <= 15.0 && !live.rerouting;
+        const bool onRoute = matchedDistanceM_ && !live.offRoute && !live.rerouting;
         settledOnRoute_ = onRoute ? settledOnRoute_ + 1 : 0;
         if (settledOnRoute_ >= kSettleOnRouteFixes) {
             if (const auto hit = truth_.nearestOnRoute(*free_)) {
@@ -432,7 +430,6 @@ QString SimulatedDrive::phase() const {
     if (arrived_) return QStringLiteral("已到达目的地");
     if (!flow_) return {};
     const auto& live = flow_->liveNavigation();
-    if (!backendProblem_.isEmpty()) return QStringLiteral("无法地图匹配：未找到 FMM 程序（详见地图提示）");
     if (external_) {
         using contracts::LocationStatus;
         const auto status = sourceStatus_.value_or(LocationStatus::Idle);
@@ -448,8 +445,9 @@ QString SimulatedDrive::phase() const {
             return QStringLiteral("当前位置距路线 %1 km，不在路线附近").arg(*fixToRouteM_ / 1000.0, 0, 'f', 1);
     }
     if (dragging_) return QStringLiteral("拖动真实位置 · GPS 点随之生成");
-    if (live.preparing) return QStringLiteral("准备匹配路网（UBODT）…");
+    if (live.preparing) return QStringLiteral("准备匹配路网…");
     if (live.rerouting) return QStringLiteral("偏航确认，正在重新规划");
+    if (live.wrongWay) return QStringLiteral("行驶方向与路线相反");
     if (matchedDistanceM_ && *matchedDistanceM_ > 15.0)
         return QStringLiteral("匹配位置偏离路线 %1 m").arg(*matchedDistanceM_, 0, 'f', 0);
     using algorithms::FmmStatus;

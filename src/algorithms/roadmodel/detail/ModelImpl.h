@@ -10,17 +10,22 @@
 // and surface distance.
 #include "model/Validation.h"
 #include "roadmodel/RoadModel.h"
+#include "roadmodel/detail/RouteKernel.h"
 
 #include <boost/geometry.hpp> // self-contained: cartesian strategies for the R*-tree
 #include <boost/geometry/index/rtree.hpp>
 #include <boost/graph/astar_search.hpp>
 #include <boost/graph/filtered_graph.hpp>
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <iterator>
 #include <limits>
+#include <queue>
 #include <stdexcept>
+#include <unordered_map>
 #include <utility>
 
 namespace p1::algorithms::roadmodel::detail {
@@ -42,7 +47,7 @@ public:
     using BPoint = boost::geometry::model::point<double, 2, boost::geometry::cs::cartesian>;
     using Value = std::pair<BPoint, std::uint32_t>;
     using Tree = boost::geometry::index::rtree<Value, boost::geometry::index::rstar<16>>;
-    enum : std::uint8_t { Out = 1, In = 2, CarOut = 4, CarIn = 8 };
+    enum : std::uint8_t { Out = 1, In = 2, CarOut = 4, CarIn = 8, Blocked = 16 };
 
     template <class MakeGraph>
     Model(Input input, const Cancellation& c, MakeGraph make)
@@ -92,6 +97,7 @@ public:
         if (graph_.edges.empty()) throw std::runtime_error("路网没有有效的非零长度边");
         checkBuild(c);
         if (!model::validateGraph(graph_).ok()) throw std::runtime_error("路网模型校验失败");
+        addDrivingRules(input, props);
         graph_store_ = make(n, pairs, props);
         checkBuild(c);
         std::vector<Value> values;
@@ -128,20 +134,267 @@ public:
     }
 
     RoutePath route(std::uint32_t from, std::uint32_t to, Profile profile,
-                    const Cancellation& cancellation) const override {
-        if (profile == Profile::Driving)
+                    const Cancellation& cancellation, std::optional<model::EdgeId> arriving,
+                    Algorithm algorithm) const override {
+        RoutePath result;
+        const auto kernel = ready(algorithm, profile);
+        if (profile != Profile::Driving) {
+            if (kernel && viaKernel(*kernel, false, from, to, {}, cancellation, result)) return result;
+            return search(graph_store_, from, to, cancellation);
+        }
+        bool strictDone = false; // the prepared kernel proved there is no preferred route
+        if (kernel) {
+            if (viaKernel(*kernel, true, from, to, arriving, cancellation, result) &&
+                result.status != RouteStatus::Unreachable) return result;
+            strictDone = result.status == RouteStatus::Unreachable;
+            if (strictDone && bans_.empty() && !blocked_) return result;
+        }
+        // Without junction rules the node-based search is already exact.
+        if (bans_.empty() && !blocked_)
             return search(boost::make_filtered_graph(graph_store_, CarOnly{&graph_store_}), from, to,
                           cancellation);
-        return search(graph_store_, from, to, cancellation);
+        // Relax one rule at a time: reversing on the spot is legal but poor,
+        // passing a private gate is the last resort.
+        double spent = result.elapsed_ms;
+        auto attempt = [&](bool strict, bool noUTurn) {
+            result = ruled(from, to, arriving, strict, noUTurn, cancellation);
+            result.elapsed_ms = spent += result.elapsed_ms;
+            return result.status != RouteStatus::Unreachable;
+        };
+        if ((!strictDone && attempt(blocked_, true)) || attempt(blocked_, false) || !blocked_) return result;
+        if (attempt(false, false) && result.status == RouteStatus::Success)
+            result.message = "路线经过标注为禁止或私有通行的门禁节点";
+        return result;
+    }
+
+    bool prepare(Algorithm algorithm, Profile profile, const Cancellation& cancellation) const override {
+        for (auto& kernel : kernels_) {
+            const auto old = std::atomic_load(&kernel);
+            if (old && old->algorithm() != algorithm) std::atomic_store(&kernel, std::shared_ptr<const RouteKernel>{});
+        }
+        if (prepared(algorithm, profile)) return true;
+        if (!edge_count(profile)) return false;
+        try {
+            KernelInput input;
+            input.nodes = &nodes_;
+            input.edges = &graph_.edges;
+            input.profile = profile;
+            input.car = [this](std::uint32_t e) { return carEdge_[e] != 0; };
+            input.blocked = [this](std::uint32_t v) { return (flags_[v] & Blocked) != 0; };
+            input.banned = [this](std::uint32_t in, std::uint32_t out) { return banned(in, out); };
+            std::atomic_store(&slot(profile), prepareRouteKernel(algorithm, input, cancellation));
+            return true;
+        } catch (const std::exception&) {
+            return false; // cancelled, out of memory or rejected: A* answers as before
+        }
+    }
+    bool prepared(Algorithm algorithm, Profile profile) const noexcept override {
+        return algorithm == Algorithm::AStar || ready(algorithm, profile) != nullptr;
     }
 
 private:
+    static constexpr std::uint32_t kNone = std::numeric_limits<std::uint32_t>::max();
+    using Ban = std::pair<std::uint32_t, std::uint32_t>; // indices into graph_.edges
+
     struct CarOnly {
         const Graph* g{};
         template <class E> bool operator()(const E& e) const { return (*g)[e].car; }
     };
+    std::shared_ptr<const RouteKernel>& slot(Profile p) const { return kernels_[p == Profile::Driving]; }
+    // Null while `algorithm` is not prepared for `profile` (always for A*).
+    std::shared_ptr<const RouteKernel> ready(Algorithm algorithm, Profile profile) const noexcept {
+        auto kernel = std::atomic_load(&slot(profile));
+        return kernel && kernel->algorithm() == algorithm ? kernel : nullptr;
+    }
     struct GoalReached {};
     struct Cancelled {};
+
+    // Fills `result` and returns true when the kernel answered (route found, none
+    // exists, or cancelled); false leaves the request to A*.
+    bool viaKernel(const RouteKernel& kernel, bool driving, std::uint32_t from, std::uint32_t to,
+                   std::optional<model::EdgeId> arriving, const Cancellation& cancellation, RoutePath& result) const {
+        const auto started = std::chrono::steady_clock::now();
+        if (from >= nodes_.size() || to >= nodes_.size() || from == to) return false;
+        if (cancellation && cancellation->load(std::memory_order_relaxed)) return false; // A* reports it
+        try {
+            std::optional<std::uint32_t> in;
+            if (arriving && (blocked_ || !bans_.empty())) {
+                const auto e = arrivingEdge(from, *arriving);
+                // Leaving a closed node or a road closed to cars is not in the kernel's graph.
+                if (e != kNone && (!carEdge_[e] || (flags_[from] & Blocked))) return false;
+                if (e != kNone) in = e;
+            }
+            const auto answer = kernel.query(from, to, in);
+            // The kernel is external code: never pass on a broken chain or a banned turn.
+            std::uint64_t at = std::uint64_t(from) + 1;
+            std::uint32_t last = in.value_or(kNone);
+            for (const auto e : answer.edges) {
+                if (e >= graph_.edges.size() || graph_.edges[e].from.value != at ||
+                    (driving && last != kNone && banned(last, e))) return false;
+                at = graph_.edges[last = e].to.value;
+            }
+            if (answer.reached && at != std::uint64_t(to) + 1) return false;
+            result = {};
+            result.dataset_id = graph_.metadata.dataset_id;
+            result.data_version = graph_.metadata.version;
+            result.algorithm = algorithmName(kernel.algorithm());
+            if (answer.reached) {
+                append(result, from, answer.edges.begin(), answer.edges.end());
+                result.total_cost_m = result.total_distance_m;
+                result.status = RouteStatus::Success;
+            } else {
+                result.status = RouteStatus::Unreachable;
+                result.message = "no directed path between the supplied nodes";
+            }
+            result.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+            return true;
+        } catch (const std::exception&) {
+            result = {};
+            return false;
+        }
+    }
+
+    template <class It>
+    void append(RoutePath& result, std::uint32_t from, It first, It last) const {
+        result.nodes.push_back(model::NodeId(std::uint64_t(from) + 1));
+        for (; first != last; ++first) {
+            const auto& edge = graph_.edges[*first];
+            result.edges.push_back(edge.id);
+            result.nodes.push_back(edge.to);
+            result.total_distance_m += edge.length_m;
+            result.geometry.insert(result.geometry.end(), edge.geometry.begin(), edge.geometry.end());
+        }
+        if (result.edges.empty()) result.geometry.push_back(graph_.nodes[from].position);
+    }
+
+    std::uint32_t arrivingEdge(std::uint32_t from, model::EdgeId id) const {
+        const auto it = std::find_if(graph_.edges.begin(), graph_.edges.end(), [&](const auto& e) { return e.id == id; });
+        return it != graph_.edges.end() && it->to.value == std::uint64_t(from) + 1
+            ? static_cast<std::uint32_t>(it - graph_.edges.begin()) : kNone;
+    }
+
+    // Turn bans become a sorted table of (arriving edge, leaving edge) indices.
+    void addDrivingRules(const Input& input, const std::vector<EdgeProp>& props) {
+        for (const auto v : input.blocked_nodes) {
+            if (v >= nodes_.size()) throw std::runtime_error("禁行节点不存在");
+            if (flags_[v] & (CarOut | CarIn)) { flags_[v] |= Blocked; blocked_ = true; }
+        }
+        startsBan_.assign(graph_.edges.size(), 0);
+        carEdge_.resize(props.size());
+        for (std::size_t i = 0; i < props.size(); ++i) carEdge_[i] = props[i].car;
+        if (input.bans.empty()) return;
+        std::unordered_map<std::uint64_t, std::uint32_t> index;
+        index.reserve(graph_.edges.size());
+        for (std::uint32_t i = 0; i < graph_.edges.size(); ++i) index.emplace(graph_.edges[i].id.value, i);
+        for (const auto& b : input.bans) {
+            const auto from = index.find(b.from.value), to = index.find(b.to.value);
+            if (from == index.end() || to == index.end() || !props[from->second].car || !props[to->second].car) continue;
+            if (graph_.edges[from->second].to != graph_.edges[to->second].from)
+                throw std::runtime_error("转向限制的两条边不相邻");
+            bans_.push_back({from->second, to->second});
+            startsBan_[from->second] = 1;
+        }
+        std::sort(bans_.begin(), bans_.end());
+        bans_.erase(std::unique(bans_.begin(), bans_.end()), bans_.end());
+    }
+
+    bool banned(std::uint32_t in, std::uint32_t out) const {
+        return startsBan_[in] && std::binary_search(bans_.begin(), bans_.end(), Ban{in, out});
+    }
+
+    RoutePath ruled(std::uint32_t from, std::uint32_t to, std::optional<model::EdgeId> arriving,
+                    bool strict, bool noUTurn, const Cancellation& cancellation) const {
+        const auto started = std::chrono::steady_clock::now();
+        RoutePath result;
+        result.dataset_id = graph_.metadata.dataset_id;
+        result.data_version = graph_.metadata.version;
+        try {
+            if (from >= nodes_.size() || to >= nodes_.size()) {
+                result.status = RouteStatus::InvalidNode;
+                result.message = "origin or destination node index does not exist";
+            } else {
+                std::uint32_t in = kNone;
+                if (arriving) in = arrivingEdge(from, *arriving);
+                std::vector<std::uint32_t> path; // edges, destination first
+                double cost = 0;
+                const bool reached = from == to || edgeSearch(from, to, in, strict, noUTurn, cancellation, path, cost);
+                if (!reached) {
+                    result.status = RouteStatus::Unreachable;
+                    result.message = "no directed path between the supplied nodes";
+                } else {
+                    append(result, from, path.rbegin(), path.rend());
+                    result.total_cost_m = cost;
+                    result.status = RouteStatus::Success;
+                }
+            }
+        } catch (const Cancelled&) {
+            result.status = RouteStatus::Cancelled;
+            result.message = "route request cancelled";
+        } catch (const std::exception& e) {
+            result.status = RouteStatus::Failed;
+            result.message = e.what();
+        }
+        result.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+        return result;
+    }
+
+    // A* over directed edges: the state is the edge the car arrived on, so a turn
+    // ban is a lookup while relaxing (DEC-20261222-1-turn-restriction-01).
+    // `noUTurn` allows reversing on the spot only at a dead end: route progress
+    // cannot tell the two passes over the same road apart.
+    bool edgeSearch(std::uint32_t from, std::uint32_t to, std::uint32_t in, bool strict, bool noUTurn,
+                    const Cancellation& cancellation, std::vector<std::uint32_t>& path, double& cost) const {
+        struct Entry { double f, g; std::uint32_t edge; bool operator<(const Entry& o) const { return f > o.f; } };
+        std::vector<double> best(graph_.edges.size(), std::numeric_limits<double>::infinity());
+        std::vector<double> bound(nodes_.size(), -1.0);
+        std::vector<std::uint32_t> previous(graph_.edges.size(), kNone);
+        std::priority_queue<Entry> queue;
+        // Edge costs are the same surface metric as the bound, so it is admissible.
+        auto lower = [&](std::uint32_t v) {
+            if (bound[v] < 0) bound[v] = geo_.distance(nodes_[v], nodes_[to]) * (1.0 - 1e-9);
+            return bound[v];
+        };
+        auto expand = [&](std::uint32_t v, std::uint32_t arrived, double g, bool isStart) {
+            const auto [first, last] = boost::out_edges(Vertex(v), graph_store_);
+            auto relax = [&](std::uint32_t out) {
+                const double next = g + graph_.edges[out].length_m;
+                if (next >= best[out]) return;
+                best[out] = next;
+                previous[out] = isStart ? kNone : arrived;
+                queue.push({next + lower(static_cast<std::uint32_t>(graph_.edges[out].to.value - 1)), next, out});
+            };
+            std::uint32_t reversal = kNone;
+            bool onward = false;
+            for (auto it = first; it != last; ++it) {
+                const auto& prop = graph_store_[*it];
+                if (!prop.car || (arrived != kNone && banned(arrived, prop.input))) continue;
+                if (noUTurn && arrived != kNone && graph_.edges[prop.input].to == graph_.edges[arrived].from) {
+                    reversal = prop.input;
+                    continue;
+                }
+                onward = true;
+                relax(prop.input);
+            }
+            if (!onward && reversal != kNone) relax(reversal); // dead end
+        };
+        expand(from, in, 0, true);
+        unsigned ticks = 0;
+        while (!queue.empty()) {
+            const auto top = queue.top();
+            queue.pop();
+            if (top.g > best[top.edge]) continue; // superseded entry
+            if ((++ticks & 255u) == 0 && cancellation && cancellation->load(std::memory_order_relaxed)) throw Cancelled{};
+            const auto v = static_cast<std::uint32_t>(graph_.edges[top.edge].to.value - 1);
+            if (v == to) {
+                cost = top.g;
+                for (auto e = top.edge; e != kNone; e = previous[e]) path.push_back(e);
+                return true;
+            }
+            if (strict && (flags_[v] & Blocked)) continue;
+            expand(v, top.edge, top.g, false);
+        }
+        return false;
+    }
 
     template <class G>
     struct Heuristic : boost::astar_heuristic<G, double> {
@@ -247,6 +500,11 @@ private:
     std::size_t carEdges_ = 0;
     Graph graph_store_;
     Tree tree_;
+    bool blocked_ = false;                // any Blocked node
+    std::vector<Ban> bans_;               // sorted
+    std::vector<std::uint8_t> startsBan_; // per edge
+    std::vector<std::uint8_t> carEdge_;   // per edge
+    mutable std::array<std::shared_ptr<const RouteKernel>, 2> kernels_; // by profile; atomic access only, empty until prepared
 };
 
 } // namespace p1::algorithms::roadmodel::detail

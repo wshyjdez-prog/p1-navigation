@@ -204,6 +204,25 @@ private slots:
         const auto r=p1::data::OsmImportParser(dir.filePath("cache")).parse(source,{},{},{});
         QVERIFY(!r.ok); QVERIFY(r.cachePath.isEmpty());
     }
+    // Deleting a dataset removes only that cache; anything outside the import
+    // directory, other files and missing files are refused.
+    void removesOneDataset() {
+        QTemporaryDir dir;const auto cache=dir.filePath("cache"),source=dir.filePath("source.osm");write(source,xml());
+        p1::data::OsmImportParser parser(cache);
+        const auto first=parser.parse(source,{},{},{}),second=parser.parse(source,{},{},{});
+        QVERIFY(first.ok&&second.ok);QCOMPARE(p1::data::listImportedDatasets(cache).size(),2);
+        write(first.cachePath+"-wal","x");
+        p1::data::removeImportedDataset(cache,first.cachePath);
+        QVERIFY(!QFile::exists(first.cachePath)&&!QFile::exists(first.cachePath+"-wal"));QVERIFY(QFile::exists(source));
+        const auto left=p1::data::listImportedDatasets(cache);
+        QCOMPARE(left.size(),1);QCOMPARE(left[0].datasetId,second.datasetId);
+        const auto outside=dir.filePath("other.sqlite"),note=dir.filePath("cache/note.txt");write(outside,"x");write(note,"x");
+        QVERIFY_EXCEPTION_THROWN(p1::data::removeImportedDataset(cache,first.cachePath),std::runtime_error);
+        QVERIFY_EXCEPTION_THROWN(p1::data::removeImportedDataset(cache,outside),std::runtime_error);
+        QVERIFY_EXCEPTION_THROWN(p1::data::removeImportedDataset(cache,cache+"/../other.sqlite"),std::runtime_error);
+        QVERIFY_EXCEPTION_THROWN(p1::data::removeImportedDataset(cache,note),std::runtime_error);
+        QVERIFY(QFile::exists(outside)&&QFile::exists(note)&&QFile::exists(second.cachePath));
+    }
     void oldRawCacheIsNotListed() {
         QTemporaryDir dir; QVERIFY(QDir().mkpath(dir.filePath("cache")));
         {
@@ -213,6 +232,34 @@ private slots:
         }
         QCOMPARE(p1::data::listImportedDatasets(dir.filePath("cache")).size(),0);
         QVERIFY_EXCEPTION_THROWN(p1::data::ImportedDataset(dir.filePath("cache/old.sqlite")).summary(),std::runtime_error);
+    }
+    // Via-node restrictions and node access tags reach the road snapshot; a
+    // via-way restriction is not stored; a cache without the tables still opens.
+    void drivingRulesSurviveImport() {
+        QTemporaryDir dir; const auto source=dir.filePath("rules.osm");
+        write(source,"<osm version=\"0.6\"><node id=\"1\" lat=\"30.500\" lon=\"114.300\"/>"
+            "<node id=\"2\" lat=\"30.501\" lon=\"114.300\"><tag k=\"barrier\" v=\"gate\"/><tag k=\"access\" v=\"private\"/></node>"
+            "<node id=\"3\" lat=\"30.502\" lon=\"114.300\"/><node id=\"4\" lat=\"30.501\" lon=\"114.301\"/>"
+            "<way id=\"10\"><nd ref=\"1\"/><nd ref=\"2\"/><tag k=\"highway\" v=\"primary\"/></way>"
+            "<way id=\"11\"><nd ref=\"2\"/><nd ref=\"3\"/><tag k=\"highway\" v=\"primary\"/></way>"
+            "<way id=\"12\"><nd ref=\"2\"/><nd ref=\"4\"/><tag k=\"highway\" v=\"primary\"/></way>"
+            "<relation id=\"70\"><member type=\"way\" ref=\"10\" role=\"from\"/><member type=\"node\" ref=\"2\" role=\"via\"/>"
+            "<member type=\"way\" ref=\"12\" role=\"to\"/><tag k=\"type\" v=\"restriction\"/><tag k=\"restriction\" v=\"no_right_turn\"/></relation>"
+            "<relation id=\"71\"><member type=\"way\" ref=\"10\" role=\"from\"/><member type=\"way\" ref=\"11\" role=\"via\"/>"
+            "<member type=\"way\" ref=\"12\" role=\"to\"/><tag k=\"type\" v=\"restriction\"/><tag k=\"restriction\" v=\"no_u_turn\"/></relation></osm>");
+        const auto r=p1::data::OsmImportParser(dir.filePath("cache")).parse(source,{},{},{}); QVERIFY2(r.ok,qPrintable(r.error));
+        const p1::data::OsmxBounds area{30.49,114.29,30.51,114.31,true};
+        const auto roads=p1::data::ImportedDataset(r.cachePath).roads(area);
+        QCOMPARE(roads->relationCount(),quint32(1)); QCOMPARE(roads->relationAt(0).id,qint64(70));
+        QCOMPARE(roads->relationTag(0,u"restriction").value_or(QString()),QString("no_right_turn"));
+        const auto members=roads->relationMembers(0); QCOMPARE(members.size(),3);
+        QCOMPARE(members[1].ref,qint64(2)); QCOMPARE(roads->stringAt(members[1].role),QString("via"));
+        QCOMPARE(roads->nodeTag(*roads->nodeIndex(2),u"access").value_or(QString()),QString("private"));
+        QVERIFY(!roads->nodeTag(*roads->nodeIndex(1),u"access"));
+        { p1::data::detail::Db db(r.cachePath); db.exec("DROP TABLE turn_restrictions; DROP TABLE node_access; DROP TABLE railways;"); }
+        int rails=0; p1::data::visitMapRails(r,{},[&](const auto&){++rails;},{}); QCOMPARE(rails,0); // imported by an older version
+        const auto old=p1::data::ImportedDataset(r.cachePath).roads(area);
+        QCOMPARE(old->wayCount(),quint32(3)); QCOMPARE(old->relationCount(),quint32(0)); QCOMPARE(old->edges().size(),roads->edges().size());
     }
     void poiIndexMatchesFullScan() {
         // 1500 seeded POIs: Chinese/ASCII names from a small vocabulary spread

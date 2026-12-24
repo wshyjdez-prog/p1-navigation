@@ -1,4 +1,5 @@
 #pragma once
+#include "SceneLabels.h"
 #include "contracts/MapGeometry.h"
 #include <QImage>
 #include <QObject>
@@ -30,12 +31,23 @@ public:
     explicit TilePyramid(QObject* parent=nullptr,QString cacheRoot={});
     ~TilePyramid() override;
     void setDataset(const app::ImportResult&,std::shared_ptr<const data::OsmxDataset>);
-    void request(QRectF worldView,QSize size,bool dark);
+    // Back to "no map": cancels running work; request() does nothing until setDataset().
+    void clearDataset();
+    // Disk cache directory of a dataset (tiles and geometry index). Depends on the
+    // dataset file's modification time, so ask before the file is deleted.
+    QString cacheDirectory(const app::ImportResult&) const;
+    // Deletes such a directory after the worker's current task, off the GUI thread.
+    void discardCache(const QString& directory);
+    // names=false: tiles without names (tilted view); labelsReady() delivers them instead.
+    void request(QRectF worldView,QSize size,bool dark,bool names=true);
+    static QString preparingText() {return QStringLiteral("正在准备分级地图…");}
+    static constexpr int kOverscan=256; // pixels a frame covers beyond the request
     // Switches the raster namespace; the geometry index is reused.
     void setClarity(MapClarity clarity);
     MapClarity clarity() const { return clarity_; }
 signals:
     void frameReady(QImage image,QRectF view,p1::ui::PyramidStats stats);
+    void labelsReady(QVector<p1::ui::SceneLabel> labels);
     void statusChanged(QString text);
 private:
     void start();
@@ -46,7 +58,7 @@ private:
     app::ImportResult entry_;std::shared_ptr<const data::OsmxDataset> dataset_;bool hasDataset_=false;
     QFutureWatcher<QString>* watcher_=nullptr;
     std::shared_ptr<std::atomic_bool> cancel_;
-    QRectF view_;QSize size_;bool dark_=false,pending_=false;
+    QRectF view_;QSize size_;bool dark_=false,names_=true,pending_=false;
     quint64 generation_=0;
 };
 }

@@ -1,0 +1,21 @@
+# 本项目（正式代码，3 轮 × 3 地点）
+z13.415 n=9 | first-filled 344/382 | cold-complete 1855/2031 | warm 13.8/14.2 | next-screen 705/755 | pan-paint 0.38/0.55 | nav-overlay 3.56/4.68 (P50/P95 ms)
+z15.415 n=9 | first-filled 235/271 | cold-complete 1128/1223 | warm 11.4/12.0 | next-screen 504/610 | pan-paint 0.38/0.56 | nav-overlay 3.56/5.20 (P50/P95 ms)
+z17.415 n=9 | first-filled 144/169 | cold-complete 553/730 | warm 13.8/15.9 | next-screen 243/358 | pan-paint 0.39/0.59 | nav-overlay 3.58/4.57 (P50/P95 ms)
+VmHWM:	  174784 kB
+
+# G8（3 轮 × 3 地点；层级按 256 像素瓦片标注，MapLibre 层级小 1）
+ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)
+z13.415 n=9 first 24.7/109.8 cold 158.2/330.2 warm 29.3/41.9 next 80.5/94.5 | frame pan 33.3/66.7 zoom 33.3/50.1 pan+route 33.4/66.6 | fps pan 28 arrows 28,28,28
+z15.415 n=9 first 18.4/102.3 cold 137.9/210 warm 24.9/105.5 next 75.5/119.2 | frame pan 33.3/50 zoom 16.7/50 pan+route 33.3/50 | fps pan 36 arrows 21,21,21
+z17.415 n=9 first 17/103 cold 105.2/196.5 warm 20.2/45.1 next 77.3/100.5 | frame pan 16.7/33.4 zoom 16.7/33.4 pan+route 16.7/33.4 | fps pan 45 arrows 21,21,21
+chrome PSS MiB 749
+
+# 试画（临时副本，1 轮 × 3 地点）。STYLE 0=现状 1=灰色分级；THREADS=生成瓦片的线程数
+STYLE=0 THREADS=1  z13 1918/2059  z15 1111/1226  z17 558/691  VmHWM 164816 kB
+STYLE=1 THREADS=1  z13 1407/1527  z15 1083/1172  z17 544/693  VmHWM 165156 kB
+STYLE=0 THREADS=4  z13 618/653    z15 359/378    z17 239/257  VmHWM 224588 kB
+STYLE=1 THREADS=4  z13 469/499    z15 355/367    z17 218/245  VmHWM 263672 kB
+（首次完整显示，中位/P95，毫秒）
+生成耗时构成（STYLE=0 THREADS=1，合计 16276 ms）：道路 5054，PNG 写盘 5659，标注 3877，读取与面 1687
+像素比对：正式代码 = 副本现状；1 线程 = 4 线程（9 张截图全部逐像素相同）

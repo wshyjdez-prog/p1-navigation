@@ -1,0 +1,3 @@
+local            n43158 un6 wrong all 4.37 follow 2.57 deviate 6.05 default 2.06 urban 6.67 | long 40 false 66 jumps 1127 e50 5.08 e95 28.2 | det 4/73 miss 0/100 | ms 1.340/3.398
+b1               n43158 un7 wrong all 2.92 follow 1.74 deviate 4.03 default 1.30 urban 4.54 | long 39 false 45 jumps 826 e50 5.03 e95 27.4 | det 4/73 miss 0/100 | ms 0.204/0.571
+b2               n43158 un7 wrong all 2.33 follow 0.94 deviate 3.64 default 1.17 urban 3.49 | long 38 false 27 jumps 620 e50 5.01 e95 27.1 | det 4/74 miss 0/100 | ms 0.143/0.437

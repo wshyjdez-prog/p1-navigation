@@ -53,7 +53,10 @@ struct Fixture {
     QVector<NodeSpec> nodes;
     QVector<WaySpec> ways;
     QVector<RelationSpec> relations;
-    quint32 version = kOsmxVersion;
+    quint32 version = 1;
+    // Write empty strings the way QDataStream writes a null QString.
+    bool nullStrings = false;
+    bool nullSourcePath = false;
     char magic = 'X';
     bool includeBounds = true;
     bool badCoordinate = false;
@@ -78,7 +81,11 @@ QByteArray buildFixture(Fixture fixture) {
         std::memcpy(&bits, &value, sizeof(bits));
         put64(bits);
     };
-    auto putString = [&out](const QString& value, bool odd = false) {
+    auto putString = [&out, &fixture](const QString& value, bool odd = false) {
+        if (fixture.nullStrings && value.isEmpty()) {
+            out.append(4, '\xFF');
+            return;
+        }
         const QByteArray utf16(reinterpret_cast<const char*>(value.utf16()),
                                static_cast<qsizetype>(value.size() * 2));
         quint32 length = static_cast<quint32>(utf16.size());
@@ -100,7 +107,15 @@ QByteArray buildFixture(Fixture fixture) {
     out.append("OSM");
     put(fixture.magic);
     put32(fixture.version);
-    putString(QStringLiteral("C:/fixtures/synthetic.osmx"));
+    if (fixture.nullSourcePath) out.append(4, '\xFF');
+    else putString(QStringLiteral("C:/fixtures/synthetic.osmx"));
+    // v2: known, then unknown (INT64_MIN) timestamps; both must be skipped.
+    quint64 stamp = 1765000000000ull;
+    auto putTimestamp = [&] {
+        if (fixture.version < 2) return;
+        put64(stamp);
+        stamp = 0x8000000000000000ull;
+    };
     put8(static_cast<quint8>((fixture.includeBounds ? 0x01 : 0x00) | (fixture.unknownFlags ? 0x02 : 0x00)));
     double minLat = 0.0;
     double minLon = 0.0;
@@ -132,6 +147,7 @@ QByteArray buildFixture(Fixture fixture) {
         putDouble(fixture.badCoordinate && i == 0 ? 100.0 : node.lat);
         putDouble(node.lon);
         putTags(node.tags, fixture.oddString && i == 0);
+        putTimestamp();
     }
     put64(static_cast<quint64>(fixture.ways.size()));
     for (const auto& way : fixture.ways) {
@@ -141,6 +157,7 @@ QByteArray buildFixture(Fixture fixture) {
             put64(static_cast<quint64>(fixture.badReference ? 999999 : ref));
         }
         putTags(way.tags, false);
+        putTimestamp();
     }
     put64(static_cast<quint64>(fixture.relations.size()));
     for (const auto& relation : fixture.relations) {
@@ -152,6 +169,7 @@ QByteArray buildFixture(Fixture fixture) {
             putString(member.role);
         }
         putTags(relation.tags, false);
+        putTimestamp();
     }
     out.append(fixture.trailing);
     return out;
@@ -229,6 +247,9 @@ private slots:
     void reportsMonotonicProgress();
     void honoursCancellation();
     void validatesHeader();
+    void versionsYieldSameNetwork_data();
+    void versionsYieldSameNetwork();
+    void rejectsTruncatedV2Timestamp();
     void rejectsMalformedFiles_data();
     void rejectsMalformedFiles();
     void installsAndListsCache();
@@ -394,6 +415,84 @@ void OsmxTests::validatesHeader() {
     QCOMPARE(OsmxParser::validateHeader(badPath).code, OsmxErrorCode::BadMagic);
 }
 
+void OsmxTests::versionsYieldSameNetwork_data() {
+    QTest::addColumn<quint32>("version");
+    QTest::addColumn<bool>("nullStrings");
+    QTest::newRow("v1-null-strings") << 1u << true;
+    QTest::newRow("v2") << 2u << false;
+    QTest::newRow("v2-null-strings") << 2u << true;
+}
+
+// osm_workbench writes v2 (a timestamp per element) and null QStrings for
+// relation members without a role. Both must load exactly like plain v1.
+void OsmxTests::versionsYieldSameNetwork() {
+    QFETCH(quint32, version);
+    QFETCH(bool, nullStrings);
+    QTemporaryDir directory(QDir::currentPath() + QStringLiteral("/p1-osmx-test-XXXXXX"));
+    QVERIFY(directory.isValid());
+    const OsmxParseResult plain =
+        parseFile(writeFixture(buildFixture(syntheticFixture()), directory, QStringLiteral("v1.osmx")));
+    QVERIFY2(plain.ok(), qPrintable(plain.error.toString()));
+
+    Fixture fixture = syntheticFixture();
+    fixture.version = version;
+    fixture.nullStrings = nullStrings;
+    fixture.nullSourcePath = nullStrings;
+    const QString path = writeFixture(buildFixture(fixture), directory, QStringLiteral("other.osmx"));
+    const OsmxError header = OsmxParser::validateHeader(path);
+    QVERIFY2(header.isOk(), qPrintable(header.toString()));
+    const OsmxParseResult result = parseFile(path);
+    QVERIFY2(result.ok(), qPrintable(result.error.toString()));
+
+    const auto& a = *plain.dataset;
+    const auto& b = *result.dataset;
+    QCOMPARE(b.info().formatVersion, version);
+    QCOMPARE(b.nodeCount(), a.nodeCount());
+    QCOMPARE(b.wayCount(), a.wayCount());
+    QCOMPARE(b.relationCount(), a.relationCount());
+    QCOMPARE(b.info().directedEdgeCount, a.info().directedEdgeCount);
+    QCOMPARE(b.info().routableWayCount, a.info().routableWayCount);
+    QCOMPARE(b.info().nodeTagCount, a.info().nodeTagCount);
+    QCOMPARE(b.info().wayTagCount, a.info().wayTagCount);
+    QCOMPARE(b.info().relationTagCount, a.info().relationTagCount);
+    for (quint32 i = 0; i < a.nodeCount(); ++i) {
+        QCOMPARE(b.nodeAt(i).id, a.nodeAt(i).id);
+        QCOMPARE(b.nodeAt(i).lat, a.nodeAt(i).lat);
+        QCOMPARE(b.nodeAt(i).lon, a.nodeAt(i).lon);
+    }
+    for (quint32 i = 0; i < a.wayCount(); ++i) {
+        QCOMPARE(b.wayAt(i).id, a.wayAt(i).id);
+        QCOMPARE(b.wayAt(i).refCount, a.wayAt(i).refCount);
+        QCOMPARE(b.stringAt(b.wayAt(i).attributes.name), a.stringAt(a.wayAt(i).attributes.name));
+    }
+    const auto members = b.relationMembers(0);
+    QCOMPARE(b.stringAt(members[0].role), QStringLiteral("outer"));
+    QVERIFY(b.stringAt(members[2].role).isEmpty());
+
+    // The cache stores the source bytes, so a v2 dataset must reopen as v2.
+    const QString root = directory.filePath(QStringLiteral("cache"));
+    const OsmxInstallResult installed = OsmxCache::install(b, path, root, {});
+    QVERIFY2(installed.ok, qPrintable(installed.error));
+    const OsmxCacheListing listing = OsmxCache::list(root);
+    QCOMPARE(listing.entries.size(), qsizetype(1));
+    QCOMPARE(listing.entries.first().formatVersion, version);
+    const OsmxParseResult reopened = parseFile(OsmxCache::dataPath(root, QStringLiteral("synthetic-dataset")));
+    QVERIFY2(reopened.ok(), qPrintable(reopened.error.toString()));
+    QCOMPARE(reopened.sha256, result.sha256);
+}
+
+void OsmxTests::rejectsTruncatedV2Timestamp() {
+    QTemporaryDir directory(QDir::currentPath() + QStringLiteral("/p1-osmx-test-XXXXXX"));
+    QVERIFY(directory.isValid());
+    Fixture fixture = syntheticFixture();
+    fixture.version = 2;
+    QByteArray bytes = buildFixture(fixture);
+    bytes.chop(1);
+    const OsmxParseResult result = parseFile(writeFixture(bytes, directory, QStringLiteral("cut.osmx")));
+    QVERIFY(!result.ok());
+    QCOMPARE(result.error.code, OsmxErrorCode::Truncated);
+}
+
 void OsmxTests::rejectsMalformedFiles_data() {
     QTest::addColumn<int>("variant");
     QTest::newRow("bad-magic") << 0;
@@ -421,7 +520,7 @@ void OsmxTests::rejectsMalformedFiles() {
         expected = OsmxErrorCode::BadMagic;
         break;
     case 1:
-        fixture.version = 2;
+        fixture.version = kOsmxVersion + 1;
         expected = OsmxErrorCode::UnsupportedVersion;
         break;
     case 2:

@@ -1,0 +1,3 @@
+load 153.6 ms, build 92.1 ms, nodes 155223 edges 273172 car 171499
+fast: n 158 same 12 dijkstra-mismatch 0 | shortest ms med 1.213 p95 4.682 | fastest ms med 3.315 p95 10.052 | time saved % med 8.6 p95 24.6 | extra dist % med 4.0 p95 16.8
+alternatives (local C++ sketch, 3 wanted): total ms med 14.4 p95 65.1 | returned 0 routes:1 1 routes:1 2 routes:3 3 routes:55

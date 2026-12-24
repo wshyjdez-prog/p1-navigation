@@ -82,7 +82,7 @@ ImportResult OsmxImportAdapter::parse(const QString& path, const ImportProgressC
 
     result.ok = true;
     result.formatVersion = info.formatVersion;
-    result.sourceName = QStringLiteral("OSMX v1");
+    result.sourceName = QStringLiteral("OSMX v%1").arg(info.formatVersion);
     result.datasetId = info.datasetId;
     result.cachePath = installed.datasetDirectory;
     result.sourceSha256 = parsed.sha256;

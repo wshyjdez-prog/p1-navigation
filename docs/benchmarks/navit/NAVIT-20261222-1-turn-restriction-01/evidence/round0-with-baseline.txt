@@ -1,0 +1,72 @@
+### WH base
+build rss delta 66.7 MiB
+build ms med 64.994 p95 75.585 n 5
+bans 0 relations 0 blocked nodes 0
+  route ms med 1.455 p95 5.556 n 168
+  sum km 1889.316 violating 0 through gate 0 (noted 0) with U-turn 0 revisiting a node 0
+driving ok 158 unreachable 2 snapfail 40 edges 171499
+  route ms med 1.150 p95 3.969 n 160
+  sum km 1858.021 violating 0 through gate 0 (noted 0) with U-turn 0 revisiting a node 0
+### WH B1
+build rss delta 66.6 MiB
+build ms med 71.049 p95 79.571 n 5
+bans 20 relations 19 blocked nodes 174
+  route ms med 1.492 p95 5.936 n 168
+  sum km 1889.316 violating 0 through gate 12 (noted 0) with U-turn 0 revisiting a node 0
+driving ok 158 unreachable 2 snapfail 40 edges 171499
+  route ms med 1.535 p95 6.749 n 160
+  sum km 1858.794 violating 0 through gate 0 (noted 0) with U-turn 0 revisiting a node 0
+### WH B1N
+build rss delta 66.6 MiB
+build ms med 71.300 p95 73.685 n 5
+bans 20 relations 19 blocked nodes 174
+  route ms med 1.501 p95 6.165 n 168
+  sum km 1889.316 violating 0 through gate 12 (noted 0) with U-turn 0 revisiting a node 0
+driving ok 158 unreachable 2 snapfail 40 edges 171499
+  route ms med 1.525 p95 7.420 n 160
+  sum km 1858.794 violating 0 through gate 0 (noted 0) with U-turn 0 revisiting a node 0
+### WH B2
+build rss delta 75.5 MiB
+build ms med 74.332 p95 79.084 n 5
+bans 20 relations 19 blocked nodes 174
+  route ms med 1.527 p95 5.642 n 168
+  sum km 1889.316 violating 0 through gate 12 (noted 0) with U-turn 0 revisiting a node 0
+driving ok 158 unreachable 2 snapfail 40 edges 171499
+  route ms med 1.237 p95 4.657 n 160
+  sum km 1858.794 violating 0 through gate 0 (noted 0) with U-turn 0 revisiting a node 0
+### SG base
+build rss delta 78.2 MiB
+build ms med 114.040 p95 121.451 n 5
+bans 0 relations 0 blocked nodes 0
+  route ms med 2.086 p95 23.662 n 199
+  sum km 996.687 violating 0 through gate 0 (noted 0) with U-turn 0 revisiting a node 0
+driving ok 165 unreachable 29 snapfail 6 edges 137764
+  route ms med 1.220 p95 11.223 n 194
+  sum km 1047.757 violating 0 through gate 0 (noted 0) with U-turn 0 revisiting a node 0
+### SG B1
+build rss delta 76.8 MiB
+build ms med 139.341 p95 144.719 n 5
+bans 16835 relations 16818 blocked nodes 481
+  route ms med 2.120 p95 23.820 n 199
+  sum km 996.687 violating 14 through gate 9 (noted 0) with U-turn 0 revisiting a node 0
+driving ok 165 unreachable 29 snapfail 6 edges 137764
+  route ms med 1.871 p95 45.652 n 194
+  sum km 1050.578 violating 0 through gate 1 (noted 1) with U-turn 4 revisiting a node 5
+### SG B1N
+build rss delta 76.5 MiB
+build ms med 138.621 p95 147.886 n 5
+bans 16835 relations 16818 blocked nodes 481
+  route ms med 1.997 p95 21.881 n 199
+  sum km 996.687 violating 14 through gate 9 (noted 0) with U-turn 0 revisiting a node 0
+driving ok 165 unreachable 29 snapfail 6 edges 137764
+  route ms med 1.746 p95 69.719 n 194
+  sum km 1052.345 violating 0 through gate 1 (noted 1) with U-turn 1 revisiting a node 3
+### SG B2
+build rss delta 86.3 MiB
+build ms med 140.422 p95 152.725 n 5
+bans 16835 relations 16818 blocked nodes 481
+  route ms med 2.041 p95 21.696 n 199
+  sum km 996.687 violating 14 through gate 9 (noted 0) with U-turn 0 revisiting a node 0
+driving ok 165 unreachable 29 snapfail 6 edges 137764
+  route ms med 1.433 p95 24.089 n 194
+  sum km 1050.578 violating 0 through gate 1 (noted 1) with U-turn 4 revisiting a node 5

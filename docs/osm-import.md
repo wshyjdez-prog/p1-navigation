@@ -1,5 +1,16 @@
 # 标准 OSM 导入（组员 1 授权跨模块装配）
 
+## 2026-12-22：保存转向限制与节点通行标签
+
+缓存 schema 仍为 2，新增两张表：
+
+- `railways(id=路 ID, name, tags, coords)`（2026-12-23 新增）：带 `railway=rail/narrow_gauge/subway/light_rail/tram/monorail/funicular` 的线，只用于地图显示，不进入 `roads`，不参与路网。坐标不完整的不保存。早于此版本的缓存没有这张表，读取时按“没有铁路”处理，重新导入后才有。读取接口为 `visitMapRails()`。
+- `building_heights(area_id, height, base, part)`（2026-12-23 新增）：建筑的 `height`、`building:levels`（每层按 3.2 米）、`min_height`、`building:min_level`，单位米，0 表示没有标注；`part` 表示 `building:part`。只供 3D 视图使用，没有这张表的旧缓存仍可读取。
+- `turn_restrictions(id=关系 ID, from_way, via_node, to_way, via_lat, via_lon, tags)`：只保存 `type=restriction` 且恰有一条 from 路、一个 via 节点、一条 to 路的关系。经由道路、成员不完整或 via 节点缺失的不保存，数量写入导入日志。
+- `node_access(id, lat, lon, tags)`：带 `access`/`vehicle`/`motor_vehicle`/`motorcar` 任一标签的节点。
+
+`ImportedDataset::roads()` 签名不变，返回的 `OsmxDataset` 现在带有区域内的关系与节点标签，与 `.osmx` 走同一入口。规则解释在 `src/app/TurnRestrictions.cpp`。没有这两张表的旧缓存仍可打开，只是没有转向限制，**重新导入后生效**。
+
 ## 2026-11-11：改为 libosmium 要素导入（POI / 道路 / 面）
 
 决策 `DEC-20261111-1-osm-feature-import-01`，1 号授权的跨模块修改（主责 2 号）。**本节取代下文 2026-11-01 的“原始 OSM 镜像”缓存设计**；下文保留作历史追溯。OSMX 入口（`src/data/osmx/`）不变。

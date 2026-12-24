@@ -1,0 +1,8 @@
+load 158.3 ms, build 88.2 ms, nodes 155223 edges 273172 car 171499
+expanded graph built in 31.6 ms
+[driving, X with same junction rules] graph n=369847 m=566088 queries 160 local ok 158
+  LOCAL       query med 1.552 p95 7.761 ms
+  X-A*        query med 2.753 p95 12.647 ms | prep 67.4 ms mem 81.3 MiB | expanded med 18052 | reach-diff 0 local-relaxed 0 longer 0 shorter 0 maxrel 0.00e+00 bad 0 err 0 | banned-turn 0 gate 0 uturn 0
+  A2-A*       query med 3.151 p95 16.498 ms | prep 71.3 ms mem 70.6 MiB | expanded med 18052 | reach-diff 0 local-relaxed 0 longer 0 shorter 0 maxrel 0.00e+00 bad 0 err 0 | banned-turn 0 gate 0 uturn 0
+  A2-BiA*     query med 2.865 p95 15.272 ms | prep 67.7 ms mem 70.6 MiB | expanded med 14162 | reach-diff 0 local-relaxed 0 longer 0 shorter 0 maxrel 0.00e+00 bad 0 err 0 | banned-turn 0 gate 0 uturn 0
+  X-BiA*      query med 2.721 p95 10.873 ms | prep 545.1 ms mem 121.4 MiB | expanded med 11614 | reach-diff 0 local-relaxed 0 longer 0 shorter 0 maxrel 7.97e-16 bad 0 err 0 | banned-turn 0 gate 0 uturn 0

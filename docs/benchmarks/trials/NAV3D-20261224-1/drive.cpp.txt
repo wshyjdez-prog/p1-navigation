@@ -1,0 +1,43 @@
+// p1 real window: plan, start simulated navigation, 3D follow. args: cache lon lat lon2 lat2 seconds speedIndex out
+#include "app/MainWindow.h"
+#include "app/NavigationWorkflow.h"
+#include "contracts/ImportedDataset.h"
+#include "ui/common/Theme.h"
+#include <QtTest>
+#include <QAction>
+#include <QComboBox>
+#include <QOpenGLWidget>
+#include <QPushButton>
+#include <malloc.h>
+#include <unistd.h>
+using namespace p1;
+static long mem(){QFile f("/proc/self/status");if(f.open(QIODevice::ReadOnly))for(const auto& l:f.readAll().split('\n'))if(l.startsWith("VmRSS"))return l.simplified().split(' ')[1].toLong()/1024;return 0;}
+static double pct(QVector<double> v,double q){if(v.isEmpty())return -1;std::sort(v.begin(),v.end());return v[int(q*(v.size()-1))];}
+int main(int argc,char** argv){
+    QApplication app(argc,argv);QCoreApplication::setOrganizationName("P1Trial");QCoreApplication::setApplicationName("nav3d");const auto a=app.arguments();if(a.size()<9)return 2;
+    ui::Theme theme;theme.apply(app);theme.setDark(!qEnvironmentVariableIsEmpty("DARK"));QTemporaryDir dir;app::MainWindow window(theme,nullptr,dir.path());window.resize(1280,800);window.show();window.setCurrentPage("map");
+    auto* canvas=window.findChild<QWidget*>("mapRenderCanvas");auto* page=window.findChild<QWidget*>("mapPage");auto* flow=window.findChild<app::NavigationWorkflow*>();
+    auto wait=[&](auto&& ok,int ms){QElapsedTimer t;t.start();while(!ok()&&t.elapsed()<ms)QTest::qWait(30);return ok();};
+    flow->load(data::ImportedDataset(a[1]).summary(),a[3].toDouble(),a[2].toDouble(),3);
+    if(!wait([&]{return flow->state().network&&!flow->busy();},30000)){printf("load failed %s\n",qPrintable(flow->status()));return 3;}
+    const QPointF from(a[2].toDouble(),a[3].toDouble()),to(a[4].toDouble(),a[5].toDouble());flow->setEndpoint(true,from);flow->setEndpoint(false,to);flow->plan(from,to);wait([&]{return !flow->busy()&&flow->state().route.size()>1;},30000);
+    printf("route %d points, %s\n",int(flow->state().route.size()),qPrintable(flow->status()));
+    QMetaObject::invokeMethod(page,"showRoute");QTest::qWait(800);const long before=mem();
+    window.findChild<QComboBox*>("navigationSpeed")->setCurrentIndex(a[7].toInt());
+    if(qEnvironmentVariableIsEmpty("FLAT"))window.findChild<QAction*>("map3dView")->trigger();window.findChild<QPushButton*>("navigationStart")->click();
+    auto* gl=qobject_cast<QOpenGLWidget*>(window.findChild<QWidget*>("mapGlLayer"));
+    QVector<double> gaps,ground,paint,overlay,vx,vy,turn,shift;QElapsedTimer run,frame;run.start();frame.start();double lastBearing=-1;QPointF last;int shots=0;double late=0;
+    auto P=[&](const char* n){return canvas->property(n).toDouble();};
+    if(gl)QObject::connect(gl,&QOpenGLWidget::frameSwapped,&app,[&]{
+        const double g=frame.nsecsElapsed()/1e6;frame.restart();if(run.elapsed()<4000)return;
+        gaps<<g;ground<<P("groundPaintMs");paint<<P("gpuPaintMs");if(g>100){++late;printf("  %.1fs gap %.0f ms ground %.0f paint %.0f\n",run.elapsed()/1e3,g,P("groundPaintMs"),P("gpuPaintMs"));}
+        const double b=P("mapBearing");if(lastBearing>=0)turn<<std::abs(std::remainder(b-lastBearing,360.));lastBearing=b;
+        const QPointF c(P("centerLongitude"),P("centerLatitude"));if(!last.isNull()){const double m=std::hypot((c.x()-last.x())*std::cos(c.y()*M_PI/180),c.y()-last.y())*111320;shift<<m;}last=c;});
+    const int total=a[6].toInt()*1000;
+    while(run.elapsed()<total){QTest::qWait(200);if(run.elapsed()>(shots+1)*total/3-500&&shots<3){++shots;if(gl&&gl->isVisible())gl->grabFramebuffer().save(QString("%1-%2.png").arg(a[8]).arg(shots));
+        system(QString("grep -E \"Rss\|Anon\" /proc/%1/smaps_rollup | tr \"\\n\" \" \"; echo").arg(getpid()).toUtf8());printf("%.1fs phase %s follow %d zoom %d tiles %d buildings %d labels %d width %.0f bearing %.0f handle %.0f,%.0f mem %ld\n",run.elapsed()/1e3,qPrintable(canvas->property("navigationPhase").toString()),canvas->property("navigationFollowing").toBool(),canvas->property("tileZoom").toInt(),canvas->property("tilesComplete").toBool(),canvas->property("buildingCount").toInt(),canvas->property("sceneLabelCount").toInt(),P("viewWidthMetres"),P("mapBearing"),P("dragHandleX"),P("dragHandleY"),mem());frame.restart();}}
+    printf("frames %d gap p50 %.1f p95 %.1f max %.1f | ground p50 %.1f p95 %.1f | paint p50 %.1f p95 %.1f | turn/frame max %.2f | shift/frame p50 %.2f p95 %.2f max %.2f | >100ms %.0f | mem %ld -> %ld\n",
+        int(gaps.size()),pct(gaps,.5),pct(gaps,.95),pct(gaps,1),pct(ground,.5),pct(ground,.95),pct(paint,.5),pct(paint,.95),pct(turn,1),pct(shift,.5),pct(shift,.95),pct(shift,1),late,before,mem());
+    malloc_trim(0);printf("after trim %ld\n",mem());
+    window.grab().save(a[8]+"-window.png");return 0;
+}

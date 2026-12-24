@@ -1,9 +1,12 @@
 #include "AreaLabels.h"
 #include "data/import/Sqlite.h"
+#include <QDataStream>
 #include <QFontMetricsF>
 #include <QHash>
 #include <QLineF>
 #include <QPainterPath>
+#include <QTransform>
+#include <array>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -46,6 +49,67 @@ QFont labelFont(data::MapAreaKind kind,bool road=false) {
     font.setItalic(!road&&kind==data::MapAreaKind::Water);font.setStyleStrategy(QFont::PreferAntialias);
     return font;
 }
+std::array<QPointF,4> corners(const QRectF& box,double angle) {
+    const double a=angle*std::acos(-1.)/180,c=std::cos(a),s=std::sin(a),w=box.width()/2,h=box.height()/2;const auto o=box.center();
+    auto at=[&](double x,double y){return o+QPointF(x*c-y*s,x*s+y*c);};
+    return {at(-w,-h),at(w,-h),at(w,h),at(-w,h)};
+}
+QRectF rotatedBounds(const QRectF& box,double angle) {
+    if(angle==0)return box;
+    const auto p=corners(box,angle);double l=p[0].x(),r=l,t=p[0].y(),b=t;
+    for(auto q:p){l=std::min(l,q.x());r=std::max(r,q.x());t=std::min(t,q.y());b=std::max(b,q.y());}
+    return {QPointF(l,t),QPointF(r,b)};
+}
+}
+
+QRectF PlacedAreaLabel::bounds()const{return rotatedBounds(box,angleDeg);}
+
+// Separating axes of two rectangles.
+bool labelBoxesOverlap(const QRectF& a,double angleA,const QRectF& b,double angleB) {
+    if(angleA==0&&angleB==0)return a.intersects(b);
+    if(!rotatedBounds(a,angleA).intersects(rotatedBounds(b,angleB)))return false;
+    const auto p=corners(a,angleA),q=corners(b,angleB);
+    for(const auto* shape:{&p,&q})for(int i=0;i<2;++i){
+        const auto axis=(*shape)[i+1]-(*shape)[i];double p0=1e300,p1=-1e300,q0=1e300,q1=-1e300;
+        for(int k=0;k<4;++k){const double u=QPointF::dotProduct(p[k],axis),v=QPointF::dotProduct(q[k],axis);p0=std::min(p0,u);p1=std::max(p1,u);q0=std::min(q0,v);q1=std::max(q1,v);}
+        if(p1<=q0||q1<=p0)return false;
+    }
+    return true;
+}
+
+QVector<QPointF> findRoadPath(data::detail::Db& db,const AreaLabel& label) {
+    data::detail::Statement s(db,"SELECT r.geometry FROM bounds b JOIN roads r ON r.id=b.id "
+        "WHERE b.minx<=? AND b.maxx>=? AND b.miny<=? AND b.maxy>=? AND r.name=?");
+    s.real(1,label.anchor.x());s.real(2,label.anchor.x());s.real(3,label.anchor.y());s.real(4,label.anchor.y());s.text(5,label.name);
+    while(s.row()) {
+        const QByteArray bytes(static_cast<const char*>(sqlite3_column_blob(s.value,0)),sqlite3_column_bytes(s.value,0));
+        QDataStream stream(bytes);stream.setVersion(QDataStream::Qt_6_4);QVector<QPointF> points;stream>>points;
+        if(stream.status()!=QDataStream::Ok)throw std::runtime_error("金字塔几何缓存损坏");
+        for(int i=1;i<points.size();++i)if(segmentDistanceSquared(label.anchor,points[i-1],points[i])<.01)return points;
+    }
+    return {};
+}
+
+double roadLabelAngle(const QVector<QPointF>& path,QPointF anchor,const QString& name,double resolution) {
+    if(path.size()<2||!(resolution>0))return 0;
+    int segment=1;double best=std::numeric_limits<double>::infinity();
+    for(int i=1;i<path.size();++i){const double d=segmentDistanceSquared(anchor,path[i-1],path[i]);if(d<best){best=d;segment=i;}}
+    // Estimated text width: full-width characters 12 px, others 7 px.
+    double width=0;for(QChar c:name)width+=c.unicode()>=0x2E80?12:7;
+    const double half=std::min<double>(width,kAreaLabelMaxTextWidth)/2*resolution;
+    QVector<QPointF> covered{anchor};
+    auto walk=[&](int from,int step){double left=half;QPointF at=anchor;
+        for(int i=from;i>=0&&i<path.size();i+=step){const QLineF part(at,path[i]);
+            if(part.length()>=left){at=part.pointAt(left/part.length());covered.append(at);return at;}
+            left-=part.length();at=path[i];covered.append(at);}
+        return at;};
+    const QPointF a=walk(segment-1,-1),b=walk(segment,1);
+    if(QLineF(a,b).length()<=0)return 0;
+    constexpr double bend=6; // pixels off the straight text line
+    for(auto p:covered)if(std::sqrt(segmentDistanceSquared(p,a,b))>bend*resolution)return 0;
+    double angle=std::atan2(-(b.y()-a.y()),b.x()-a.x())*180/std::acos(-1.); // screen y points down
+    if(angle>90)angle-=180;else if(angle<=-90)angle+=180;
+    return angle;
 }
 
 std::pair<QPointF,double> poleOfInaccessibility(const QVector<QPointF>& outer,const QVector<QVector<QPointF>>& holes,int maxCells) {
@@ -131,6 +195,11 @@ QVector<AreaLabel> queryAreaLabels(data::detail::Db& db,QRectF r,int z) {
     return out;
 }
 
+QSizeF areaLabelSize(const AreaLabel& label,QString* text) {
+    const QFontMetricsF fm(labelFont(label.kind,label.road));*text=fm.elidedText(label.name,Qt::ElideRight,kAreaLabelMaxTextWidth);
+    return {fm.horizontalAdvance(*text)+2*kAreaLabelPadding,fm.height()+2*kAreaLabelPadding};
+}
+
 qreal areaLabelQueryMarginPixels() {
     // A label reaching into the raster depends on candidates that overlap it
     // (one more label width out) or share its name within the merge radius.
@@ -144,7 +213,7 @@ QVector<PlacedAreaLabel> placeAreaLabels(QVector<AreaLabelCandidate> candidates)
         if(a.label.clearance!=b.label.clearance)return a.label.clearance>b.label.clearance;
         if(kindRank(a.label.kind)!=kindRank(b.label.kind))return kindRank(a.label.kind)<kindRank(b.label.kind);
         return a.label.id<b.label.id;});
-    constexpr double cell=64;QHash<quint64,QVector<QRectF>> grid;QVector<PlacedAreaLabel> placed;
+    constexpr double cell=64;QHash<quint64,QVector<QPair<QRectF,double>>> grid;QVector<PlacedAreaLabel> placed;
     auto cells=[&](const QRectF& r,const std::function<bool(quint64)>& visit){
         for(qint64 x=qint64(std::floor(r.left()/cell));x<=qint64(std::floor(r.right()/cell));++x)
             for(qint64 y=qint64(std::floor(r.top()/cell));y<=qint64(std::floor(r.bottom()/cell));++y)
@@ -162,9 +231,10 @@ QVector<PlacedAreaLabel> placeAreaLabels(QVector<AreaLabelCandidate> candidates)
         if(text.isEmpty())continue;
         const qreal w=fm.horizontalAdvance(text)+2*kAreaLabelPadding,h=fm.height()+2*kAreaLabelPadding;
         const QRectF box(c.pixel.x()-w/2,c.pixel.y()-h/2,w,h);
-        const bool free=!duplicate&&cells(box,[&](quint64 k){for(const auto& other:grid.value(k))if(other.intersects(box))return false;return true;});
-        if(free)placed.append({box,text,c.label.kind,c.label.id,c.label.road});
-        cells(box,[&](quint64 k){grid[k].append(box);return true;});
+        const QRectF bounds=rotatedBounds(box,c.angleDeg);
+        const bool free=!duplicate&&cells(bounds,[&](quint64 k){for(const auto& other:grid.value(k))if(labelBoxesOverlap(other.first,other.second,box,c.angleDeg))return false;return true;});
+        if(free)placed.append({box,text,c.label.kind,c.label.id,c.label.road,c.angleDeg});
+        cells(bounds,[&](quint64 k){grid[k].append({box,c.angleDeg});return true;});
     }
     return placed;
 }
@@ -174,6 +244,7 @@ void paintAreaLabels(QPainter& painter,const QVector<PlacedAreaLabel>& labels,co
     for(const auto& l:labels) {
         const auto font=labelFont(l.kind,l.road);const QFontMetricsF fm(font);QPainterPath path;
         path.addText(QPointF(l.box.left()+kAreaLabelPadding,l.box.top()+kAreaLabelPadding+fm.ascent()),font,l.text);
+        if(l.angleDeg!=0){const auto o=l.box.center();path=QTransform().translate(o.x(),o.y()).rotate(l.angleDeg).translate(-o.x(),-o.y()).map(path);}
         painter.setBrush(Qt::NoBrush);painter.setPen(QPen(colors.labelHalo,3,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));painter.drawPath(path);
         painter.setPen(Qt::NoPen);painter.setBrush(!l.road&&l.kind==data::MapAreaKind::Water?colors.waterLabel:colors.label);painter.drawPath(path);
     }

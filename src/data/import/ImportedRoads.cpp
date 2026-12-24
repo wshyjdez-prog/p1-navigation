@@ -143,6 +143,40 @@ std::shared_ptr<const OsmxDataset> ImportedDataset::load(const QVector<RoadLayer
     // OSMX requires ascending way ids; layers are each ordered but interleave.
     std::sort(d.ways.begin(), d.ways.end(), [](const OsmxWay& a, const OsmxWay& b) { return a.id < b.id; });
     if(d.ways.isEmpty() && !allowEmpty) throw std::runtime_error("区域内没有道路，请调整中心或半径");
+    // Driving rules around the loaded nodes: access tags on nodes and via-node
+    // turn restrictions. Caches written before 2026-12-22 lack both tables;
+    // they stay usable and simply carry no such rules until re-imported.
+    if(!d.nodes.isEmpty() && detail::hasTable(db,"turn_restrictions") && detail::hasTable(db,"node_access")) {
+        double minLat=90,maxLat=-90,minLon=180,maxLon=-180;
+        for(const auto& n:d.nodes) { minLat=std::min(minLat,n.lat);maxLat=std::max(maxLat,n.lat);
+            minLon=std::min(minLon,n.lon);maxLon=std::max(maxLon,n.lon); }
+        auto box=[&](detail::Statement& s) { s.real(1,minLat);s.real(2,maxLat);s.real(3,minLon);s.real(4,maxLon); };
+        detail::Statement access(db,"SELECT id,tags FROM node_access WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?");
+        box(access);
+        while(access.row()) { check();
+            const auto it=nodes.constFind(access.integer(0)); if(it==nodes.cend()) continue;
+            auto& node=d.nodes[int(*it)]; node.tagFirst=quint32(d.nodeTags.size());
+            for(const auto& t:detail::decodeTags(access.text(1))) d.nodeTags.append({intern(t.first),intern(t.second)});
+            node.tagCount=quint32(d.nodeTags.size())-node.tagFirst;
+        }
+        detail::Statement turns(db,"SELECT id,from_way,via_node,to_way,tags FROM turn_restrictions "
+            "WHERE via_lat BETWEEN ? AND ? AND via_lon BETWEEN ? AND ? ORDER BY id");
+        box(turns);
+        const auto from=intern("from"),via=intern("via"),to=intern("to");
+        while(turns.row()) { check();
+            if(!nodes.contains(turns.integer(2))||!loaded.contains(turns.integer(1))||!loaded.contains(turns.integer(3))) continue;
+            OsmxRelation r; r.id=turns.integer(0); r.memberFirst=quint32(d.members.size()); r.memberCount=3;
+            d.members.append({OsmxMemberType::Way,turns.integer(1),from});
+            d.members.append({OsmxMemberType::Node,turns.integer(2),via});
+            d.members.append({OsmxMemberType::Way,turns.integer(3),to});
+            r.tagFirst=quint32(d.relationTags.size());
+            for(const auto& t:detail::decodeTags(turns.text(4))) d.relationTags.append({intern(t.first),intern(t.second)});
+            r.tagCount=quint32(d.relationTags.size())-r.tagFirst;
+            d.relations.append(r);
+        }
+        d.info.nodeTagCount=quint64(d.nodeTags.size()); d.info.relationTagCount=quint64(d.relationTags.size());
+        d.info.relationMemberCount=quint64(d.members.size());
+    }
     d.info.wayTagCount=quint64(d.wayTags.size());
     d.info.wayNodeReferenceCount=quint64(d.wayNodes.size());
     OsmxError error; auto result=OsmxDataset::create(std::move(d), &error);

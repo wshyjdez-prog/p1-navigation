@@ -1,10 +1,13 @@
 #include "ui/map/TilePyramid.h"
 #include "ui/map/AreaLabels.h"
+#include "ui/map/RoadStyle.h"
+#include "ui/map/RouteSplit.h"
 #include "ui/map/MapFrame.h"
 #include "pal/linux/renderer/RoadPainter.h"
 #include "ui/common/Theme.h"
 #include "data/import/OsmImportParser.h"
 #include "contracts/ImportedDataset.h"
+#include <array>
 #include <QtTest>
 #include <QTemporaryDir>
 #include <QDirIterator>
@@ -101,6 +104,142 @@ private slots:
    QCOMPARE(after.pixelColor(60,82),before.pixelColor(60,82));
    QCOMPARE(after.pixelColor(10,10),colors.land);
   }
+ }
+ void roadClassesAreDistinct(){
+  // Every level: a higher class is never narrower, and widths follow the
+  // ground scale once a road is wider than its schematic minimum.
+  const double lat=30.6*std::acos(-1.)/180;auto resolution=[&](int z){return 40075016.68557849/(256*std::ldexp(1.,z))*std::cos(lat);};
+  for(int z=5;z<=18;++z)for(int c=1;c<ui::kRoadClasses;++c)QVERIFY(ui::roadWidthPixels(c-1,z,resolution(z))>=ui::roadWidthPixels(c,z,resolution(z)));
+  QVERIFY(ui::roadWidthPixels(0,13,resolution(13))>2*ui::roadWidthPixels(4,13,resolution(13)));
+  QVERIFY(std::abs(ui::roadWidthPixels(2,18,resolution(18))*resolution(18)-12)<1e-9);
+  const int first[]={0,5,8,10,11,12,15,16};for(int c=0;c<=ui::kPathClass;++c)QCOMPARE(ui::roadClassIndex(first[c]),c);
+  // Street levels: one colour for every street, so the width alone must tell
+  // the larger classes apart. A slip road is narrower than its main road.
+  for(bool dark:{false,true}){const auto colors=ui::mapColors(dark);
+   for(int c=0;c<ui::kRoadClasses;++c){
+    QCOMPARE(ui::roadFill(colors,c,14),colors.roadClass[c]);QCOMPARE(ui::roadEdge(colors,c,14),colors.roadClassEdge[c]);
+    for(int z=16;z<=18;++z){QCOMPARE(ui::roadFill(colors,c,z),colors.roadStreet);QCOMPARE(ui::roadEdge(colors,c,z),colors.roadStreetEdge);}}
+   QVERIFY(ui::roadFill(colors,0,15)!=colors.roadClass[0]&&ui::roadFill(colors,0,15)!=colors.roadStreet);
+   QCOMPARE(ui::roadFill(colors,ui::kPathClass,17),colors.roadPath);QCOMPARE(ui::roadEdge(colors,ui::kPathClass,17).alpha(),0);}
+  for(int z=16;z<=18;++z)for(int c=2;c<=ui::kPathClass;++c)QVERIFY(ui::roadWidthPixels(c-1,z,resolution(z))>=1.14*ui::roadWidthPixels(c,z,resolution(z)));
+  for(int z=8;z<=18;++z)QVERIFY(ui::roadWidthPixels(0,z,resolution(z),true)<.7*ui::roadWidthPixels(0,z,resolution(z)));
+  // CIE Lab distance: every pair of classes is told apart at a glance, and the
+  // route stands out from every road it can lie on.
+  auto lab=[](const QColor& color){auto linear=[](double v){return v<=.04045?v/12.92:std::pow((v+.055)/1.055,2.4);};
+   const double r=linear(color.redF()),g=linear(color.greenF()),b=linear(color.blueF());auto f=[](double v){return v>.008856?std::cbrt(v):7.787*v+16./116;};
+   const double x=f((.4124*r+.3576*g+.1805*b)/.95047),y=f(.2126*r+.7152*g+.0722*b),z=f((.0193*r+.1192*g+.9505*b)/1.08883);
+   return std::array<double,3>{116*y-16,500*(x-y),200*(y-z)};};
+  auto distance=[&](const QColor& a,const QColor& b){const auto p=lab(a),q=lab(b);return std::hypot(p[0]-q[0],p[1]-q[1],p[2]-q[2]);};
+  for(bool dark:{false,true}){const auto colors=ui::mapColors(dark);
+   for(int c=0;c<ui::kRoadClasses;++c){
+    for(int other=0;other<c;++other)QVERIFY2(distance(colors.roadClass[c],colors.roadClass[other])>=6.5,qPrintable(QString("%1 %2 %3").arg(dark).arg(c).arg(other)));
+    QVERIFY(distance(colors.roadClass[c],colors.roadClassEdge[c])>=7);
+    QVERIFY(distance(colors.roadStreet,colors.route)>=35);QVERIFY(distance(colors.roadStreet,colors.matched)>=35);QVERIFY(distance(colors.roadStreet,colors.roadPath)>=8);
+    QVERIFY(distance(colors.roadClass[c],colors.route)>=35);QVERIFY(distance(colors.roadClass[c],colors.matched)>=35);}
+   QVERIFY(distance(colors.route,colors.matched)>=35);
+   for(int c=0;c<ui::kRoadClasses;++c)QVERIFY(colors.roadClass[c].hsvSaturation()<40);} // grey family
+ }
+ void railwayBandsAgreeEverywhere(){
+  const QRectF all(-1e5,-1e5,2e5,2e5);auto dark=[](const QPainterPath& p,QPointF at){for(const auto& line:p.toSubpathPolygons())for(int i=1;i<line.size();++i){
+    const QLineF s(line[i-1],line[i]);const double t=QPointF::dotProduct(at-s.p1(),s.p2()-s.p1())/std::max(1e-12,s.length()*s.length());
+    if(t>=0&&t<=1&&QLineF(s.pointAt(t),at).length()<1e-6)return true;}return false;};
+  // Half the line is banded, the bands alternate, and the drawing direction or
+  // a different split into ways changes nothing.
+  const QVector<QPointF> line{{3,0},{100,50},{203,20}},back{{203,20},{100,50},{3,0}};
+  const auto one=renderer::railBands(line,{},6,all),two=renderer::railBands(back,{},6,all);
+  auto split=renderer::railBands({{3,0},{51.5,25}},{},6,all);split.addPath(renderer::railBands({{51.5,25},{100,50},{203,20}},{},6,all));
+  // The neighbouring tile sees the same line 256 px further left.
+  QVector<QPointF> moved;for(auto p:line)moved.append(p-QPointF(256,0));const auto next=renderer::railBands(moved,{256,0},6,all);
+  int on=0,count=0;for(double x=3.31;x<203;x+=1.17){const QPointF at(x,x<=100?(x-3)*50/97:50-(x-100)*30/103);const bool d=dark(one,at);++count;on+=d;
+   QCOMPARE(dark(two,at),d);QCOMPARE(dark(split,at),d);QCOMPARE(dark(next,at-QPointF(256,0)),d);}
+  QVERIFY(on>count*.4&&on<count*.6);
+  // Parallel tracks line up; only the visible part is built.
+  const auto a=renderer::railBands({{0,0},{500,10}},{},8,all),b=renderer::railBands({{37,6.74},{500,16}},{},8,all);
+  for(double x=40.3;x<490;x+=3.1)QCOMPARE(dark(b,{x,6.74+(x-37)*9.26/463}),dark(a,{x,x/50}));
+  QVERIFY(renderer::railBands({{-1e7,5},{1e7,5}},{},6,QRectF(0,0,256,256)).elementCount()<120);
+  QVERIFY(renderer::railBands({{5,5},{5,5}},{},6,all).isEmpty());
+  // Every railway has its own symbol from the first level it appears on.
+  using Style=renderer::RailStroke::Style;for(int z=10;z<=18;++z){
+   QVERIFY(ui::railStyle(data::MapRailKind::Main,false,false,z).style==Style::Banded);QVERIFY(ui::railStyle(data::MapRailKind::Main,false,true,z).style==Style::Dashed);
+   QVERIFY(ui::railStyle(data::MapRailKind::Urban,false,false,z).width<ui::railStyle(data::MapRailKind::Main,false,false,z).width);}
+ }
+ void railwaysReachTheTiles(){
+  // OSM file -> import -> index -> tile. The elevated line crosses over the
+  // road, the ground line under it, the tunnel is dashed, disused is absent.
+  QTemporaryDir dir;QVERIFY(dir.isValid());const auto osmFile=dir.filePath("rail.osm");
+  {QFile f(osmFile);QVERIFY(f.open(QIODevice::WriteOnly));QByteArray nodes,ways;int id=0;
+   auto way=[&](double lat1,double lon1,double lat2,double lon2,const char* tags){for(auto [lat,lon]:{std::pair(lat1,lon1),std::pair(lat2,lon2)})
+     nodes+=QString("<node id='%1' lat='%2' lon='%3'/>").arg(++id).arg(lat,0,'f',7).arg(lon,0,'f',7).toUtf8();
+    ways+=QString("<way id='%1'><nd ref='%2'/><nd ref='%3'/>%4</way>").arg(100+id).arg(id-1).arg(id).arg(tags).toUtf8();};
+   way(30.590,114.305,30.600,114.305,"<tag k='highway' v='primary'/>");
+   way(30.598,114.300,30.598,114.310,"<tag k='railway' v='subway'/><tag k='bridge' v='yes'/>");
+   way(30.596,114.300,30.596,114.310,"<tag k='railway' v='rail'/><tag k='name' v='京广线'/>");
+   way(30.594,114.300,30.594,114.310,"<tag k='railway' v='subway'/><tag k='tunnel' v='yes'/>");
+   way(30.592,114.300,30.592,114.310,"<tag k='railway' v='disused'/>");
+   way(30.591,114.300,30.591,114.310,"<tag k='railway' v='rail'/><tag k='service' v='siding'/>");
+   way(30.5905,114.300,30.5905,114.310,"<tag k='railway' v='rail'/><tag k='service' v='yard'/>");
+   f.write("<osm version='0.6'>"+nodes+ways+"</osm>");}
+  const auto entry=data::OsmImportParser(dir.filePath("cache")).parse(osmFile,{},{},{});QVERIFY2(entry.ok,qPrintable(entry.error));
+  QCOMPARE(entry.stats.roads,quint64(1)); // never part of the road network
+  QVector<data::MapRail> rails;data::visitMapRails(entry,{},[&](const auto& r){rails.append(r);},{});QCOMPARE(rails.size(),5);
+  QVERIFY(rails[0].bridge&&!rails[0].tunnel&&rails[0].kind==data::MapRailKind::Urban&&rails[0].minZoom==12);
+  QVERIFY(!rails[1].bridge&&rails[1].kind==data::MapRailKind::Main&&rails[1].minZoom==10);
+  QVERIFY(rails[2].tunnel);QVERIFY(rails[3].service&&rails[3].minZoom==15);QVERIFY(rails[4].service&&rails[4].minZoom==16);
+  ui::TilePyramid pyramid(nullptr,dir.filePath("tiles"));pyramid.setDataset(entry,{});QSignalSpy frames(&pyramid,&ui::TilePyramid::frameReady);
+  const auto center=ui::mapProject({114.305,30.595});const QSize size(512,512);const double span=40075016.68557849/std::ldexp(1.,16)*2;const QRectF view(center-QPointF(span/2,span/2),QSizeF(span,span));
+  pyramid.request(view,size,false);QTRY_VERIFY_WITH_TIMEOUT(done(frames,0),15000);const auto image=visible(frames,view,size);const auto colors=ui::mapColors(false);
+  auto near=[](QColor a,QColor b){return std::abs(a.red()-b.red())+std::abs(a.green()-b.green())+std::abs(a.blue()-b.blue())<40;};
+  auto row=[&](double lat){const auto p=ui::mapProject({114.305,lat});return int((view.bottom()-p.y())/view.height()*size.height());};
+  // How many pixels of a horizontal band around the line show a colour, off the road.
+  auto count=[&](double lat,QColor color){int n=0;for(int y=row(lat)-3;y<=row(lat)+3;++y)for(int x=60;x<220;++x)n+=near(image.pixelColor(x,y),color);return n;};
+  QVERIFY(count(30.596,colors.rail)>150&&count(30.596,colors.railGap)>40);QVERIFY(count(30.598,colors.rail)>120);
+  QVERIFY(count(30.594,colors.rail)<40);QCOMPARE(count(30.592,colors.rail),0);
+  bool dashed=false;for(int x=60;x<220;++x)for(int y=row(30.594)-2;y<=row(30.594)+2;++y)dashed|=!near(image.pixelColor(x,y),colors.land);QVERIFY(dashed);
+  // On the road (x = 256): the ground line is covered, the bridge is not.
+  auto onRoad=[&](double lat){int n=0;for(int y=row(lat)-3;y<=row(lat)+3;++y)for(int x=254;x<=257;++x)n+=!near(image.pixelColor(x,y),colors.roadStreet);return n;};
+  QCOMPARE(onRoad(30.596),0);QVERIFY(onRoad(30.598)>4);
+ }
+ void roadNamesFollowTheRoad(){
+  // World y points up, screen y down: a road rising to the right reads upwards.
+  const QVector<QPointF> rising{{0,0},{1000,1000}};const QString name="测试大道";
+  QCOMPARE(ui::roadLabelAngle(rising,{500,500},name,1),-45.);
+  QCOMPARE(ui::roadLabelAngle({{1000,1000},{0,0}},{500,500},name,1),-45.); // never upside down
+  QCOMPARE(ui::roadLabelAngle({{0,0},{1000,0}},{500,0},name,1),0.);
+  QCOMPARE(ui::roadLabelAngle({{0,0},{0,1000}},{0,500},name,1),90.);
+  // A right-angle bend under the name keeps it horizontal; far away it does not matter.
+  QCOMPARE(ui::roadLabelAngle({{0,0},{500,500},{1000,0}},{500,500},name,1),0.);
+  QCOMPARE(ui::roadLabelAngle({{0,0},{500,500},{1000,0}},{250,250},name,1),-45.);
+  QCOMPARE(ui::roadLabelAngle({},{0,0},name,1),0.);
+  // Diagonal neighbours whose bounds overlap but whose boxes do not.
+  const QRectF a(0,0,80,16),b(30,-30,80,16);
+  QVERIFY(ui::labelBoxesOverlap(a,0,b.translated(0,20),0));QVERIFY(ui::labelBoxesOverlap(a,-45,a,45));
+  QVERIFY(!ui::labelBoxesOverlap(a,-45,a.translated(20,20),-45));QVERIFY(ui::labelBoxesOverlap(a,-45,a.translated(8,8),-45));
+ }
+ void rotatedPlacementIsWindowIndependent(){
+  QRandomGenerator random(20261222);QVector<ui::AreaLabelCandidate> all;
+  for(int i=0;i<900;++i){ui::AreaLabel l;l.id=i+1;l.road=random.bounded(2)==0;l.clearance=random.bounded(1000);l.name=QString("R%1").arg(QString(random.bounded(1,30),QChar('x')));
+   all.append({l,QPointF(random.bounded(2048),random.bounded(2048)),l.road?random.bounded(180)-89.:0.});}
+  auto ids=[](const QVector<ui::PlacedAreaLabel>& placed,QRectF window){QSet<qint64> out;for(const auto& p:placed)if(p.bounds().intersects(window))out.insert(p.id);return out;};
+  const auto full=ui::placeAreaLabels(all);QVERIFY(!full.isEmpty());const qreal margin=ui::areaLabelQueryMarginPixels();
+  for(QRectF window:{QRectF(768,768,256,256),QRectF(0,0,256,256),QRectF(1536,1024,256,256)}){
+   QVector<ui::AreaLabelCandidate> local;for(const auto& c:all)if(window.adjusted(-margin,-margin,margin,margin).contains(c.pixel))local.append(c);
+   QCOMPARE(ids(ui::placeAreaLabels(local),window),ids(full,window));
+  }
+  for(int i=0;i<full.size();++i)for(int j=i+1;j<full.size();++j)QVERIFY(!ui::labelBoxesOverlap(full[i].box,full[i].angleDeg,full[j].box,full[j].angleDeg));
+ }
+ void routeSplitsAtTheVehicle(){
+  // 1000 m east, 200 m north, then back west on the parallel... and a street driven twice.
+  const double lat=30.59,m=1/(111320*std::cos(lat*std::acos(-1.)/180));auto at=[&](double x){return QPointF(114.3+x*m,lat);};
+  const QVector<QPointF> twice{at(0),at(1000),at(0)};
+  auto first=ui::splitRoute(twice,at(400),1600);QVERIFY(first);QCOMPARE(first->segment,0);QVERIFY(QLineF(first->point,at(400)).length()<1e-9);
+  auto second=ui::splitRoute(twice,at(400),400);QVERIFY(second);QCOMPARE(second->segment,1);QVERIFY(QLineF(second->point,at(400)).length()<1e-9);
+  auto begin=ui::splitRoute(twice,at(0),2000);QVERIFY(begin);QCOMPARE(begin->segment,0);
+  auto end=ui::splitRoute(twice,at(0),0);QVERIFY(end);QCOMPARE(end->segment,1);
+  // What is left to draw starts at the vehicle; the driven part is gone.
+  QCOMPARE(ui::routeAhead(twice,*first),(QVector<QPointF>{first->point,at(1000),at(0)}));QCOMPARE(ui::routeAhead(twice,*second),(QVector<QPointF>{second->point,at(0)}));
+  // Beside the road: the split stays on the route.
+  auto beside=ui::splitRoute(twice,at(400)+QPointF(0,.0001),1600);QVERIFY(beside);QVERIFY(std::abs(beside->point.y()-lat)<1e-12);
+  QVERIFY(!ui::splitRoute({at(0)},at(0),0));QVERIFY(!ui::splitRoute(twice,at(0),std::nan("")));
  }
  void areaLabelAnchorsStayInside(){
   // U shape: the bounding-box centre and the centroid fall into the notch.
@@ -240,6 +379,20 @@ private slots:
   while(it.hasNext()){const auto path=it.next();const QImage tile(path);if(path.contains("-d512/")){QCOMPARE(tile.size(),QSize(512,512));++high;}else if(path.contains("-d256/")){QCOMPARE(tile.size(),QSize(256,256));++low;}}
   QVERIFY(high>0&&low>0);
   QCOMPARE(ui::clarityDensity(ui::MapClarity::Medium),1.5);
+ }
+ void movingViewDoesNotStopTheIndex(){
+  // Navigation keeps asking for new areas while the index of a new map is built.
+  data::OsmxDataset::Data source;source.info.datasetId="moving";source.strings={"highway","residential"};const int ways=30000;
+  for(int i=0;i<ways;++i){const double lat=30.5+(i/200)*.001,lon=114.3+(i%200)*.001;
+   source.nodes.append({qint64(2*i+1),lat,lon,0,0});source.nodes.append({qint64(2*i+2),lat,lon+.0009,0,0});
+   data::OsmxWay w;w.id=i+1;w.refFirst=2*i;w.refCount=2;w.tagFirst=i;w.tagCount=1;source.ways.append(w);source.wayNodes.append(2*i);source.wayNodes.append(2*i+1);source.wayTags.append({0,1});}
+  const auto osmx=data::OsmxDataset::create(std::move(source));QVERIFY(osmx);app::ImportResult entry;entry.sourceFormat="osmx";entry.datasetId="moving";
+  QTemporaryDir dir;ui::TilePyramid pyramid(nullptr,dir.path());pyramid.setDataset(entry,osmx);const auto index=pyramid.cacheDirectory(entry)+"/xyz-v6-rail/geometry.sqlite";
+  const auto c=ui::mapProject({114.35,30.55});QElapsedTimer timer;timer.start();int requests=0;
+  while(!QFile::exists(index)&&timer.elapsed()<15000){pyramid.request(QRectF(c.x()+requests,c.y(),800,500),{800,500},false,false);++requests;QTest::qWait(10);}
+  QVERIFY2(QFile::exists(index),qPrintable(QString("%1 requests").arg(requests)));QVERIFY2(requests>3,"the build must take longer than a few requests");
+  QSignalSpy frames(&pyramid,&ui::TilePyramid::frameReady);pyramid.request(QRectF(c.x(),c.y(),800,500),{800,500},false,false);
+  QTRY_VERIFY_WITH_TIMEOUT(!frames.isEmpty()&&qvariant_cast<ui::PyramidStats>(frames.last()[2]).complete,10000);
  }
  void coordinates(){for(auto geo:{QPointF(114.3,30.5),QPointF(-120,-45),QPointF(0,0)}){auto p=ui::mapUnproject(ui::mapProject(geo));QVERIFY(QLineF(p,geo).length()<1e-9);}}
  void tiles(){

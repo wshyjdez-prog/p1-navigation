@@ -1,0 +1,18 @@
+PASS projection round trip and surface distance
+PASS one-way edges and directed reachability
+PASS driving profile skips non-car edges and snaps to car nodes
+PASS snap honours direction (origin needs out-edge, destination in-edge)
+PASS A* with surface bound equals legacy exhaustive A* cost
+PASS cancellation
+PASS invalid input
+PASS banned turn is avoided in driving only
+PASS arriving edge restricts the first turn
+PASS blocked node: endpoint allowed, passage only when unavoidable
+PASS all exits banned is unreachable, cancellation works
+PASS random rules match exhaustive search
+PASS CH equals A*
+PASS CH answers several threads while others still use A*
+PASS 双向 A* equals A*
+PASS 双向 A* answers several threads while others still use A*
+PASS only the chosen kernel stays in memory
+17 passed, 0 failed

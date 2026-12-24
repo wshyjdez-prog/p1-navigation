@@ -17,7 +17,7 @@
 | 模块 | 入口 | 说明 |
 | --- | --- | --- |
 | LinuxRenderer（5） | `src/pal/linux/renderer/LinuxRenderer.h`：`requestRender(scene, navigation, size)` → 信号 `frameReady(QImage, RenderStats)`；静态 `render(...)` 供测试/基准 | 工作线程合成，GUI 线程只合并请求与提交；drawTile→drawImage、drawRoute→drawLine、present→flush 映射见 [renderer/linux-renderer.md](renderer/linux-renderer.md)、[assignment-4-renderer-final.md](assignment-4-renderer-final.md) |
-| 算法（3） | `src/algorithms/`：Boost.Graph A*（`BoostAStar.h`、`roadmodel/RoadModel.h`）、FMM/HMM 匹配（`fmm/FmmClient.h`、常驻 Worker） | 后台执行、可取消；接入与安装见 [FMM_INTEGRATION.md](../src/algorithms/FMM_INTEGRATION.md) |
+| 算法（3） | `src/algorithms/`：Boost.Graph A*（`BoostAStar.h`、`roadmodel/RoadModel.h`）、G4 组 CH 与双向 A*（`RoadModel::prepare()`、`route(…, Algorithm)`，准备好之前用 A*；应用层 `NavigationWorkflow::setRouteAlgorithm()`）、FMM/HMM 匹配（`fmm/FmmClient.h`、常驻 Worker） | 后台执行、可取消；接入与安装见 [FMM_INTEGRATION.md](../src/algorithms/FMM_INTEGRATION.md) |
 | 导航工作流（1/3/4 装配） | `src/app/NavigationWorkflow.h`：`load/loadNearRoads/plan/setEndpoint/startNavigation/stopNavigation/match/...`，信号 `changed/completed(kind, ok)` | GUI 线程协调者；解析、建图、规划、匹配都在工作线程的不可变快照上进行 |
 | G6 客户端（4） | `src/pal/g6/G6NavigationClient.h`：实现 `NavigationController`，HTTP 会话/快照/动作 | 字段映射与联调结论见 [G6-field-mapping.md](G6-field-mapping.md)、[G6-联调测试报告.md](G6-联调测试报告.md) |
 
@@ -46,6 +46,17 @@
 | `p1::app::MainWindow` 新增 | `MainWindow(theme, parent, importCacheDirectory, UserDataService* = nullptr)`；槽 `toggleMapVoiceControl()`（地图语音按钮：授权 → 按需启动语音服务 → `listen(8000)`，聆听中再调用则结束）；`registerLazyPage(id, title, description, factory)`（首次打开才创建）；`navigateTo(destination, name, optional start, startName)`；`restoreLastMap()` 与信号 `restoreFinished(ok, message)`、`mapFramePublished()`；`constructionTrace()`（构造分段耗时） |
 | 地图页（`MapView.cpp` 内 `MapPage`）新增 | 槽 `navigateNow()`、`rerouteNow()`、`zoomIn()`、`zoomOut()`、`hasMap()`；信号 `favoriteRequested(geo, suggestedName)`（右键“收藏此地点…”、兴趣点“收藏…”）。语音按钮：信号 `voiceControlRequested()`，槽 `setVoiceControlAvailable(available, reason)`、`setVoiceListening(bool)`、`voiceListening()`、`showVoiceStatus(text)`；地图页不依赖语音模块，由 `MainWindow::toggleMapVoiceControl()` 接 `VoiceService`。应用层按字符串信号/`QMetaObject::invokeMethod` 调用 |
 
+### 3.2.0 删除本地数据集（`src/app/ImportPage.h`、`MainWindow::connectDatasetRemoval`）
+
+| 接口 | 说明 |
+| --- | --- |
+| `data::removeImportedDataset(directory, cachePath)` | 公共契约。删除导入目录下的一个 `.sqlite` 缓存及其 SQLite 附属文件；目录外路径、其他文件、文件不存在或无法删除时抛 `std::runtime_error`。工作线程调用。OSMX 数据集用已有的 `OsmxCache::remove` |
+| `ImportPage::requestRemoveSelectedDataset()` | 确认后在工作线程删除；信号 `datasetRemoving(dataset)`（文件仍在时）、`datasetRemoved(dataset, error)`（成功时 error 为空） |
+| `ImportPage::setDatasetUsageQuery(query)` | 应用层告知该数据集是否正在使用（`inUse`）、当前不能删除的原因（`blocked`） |
+| `NavigationWorkflow::usesDataset / unloadDataset(cachePath)` | 卸下已删除的地图：停止导航与任务，清空路网、路线、起终点和轨迹点；未在使用时返回 false |
+| `OsmxStore::remove(datasetId)` | 从内存共享区移除；已持有的快照仍有效 |
+| `TilePyramid::clearDataset / cacheDirectory / discardCache` | 清空底图；取得并删除某数据集的瓦片缓存。目录由数据文件的修改时间算出，须在删除数据前取得。地图页对应槽：`tileCacheDirectory(entry)`、`discardTileCache(directory)` |
+
 ### 3.2.1 语音地点指令（`src/app/voice/VoicePlaces.h`、`src/app/MainWindowVoice.cpp`）
 
 | 接口 | 说明 |
@@ -64,7 +75,7 @@
 
 把地图页导航（`ui::SimulatedDrive`）以 4 号 `NavigationController` 契约暴露给 `VoiceNavigationBridge` 的**门面**，不是第二个状态机：
 
-- `snapshot/status/paused/navigationId` 取自 SimulatedDrive（快照来自 FMM 匹配位置）；每次开始导航 `navigationId` 加 1。
+- `snapshot/status/paused/navigationId` 取自 SimulatedDrive（快照来自地图匹配位置）；每次开始导航 `navigationId` 加 1。
 - `pause/resume/stop` 调用 SimulatedDrive 并补发 `NavigationPaused/Resumed/Stopped` 事件（桥接据此播报确认语）；真实定位不能暂停。
 - `start/locationUpdated/requestReroute/routeResultReady/...` 一律拒绝：地图页由 NavigationWorkflow 驱动，开始导航与重算经桥接信号交给地图页。
 - 不转发 `guidanceUpdated`，避免与 `SimulatedDrive::announcement()` 重复播报。
@@ -82,6 +93,6 @@
 | `p1_voice` | 共享库 | LinuxVoiceAdapter（C ABI） |
 | `p1_storage` / `p1-storage-cli` | 静态库 / 工具 | StorageAdapter 与诊断 CLI |
 | `p1_renderer`、`p1_navigation`、`p1_pal_location`、`p1_algorithms_*`、`p1_g6_client` | 静态库 | 各模块 |
-| `p1-fmm-worker`、`p1-fmm-guard` | 可执行 | FMM 常驻匹配进程（3 号） |
+| `p1-fmm-worker`、`p1-fmm-guard` | 可执行 | FMM 常驻匹配进程（3 号）；连续导航默认改用进程内 HMM，正常使用中不启动 |
 
 测试：`ctest --test-dir build`（第 4 次作业版本 37 项，含 1 号新增 `user-system`）。

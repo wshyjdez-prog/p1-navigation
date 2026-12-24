@@ -1,4 +1,5 @@
 #pragma once
+#include "algorithms/roadmodel/RoadModel.h"
 #include "data/osmx/OsmxDataset.h"
 
 namespace p1::app {
@@ -13,6 +14,12 @@ namespace p1::app {
 //           "yes" overrides a general access=no, as in Navit).
 enum class RouteMode { General, Driving };
 QString routeModeName(RouteMode mode);
+// Route algorithms offered on the map menu; same routes, different speed and
+// memory (DEC-20261222-1-route-selector-01). Keys are stored as preference.
+using RouteAlgorithm = algorithms::roadmodel::Algorithm;
+QString routeAlgorithmName(RouteAlgorithm algorithm);
+QString routeAlgorithmKey(RouteAlgorithm algorithm);          // "ch" / "bidirectional" / "astar"
+RouteAlgorithm routeAlgorithmFromKey(const QString& key);     // unknown or empty: CH
 // True when a car may use the way under the Navit-derived rules above.
 bool carAllowed(const data::OsmxDataset& roads, quint32 wayIndex);
 }

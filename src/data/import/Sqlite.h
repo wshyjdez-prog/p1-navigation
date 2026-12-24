@@ -69,4 +69,9 @@ struct Statement {
                                  sqlite3_column_bytes(value, n));
     }
 };
+inline bool hasTable(Db& db, const char* name) {
+    Statement s(db, "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?");
+    s.text(1, QString::fromLatin1(name));
+    return s.row();
+}
 }

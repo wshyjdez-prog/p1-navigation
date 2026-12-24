@@ -25,6 +25,7 @@ struct RoutePath {
     double total_cost_m{};     // Objective minimized by Boost A*.
     double total_distance_m{}; // Sum of supplied edge.length_m, not cost_m.
     double elapsed_ms{};       // Validation + conversion + search + recovery.
+    const char* algorithm{"A*"}; // What produced this result.
     model::ValidationResult validation;
 };
 

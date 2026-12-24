@@ -1,0 +1,10 @@
+final code, 200 tracks:
+b2               n43158 un7 wrong all 2.33 follow 0.94 deviate 3.64 default 1.17 urban 3.49 | long 38 false 27 jumps 620 e50 5.01 e95 27.1 | det 4/74 miss 0/100 | ms 0.166/0.475
+43,358 rows compared with the trial version: 0 different (ms excluded)
+b2    default  turns 80  seconds until reversed: median 4 p90 5 max 7 | wrong direction 15.9% | wrong road 0.59%
+b2    urban    turns 80  seconds until reversed: median 3 p90 6 max 8 | wrong direction 16.8% | wrong road 4.02%
+sequential, sgcbd: 4464 fixes p50 0.119 p95 0.228 max 0.939 ms, 61112 KiB peak
+ctest: 100% tests passed, 0 tests failed out of 38
+live: Totals: 41 passed, 0 failed, 0 skipped, 0 blacklisted, 100470ms
+wuhan-xudong: Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 1912ms
+singapore-toa-payoh: Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 1267ms

@@ -1,0 +1,9 @@
+local  -> b1            follow     2.57 ->   1.74  diff -0.83 [95% -1.09,-0.58]  routes better 42 worse 5 of 50
+local  -> b1            deviate    6.05 ->   4.03  diff -2.01 [95% -2.68,-1.36]  routes better 45 worse 4 of 50
+local  -> b1            all        4.37 ->   2.92  diff -1.44 [95% -1.83,-1.04]  routes better 46 worse 4 of 50
+local  -> b2            follow     2.57 ->   0.94  diff -1.63 [95% -1.98,-1.32]  routes better 48 worse 0 of 50
+local  -> b2            deviate    6.05 ->   3.64  diff -2.41 [95% -3.05,-1.76]  routes better 45 worse 5 of 50
+local  -> b2            all        4.37 ->   2.33  diff -2.03 [95% -2.43,-1.63]  routes better 49 worse 1 of 50
+b1     -> b2            follow     1.74 ->   0.94  diff -0.80 [95% -1.05,-0.58]  routes better 38 worse 0 of 50
+b1     -> b2            deviate    4.03 ->   3.64  diff -0.40 [95% -0.71,-0.09]  routes better 27 worse 8 of 50
+b1     -> b2            all        2.92 ->   2.33  diff -0.59 [95% -0.84,-0.36]  routes better 38 worse 4 of 50

@@ -1,0 +1,810 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第三次作业导航链路</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE  work: a technical explainer for teammates, calm and exact
+   IDEA   the project's own map page: the same road palette, route blue, GPS pink, matched orange
+   PICTURE a live mini navigation run: truth → drifting GPS → matching → off-route → A* reroute → voice
+   COLOUR project tokens from design.md: lavender canvas, deep violet brand, map.* colours for the map
+   TYPE   Noto Sans SC 700 / 400
+   LAYOUT map left with the chain status beside it; below 900px the map first, status under it */
+:root{color-scheme:light dark;
+--bg:light-dark(#EDE7F0,#191823);--surf:light-dark(#F9F6FC,#242232);--raised:light-dark(#FFFFFF,#302C41);
+--ink:light-dark(#202335,#F4F0FA);--ink2:light-dark(#625C73,#C5BED2);--line:light-dark(#DCD4E6,#494056);
+--brand:light-dark(#4335BC,#C6B5F4);--onb:light-dark(#FFFFFF,#211A35);--sel:light-dark(#E2D8F3,#44385E);
+--land:light-dark(#ECEAE5,#303234);--road:light-dark(#FFFFFF,#596065);--roadE:light-dark(#D2D5D8,#353B3F);
+--water:light-dark(#D4E3F2,#273D52);--park:light-dark(#DDE8DC,#2D4035);--lbl:light-dark(#5C636A,#D4D9DD);
+--route:light-dark(#2879E8,#67A9FF);--gps:light-dark(#D6336C,#FF8FB1);--match:light-dark(#E8590C,#FFA94D);
+--pos:light-dark(#2348DC,#AFC5FF);--ok:light-dark(#21684F,#90DBB8);--warn:light-dark(#875016,#F0C17B);
+--err:light-dark(#B32F49,#FFA2B5);--warnBg:light-dark(#FFF0DA,#48351F)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(30px,4.4vw,46px);line-height:1.08;letter-spacing:-.02em;margin:0 0 12px;text-wrap:balance}
+h2{font-size:clamp(24px,3vw,32px);line-height:1.15;letter-spacing:-.01em;margin:0 0 10px;text-wrap:balance}
+h3{font-size:19px;margin:0 0 6px}
+p{margin:0 0 12px;max-width:70ch}
+.lead{font-size:17px;color:var(--ink2);max-width:76ch}
+code{font-size:14px;background:var(--sel);padding:1px 5px;border-radius:5px;overflow-wrap:anywhere}
+.sim{display:grid;grid-template-columns:minmax(0,1.62fr) minmax(0,1fr);gap:16px;margin-top:20px}
+.card{background:var(--surf);border:1px solid var(--line);border-radius:18px;padding:14px}
+.map{position:relative;border-radius:12px;overflow:hidden;background:var(--land)}
+.map svg{display:block;width:100%;height:auto}
+.ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}
+button{font:inherit;font-size:15px;min-height:44px;padding:0 16px;border-radius:12px;border:1px solid var(--line);background:var(--raised);color:var(--ink);cursor:pointer}
+button:hover{background:var(--sel)}
+button:focus-visible,input:focus-visible{outline:3px solid var(--brand);outline-offset:2px}
+button.pri{background:var(--brand);color:var(--onb);border-color:var(--brand)}
+button[aria-pressed=true]{background:var(--sel);border-color:var(--brand);font-weight:700}
+.seg{display:flex;gap:4px}
+.seg button{padding:0 12px}
+label.tg{display:flex;gap:8px;align-items:center;min-height:44px;font-size:15px;color:var(--ink2)}
+label.tg input{width:20px;height:20px;accent-color:var(--brand)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:10px;font-size:13px;color:var(--ink2)}
+.legend i{display:inline-block;width:18px;height:0;border-top:4px solid;vertical-align:middle;margin-right:6px;border-radius:2px}
+.legend b{display:inline-block;width:11px;height:11px;border-radius:50%;vertical-align:middle;margin-right:6px}
+.note{font-size:13px;color:var(--ink2);margin-top:8px}
+.st{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.st li{display:grid;grid-template-columns:28px minmax(0,1fr);gap:10px;padding:8px 10px;border-radius:12px;background:var(--raised);border:1px solid transparent;transition:border-color .25s,background .25s}
+.st li.hit{border-color:var(--brand);background:var(--sel)}
+.st .n{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:var(--brand);color:var(--onb);font-size:13px;font-weight:700}
+.st .t{font-size:14px;font-weight:700}
+.st .v{font-size:14px;color:var(--ink2);overflow-wrap:anywhere}
+.meter{position:relative;height:8px;border-radius:4px;background:var(--line);margin-top:6px;overflow:hidden}
+.meter span{position:absolute;inset:0 auto 0 0;background:var(--route);border-radius:4px}
+.meter.hot span{background:var(--err)}
+.meter em{position:absolute;top:-2px;bottom:-2px;left:50%;width:2px;background:var(--ink)}
+.turn{display:flex;gap:10px;align-items:center;margin-top:4px}
+.turn svg{flex:none}
+.bubble{margin-top:4px;padding:8px 12px;border-radius:12px 12px 12px 4px;background:var(--brand);color:var(--onb);font-size:15px;min-height:40px}
+.log{list-style:none;margin:10px 0 0;padding:0;font-size:13px;color:var(--ink2);max-height:178px;overflow:auto}
+.log li{padding:3px 0;border-top:1px solid var(--line)}
+.log .tm{display:inline-block;min-width:4.2em;font-variant-numeric:tabular-nums;color:var(--ink)}
+.log .off{color:var(--err)}
+.log .rr{color:var(--brand);font-weight:700}
+.nav{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding:0 max(5vw,16px)}
+.nav .wrap{display:flex;flex-wrap:wrap;gap:4px 18px;padding:10px 0;font-size:15px}
+.nav a{color:var(--brand);text-decoration:none;min-height:32px;display:inline-flex;align-items:center}
+.nav a:hover{text-decoration:underline}
+.alt{background:var(--surf)}
+.flow{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:0;margin:18px 0 26px;font-size:13px}
+.flow div{position:relative;padding:10px 8px 10px 12px;background:var(--raised);border:1px solid var(--line);border-left:0;text-align:center}
+.flow div:first-child{border-left:1px solid var(--line);border-radius:12px 0 0 12px}
+.flow div:last-child{border-radius:0 12px 12px 0}
+.flow strong{display:block;font-size:14px;color:var(--ink)}
+.flow span{color:var(--ink2);overflow-wrap:anywhere}
+.stn{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:22px;padding:22px 0;border-top:1px solid var(--line)}
+.stn h3{display:flex;gap:10px;align-items:center}
+.stn h3 .n{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:var(--brand);color:var(--onb);font-size:15px;flex:none}
+.stn ul{margin:0;padding-left:1.1em}
+.stn li{margin:0 0 6px}
+.facts{background:var(--raised);border:1px solid var(--line);border-radius:14px;padding:14px 16px;font-size:15px}
+.facts dt{font-size:13px;color:var(--ink2);margin-top:8px}
+.facts dt:first-child{margin-top:0}
+.facts dd{margin:2px 0 0}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(10em,1fr));gap:10px;margin-top:10px}
+.fig1{background:var(--raised);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.fig1 b{display:block;font-size:22px;line-height:1.2;white-space:nowrap}
+.fig1 span{font-size:13px;color:var(--ink2)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px;background:var(--raised);border-radius:14px;overflow:hidden}
+th,td{text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid var(--line)}
+th{font-size:13px;color:var(--ink2);font-weight:500;background:var(--surf)}
+td.k{font-weight:700;white-space:nowrap}
+.pick{color:var(--ok);font-weight:700}
+.bars{display:grid;gap:10px;margin-top:12px}
+.bar{display:grid;grid-template-columns:9.5em minmax(0,1fr) 4.2em;gap:10px;align-items:center;font-size:15px}
+.bar .tr{height:26px;background:var(--line);border-radius:6px;overflow:hidden}
+.bar .tr span{display:block;height:100%;background:var(--ink2);border-radius:6px}
+.bar.b .tr span{background:var(--brand)}
+.bar output{text-align:right;font-variant-numeric:tabular-nums;font-weight:700}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px}
+.lim li{margin-bottom:8px}
+.tag{display:inline-block;font-size:13px;padding:1px 8px;border-radius:10px;background:var(--warnBg);color:var(--warn);margin-right:4px}
+footer{font-size:13px;color:var(--ink2)}
+.lbl{font-size:19px;fill:var(--lbl);paint-order:stroke;stroke:var(--land);stroke-width:5px}
+.nar .lbl{display:none}
+.mmsec{border-top:1px solid var(--line)}
+.mmrow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px;padding:22px 0;border-top:1px solid var(--line)}
+.mmone{padding:22px 0;border-top:1px solid var(--line)}
+.mmsec h3{font-size:20px}
+h3.sub{font-size:16px;margin-top:14px}
+.formula{background:var(--raised);border:1px solid var(--line);border-left:4px solid var(--brand);border-radius:10px;padding:10px 14px;font-size:15px}
+.big2{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;min-width:4.5em}
+.tbl{max-height:236px;overflow:auto;margin-top:10px}
+.tbl table{font-size:14px}
+.tbl tbody tr{cursor:pointer}
+.tbl tbody tr:hover,.tbl tbody tr.on{background:var(--sel)}
+.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.verdict{font-size:15px;margin:10px 0 0;font-weight:500}
+.verdict b{color:var(--brand)}
+.rules li,.checks li{margin-bottom:6px}
+.checks{list-style:none;padding:0;margin:10px 0 0;font-size:14px}
+.checks li::before{display:inline-block;width:1.6em;font-weight:700}
+.checks li.y::before{content:"✓";color:var(--ok)}
+.checks li.n::before{content:"✗";color:var(--err)}
+.checks li.s::before{content:"–";color:var(--ink2)}
+#ug circle,#sb .drag{cursor:pointer}
+#sb .drag:focus{outline:none;stroke:var(--brand);stroke-width:1.2}
+.mmsec svg text{paint-order:stroke;stroke:var(--surf);stroke-width:3px}
+@media(max-width:900px){.mmrow{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:900px){.sim{grid-template-columns:minmax(0,1fr)}.stn{grid-template-columns:minmax(0,1fr);gap:12px}.flow{grid-template-columns:repeat(4,minmax(0,1fr))}.flow div{border:1px solid var(--line)!important;border-radius:10px!important}.flow{gap:6px}}
+@media(max-width:600px){.two{grid-template-columns:minmax(0,1fr)}.flow{grid-template-columns:repeat(2,minmax(0,1fr))}.bar{grid-template-columns:7em minmax(0,1fr) 3.8em;font-size:14px}table{font-size:13px}th,td{padding:7px 6px}.stack thead{display:none}.stack tr{display:grid;padding-block:8px;border-bottom:1px solid var(--line)}.stack td{border:0;padding:3px 8px;display:grid;grid-template-columns:5.5em minmax(0,1fr);gap:8px;white-space:normal}.stack td::before{content:attr(data-l);color:var(--ink2);font-weight:400}}
+@media(prefers-reduced-motion:reduce){.st li{transition:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band">
+<div class="wrap">
+<h1>第三次作业：一次模拟导航从 GPS 点走到语音播报</h1>
+<p class="lead">地图页的“导航”按下后，车辆真实位置沿路线行驶，每个模拟秒生成一个带误差的 GPS 点；点进入 FMM 地图匹配，匹配位置离路线超过 15 m 且持续 3 s 即判偏航，从当前有向边接着跑 A* 重算；新路线重新生成转弯提示，由 Piper 本地中文语音播出。下面的小地图把这条链路完整跑一遍，按“下个路口走错”就能看到偏航与重算。</p>
+
+<div class="sim">
+ <div class="card">
+  <div class="map" id="mapbox">
+   <svg id="map" viewBox="-50 -50 1180 820" role="img" aria-label="模拟导航地图：路线、GPS 点、匹配轨迹与车辆">
+    <g id="base"></g><g id="dyn"></g>
+   </svg>
+  </div>
+  <div class="ctl">
+   <button class="pri" id="play">暂停</button>
+   <button id="wrong">下个路口走错</button>
+   <div class="seg" role="group" aria-label="回放倍速">
+    <button data-sp="1" aria-pressed="false">1×</button><button data-sp="2" aria-pressed="true">2×</button><button data-sp="4" aria-pressed="false">4×</button>
+   </div>
+   <button id="reset">重新开始</button>
+   <label class="tg"><input type="checkbox" id="speak"> 用浏览器朗读播报</label>
+  </div>
+  <div class="legend">
+   <span><i style="border-color:var(--route)"></i>规划路线</span>
+   <span><b style="background:var(--gps)"></b>模拟 GPS 点（最近 24 个，虚线圈为报告精度）</span>
+   <span><i style="border-color:var(--match)"></i>匹配轨迹（16 点窗口）</span>
+   <span><b style="border:3px solid var(--ink)"></b>车辆真实位置</span>
+   <span><b style="background:var(--pos)"></b>地图上显示的车（匹配位置）</span>
+   <span><i style="border-color:var(--ink2);border-top-style:dashed"></i>被替换的旧路线</span>
+  </div>
+  <p class="note">浏览器里的简化重现：误差模型、15 m / 3 s / 10 s、匹配稳定层门限和播报距离取自项目源码；匹配器只取最近道路加路线先验，不是 FMM 的 HMM/Viterbi。街道名为示意。</p>
+ </div>
+
+ <div class="card" aria-live="polite">
+  <ol class="st">
+   <li id="s1"><span class="n">1</span><div><div class="t">路线规划 · A*</div><div class="v" id="v1"></div></div></li>
+   <li id="s2"><span class="n">2</span><div><div class="t">模拟 GPS 点</div><div class="v" id="v2"></div></div></li>
+   <li id="s3"><span class="n">3</span><div><div class="t">地图匹配</div><div class="v" id="v3"></div></div></li>
+   <li id="s4"><span class="n">4</span><div><div class="t">偏航判定 · 15 m 且 3 s</div><div class="v" id="v4"></div><div class="meter" id="m4"><span></span><em title="15 m"></em></div><div class="meter" id="t4"><span></span></div></div></li>
+   <li id="s5"><span class="n">5</span><div><div class="t">重算</div><div class="v" id="v5"></div></div></li>
+   <li id="s6"><span class="n">6</span><div><div class="t">转向引导</div><div class="turn"><svg width="36" height="36" viewBox="-18 -18 36 36" aria-hidden="true"><path id="tarrow" d="" fill="none" stroke="var(--brand)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg><div class="v" id="v6"></div></div></div></li>
+   <li id="s7"><span class="n">7</span><div><div class="t">语音播报</div><div class="bubble" id="v7">—</div></div></li>
+  </ol>
+  <ul class="log" id="log" aria-label="事件记录"></ul>
+ </div>
+</div>
+</div>
+</header>
+
+<nav class="nav" aria-label="章节"><div class="wrap">
+ <a href="#chain">逐站讲解</a><a href="#mm">地图匹配图解</a><a href="#oss">开源算法的选择</a><a href="#numbers">关键实测</a><a href="#limits">真实、模拟与未完成</a>
+</div></nav>
+
+<section class="band" id="chain"><div class="wrap">
+<h2>七个环节，一条闭环：每一站只吃上一站的输出</h2>
+<p>链路由 1 号的 <code>SimulatedDrive</code> 串起，调用 3、4 号已有的连续导航（<code>NavigationWorkflow::startNavigation()</code>），没有改公共契约。地图上画的车、转向卡和剩余距离全部来自匹配位置，不直接用真值。</p>
+<div class="flow">
+ <div><strong>A* 路线</strong><span>WGS84 折线</span></div>
+ <div><strong>模拟 GPS</strong><span>PositionSample</span></div>
+ <div><strong>FMM 匹配</strong><span>MapMatchResult</span></div>
+ <div><strong>偏航判定</strong><span>distanceToRouteM</span></div>
+ <div><strong>A* 重算</strong><span>新 RoutePath</span></div>
+ <div><strong>引导计划</strong><span>RouteGuidance</span></div>
+ <div><strong>语音</strong><span>speak() → Piper</span></div>
+</div>
+
+<div class="stn">
+ <div><h3><span class="n">1</span>路线规划：Boost.Graph A* 跑在预建的 CSR 路网上</h3>
+ <p>起终点经 R*-tree 吸附到路网（≤ 500 m，起点要有出边、终点要有入边，行车模式只认机动车道），在有向图上用 <code>astar_search</code> 求路，启发式为直线距离下界。投影用原点处 WGS84 横轴墨卡托，单位米。结果作为 <code>state().route</code> 发布，后面每一站都以它为参照。</p></div>
+ <dl class="facts"><dt>开源组件</dt><dd>Boost.Graph <code>astar_search</code> + CSR 图；Boost.Geometry R*-tree、<code>srs tmerc</code>（Boost 1.83，BSL-1.0）</dd>
+ <dt>实测</dt><dd>武昌 10 km 路网（15.5 万节点）一般模式查询中位 43.3 → 1.47 ms</dd>
+ <dt>代码 · 记录</dt><dd><code>src/algorithms/roadmodel/</code> · DEC-20261101-3-open-source-01、DEC-20261126-1-road-model-01</dd></dl>
+</div>
+
+<div class="stn">
+ <div><h3><span class="n">2</span>模拟 GPS：真值加三层误差，每模拟秒一个点</h3>
+ <p>“真值”是车辆真实所在：沿路线按回放时钟行驶，也可被鼠标拖到任何地方（离开道路模拟偏航）。每个模拟秒把真值交给 <code>SimulatedGpsLocationSource</code>，由 <code>GpsDriftModel</code> 叠加误差后作为 <code>PositionSample</code> 推进连续导航，来源标 <code>SourceKind::Mock</code>。</p>
+ <ul><li><b>慢漂移</b>：一阶 Gauss-Markov 过程，平稳标准差 4 m、相关时间 60 s，静止时也会缓慢游走。</li>
+ <li><b>高频抖动</b>：独立高斯白噪声，σ 1.2 m。</li>
+ <li><b>多路径跳点</b>：泊松过程，平均 0.8 次/分，偏移 12–35 m，持续 2–6 s。</li>
+ <li><b>报告精度</b>与真实误差相关但不相等，跳点期间偏乐观，下一站的匹配会用到它。</li></ul>
+ <p>切换为“真实定位”时，这一站换成 4 号的 <code>GeoClue2LocationSource</code>（D-Bus），后面各站完全不变。</p></div>
+ <dl class="facts"><dt>开源组件</dt><dd>Boost.Geometry <code>vincenty_direct</code> 在 WGS84 椭球上把米偏移换成经纬度；<code>std::mt19937_64</code> 固定种子（20261202 + 第 N 次），同一操作可复现</dd>
+ <dt>为什么没做方案对比</dt><dd>属于测试数据生成，不是路径规划、匹配、偏航这类关键算法；记录中已说明</dd>
+ <dt>代码</dt><dd><code>src/navigation/GpsDriftModel.*</code>、<code>SimulatedGpsLocationSource.*</code>、<code>src/ui/map/SimulatedDrive.*</code></dd></dl>
+</div>
+
+<div class="stn">
+ <div><h3><span class="n">3</span>地图匹配：FMM 的 HMM 定道路，稳定层防止跳到平行路</h3>
+ <p>FMM 先为路网预计算 UBODT（一定距离内任意两节点的最短路表），再对每个 16 点滑动窗口做 HMM：发射概率看观测点到候选边的距离，转移概率看相邻两点的路网最短路长度与直线距离是否接近，Viterbi 求最可能的道路序列，取窗口末点作为当前位置。</p>
+ <p>新加坡稠密路网上曾错到平行道路，于是选了方案 B：</p>
+ <ul><li>σ 取窗口内报告精度的中位数，夹在 5–30 m；搜索半径 6σ（60–200 m）；候选 8 → 48；<code>reverse_tolerance 0.5</code>。</li>
+ <li>稳定层 <code>applyRouteSnap()</code>：观测在路线 2.5σ 门限内（σ ≥ 8 m，所以门限 ≥ 20 m，大于偏航的 15 m）且路线拟合不差于 HMM 道路时吸附到路线；逆着路线方向超过 100° 不吸附；沿线不后退；离开路线要连续两次否决，除非已超出门限。</li>
+ <li>连续导航 UBODT 半径 300 m：2000 m 时新加坡表 975 MB、每点 11 s，追不上 1 Hz。</li></ul>
+ <p><a href="#mm">看图解：UBODT、滑动窗口、方案 B 逐条演示 →</a></p></div>
+ <dl class="facts"><dt>开源组件</dt><dd>FMM（固定提交 <code>19ef34e</code>，Apache-2.0），以外部进程调用；稳定层用 Boost.Geometry R*-tree</dd>
+ <dt>实测（新加坡 7 条路线，5752 点）</dt><dd>错路率 7.17% → 2.64%，跳变 284 → 120，误重算 14 → 10；每点耗时与内存不变</dd>
+ <dt>代码 · 记录</dt><dd><code>src/algorithms/fmm/</code>、<code>qt/FmmMapMatcher.*</code>、<code>progress/RouteSnapPrior.*</code> · DEC-20261203-1-map-matching-01</dd></dl>
+</div>
+
+<div class="stn">
+ <div><h3><span class="n">4</span>偏航识别：匹配点离路线 > 15 m，连续 3 帧且持续 3 s</h3>
+ <p>每个有效匹配结果都带 <code>distanceToRouteM</code>：匹配点到当前路线的距离，用路线的 R*-tree 找最近段再精算，同时得到沿线里程。距离超过 15 m 开始计时，连续 3 帧、按定位样本时间戳满 3 s 才确认偏航；用样本时间而不用墙钟，回放才可复现。序号不连续或间隔超过 5 s 视为缺帧，证据清零。</p>
+ <p>判定只看“最新定位点”的匹配结果；FMM 慢于 1 Hz 时，画车改走另一条显示通道 <code>displayMatch</code>，判定本身不受影响。</p>
+ <p>4 号用 Boost.MSM 写了五态状态机（Idle / Planning / Navigating / OffRoute / Arrived）和偏航去抖状态机，规则相同并有测试；地图页这条链路目前用 <code>NavigationWorkflowLive</code> 中同口径的判定，状态机会话还没接进应用页面。</p></div>
+ <dl class="facts"><dt>阈值来源</dt><dd>DEC-20261028-4-offroute-reroute-01 候选 2（另两个候选：20 m / 2 帧；25 m 触发、10 m 回归的迟滞带）</dd>
+ <dt>开源组件</dt><dd>Boost.Geometry <code>rtree&lt;segment, rstar&lt;16&gt;&gt;</code>；状态机 Boost.MSM</dd>
+ <dt>代码</dt><dd><code>src/app/NavigationWorkflowLive.cpp</code>、<code>src/algorithms/progress/RouteProgress.*</code>、<code>src/navigation/fsm/NavigationFsm.*</code></dd></dl>
+</div>
+
+<div class="stn">
+ <div><h3><span class="n">5</span>重算：从车辆正在走的有向边往前接着规划</h3>
+ <ul><li><b>去重</b>：两次重算至少间隔 10 s，在途时不再发起，6 s 超时。</li>
+ <li><b>起点</b>：触发帧匹配到的有向边，加上从这条边终点出发的 A*（<code>forwardPlan()</code>），失败再退回“匹配点最近节点”。以前从最近节点出发，静止车辆的匹配方向会在双向路的两条有向边之间翻转，新路线可能从车后出发，重算要 54 个模拟秒、被拒 5 次；改后 4 个模拟秒、0 次。</li>
+ <li><b>放弃</b>：重算期间回到原路线或证据缺帧就放弃；失败保留原路线。</li>
+ <li><b>发布后</b>：FMM 参考路线与 R*-tree 重建，引导计划重建，车辆沿新路线继续。</li></ul></div>
+ <dl class="facts"><dt>实测（真实 FMM）</dt><dd>拖离路线后 4 个模拟秒发布新路线；重算计算 131–151 ms；单点匹配新加坡 112 ms、武汉 22 ms</dd>
+ <dt>开源组件</dt><dd>同第 1 站的 Boost.Graph A*</dd>
+ <dt>代码</dt><dd><code>NavigationWorkflowLive.cpp</code> 中 <code>maybeReroute()</code>、<code>forwardPlan()</code></dd></dl>
+</div>
+
+<div class="stn">
+ <div><h3><span class="n">6</span>引导生成：只在真实路口报转弯</h3>
+ <p>每条路线（开始和每次重算）生成一次引导计划。路线折点经 R*-tree 对回 OSMX 节点（≤ 0.5 m），再找到有向边与道路，得到道路名和 <code>maxspeed</code>。只有相邻道路 ≥ 3 条的真实路口才判转弯，方位角在路口前后各取不超过 20 m；沿同一条路穿过路口且转角 &lt; 45° 视为道路自身弯曲。转角分级：&lt; 20° 直行，20–45° 稍向，45–120° 转弯，120–160° 急转，≥ 160° 掉头。</p></div>
+ <dl class="facts"><dt>为什么选“路网拓扑 + 转角”</dt><dd>合成 7 场景精确率 1.00，纯几何转角只有 0.18；武汉/新加坡各 100 条真实路线中，纯几何有 19.4% / 30.4% 的提示落在无岔路的弯道上，此方案为 0.3% / 3.0%</dd>
+ <dt>代码 · 记录</dt><dd><code>src/app/guidance/RouteGuidance.*</code> · DEC-20261202-1-guidance-maneuver-01</dd></dl>
+</div>
+
+<div class="stn">
+ <div><h3><span class="n">7</span>语音播报：匹配位置驱动，Piper 本地合成</h3>
+ <p><code>GuidanceAnnouncer</code> 按匹配位置的沿线里程决定说什么，同一句只说一次：</p>
+ <ul><li>转弯前 500 m、200 m 各一次“前方 X 米左转，进入某路”，50 m 内“前方路口左转”（紧急，打断当前播报）；两个转弯相距 ≤ 120 m 时加“随后右转”。</li>
+ <li>驶过转弯 15 m，若下一个转弯 ≥ 300 m，报“沿某路行驶 X 米后右转”。</li>
+ <li>剩 100 m 报“即将到达目的地”；偏航、重算、到达各一句；行车模式在 <code>maxspeed</code> 路段报限速。</li></ul>
+ <p>句子经 <code>VoiceNavigationBridge::announce()</code> → <code>VoiceService</code> → <code>libp1_voice.so</code>（C ABI <code>VoiceFfi.h</code>）→ Piper 常驻子进程 → PulseAudio。引擎回调经 FFI 回到核心层，再用 <code>QueuedConnection</code> 送回 Qt 主线程，代际号丢弃过期信号。<code>listen()</code> 用 Vosk 流式识别“暂停导航”“还有多远”等指令。</p></div>
+ <dl class="facts"><dt>开源组件</dt><dd>Piper 2023.11.14-2（<code>zh_CN-huayan-medium</code>，MIT）；Vosk 0.3.45（<code>vosk-model-small-cn-0.22</code>，Apache-2.0）</dd>
+ <dt>实测</dt><dd>首音 65 ms，打断 21 ms；Vosk 句末 58 ms，指令 11/12 全对</dd>
+ <dt>代码 · 记录</dt><dd><code>src/app/guidance/GuidanceAnnouncer.*</code>、<code>src/app/voice/</code>、<code>src/pal/linux/voice/</code> · DEC-20261123-1-voice-backend-01</dd></dl>
+</div>
+</div></section>
+
+<section class="band mmsec" id="mm"><div class="wrap">
+<h2>地图匹配图解：UBODT、滑动窗口与方案 B</h2>
+<p class="lead">FMM 的每次匹配分三步：给每个 GPS 点找附近的候选道路；给每个候选打两种分——<b>发射分</b>（点离这条路多近）和<b>转移分</b>（相邻两点之间沿路网走的距离是否和直线距离差不多）；最后用 Viterbi 找总分最高的一串道路。UBODT 让“沿路网走的距离”变成查表，滑动窗口决定每次拿哪些点来算，方案 B 改了打分参数，并在输出端加了一层规则。</p>
+
+<div class="mmrow">
+ <div>
+  <h3>① UBODT：把“两节点之间沿路网多远”提前算成一张表</h3>
+  <p>转移分要用到“候选 1 到候选 2 的路网距离”。每个点、每对候选都跑一次最短路太慢，所以 FMM 先用 <code>ubodt_gen</code> 对每个节点做一次<b>有上界</b>的 Dijkstra：只把路网距离 ≤ δ 的终点记进表里，每行存“起点、终点、下一节点、前驱、距离”。匹配时：</p>
+  <p class="formula">路网距离 = 候选 1 到所在边终点的剩余长度 + 表[边 1 终点 → 边 2 起点] + 候选 2 在边 2 上的偏移</p>
+  <p>表里查不到就当作“走不到”，转移分为 0。所以 δ 要大于相邻两个定位点之间可能走的距离，但越大表越大。点选下图节点换起点，拖动 δ 看表怎样变大；点表里的一行，可以沿“下一节点”一跳跳还原出整条路径。</p>
+  <div class="ctl"><label class="tg" for="ud">δ 上界 <input type="range" id="ud" min="100" max="900" step="50" value="300"></label><output id="udv" class="big2"></output>
+  <label class="tg" for="uo">起点 <select id="uo"></select></label></div>
+  <div class="figs">
+   <div class="fig1"><b>975 MB</b><span>新加坡 δ = 2000 m 的表；生成约 70 s，FMM 每个点都要重新加载，单次 11 s</span></div>
+   <div class="fig1"><b>0.21 s</b><span>连续导航改用 δ = 300 m 后的生成时间；单点匹配 112 ms</span></div>
+  </div>
+  <p class="note">300 m 够用：1 Hz 定位时相邻点只差几十米，倍速时每真实秒也只发一个点（间隔 ≤ 4 s）。批量轨迹匹配仍用 2000 m。</p>
+ </div>
+ <div>
+  <div class="card"><svg id="ug" viewBox="0 0 600 300" role="img" aria-label="UBODT 示意路网"></svg>
+  <div class="scroll tbl"><table id="ut"><thead><tr><th>终点</th><th>下一节点</th><th>前驱</th><th class="num">路网距离</th></tr></thead><tbody></tbody></table></div>
+  <p class="note" id="usum"></p></div>
+ </div>
+</div>
+
+<div class="mmone">
+ <h3>② 滑动窗口 + HMM：每来一个点，拿最近 16 个点重算一遍，只报告最后一个</h3>
+ <p>连续导航里，<code>FmmMapMatcher</code> 保存最近 16 个定位点。每来一个新点，就把最旧的挤出去，整窗交给 FMM 重新跑 Viterbi，取<b>窗口最后一个点</b>的匹配结果作为“车现在在哪”。下面的玩具例子里只有两条路：下面是导航路线所在的主路，上面 20 m 处是一条平行路，每 100 m 有一条连接路。车一直在主路上，但 GPS 在第 9–16 个点持续往北偏（城市峡谷常见），第 20 个点有一次多路径跳点。</p>
+ <div class="ctl">
+  <button class="pri" id="wplay">播放</button>
+  <label class="tg" for="wn">定位点 <input type="range" id="wn" min="1" max="21" value="12"></label><output id="wnv" class="big2"></output>
+  <div class="seg" role="group" aria-label="匹配方案">
+   <button data-wm="0" aria-pressed="false">基线 σ 50 m</button><button data-wm="1" aria-pressed="false">A：σ 按精度 = 5 m</button><button data-wm="2" aria-pressed="true">B：A + 稳定层</button>
+  </div>
+ </div>
+ <div class="card">
+  <svg id="wmap" viewBox="-12 -50 290 66" role="img" aria-label="两条平行道路上的 GPS 点与匹配结果"></svg>
+  <div class="legend">
+   <span><b style="background:var(--gps)"></b>窗口内的 GPS 点</span><span><b style="background:var(--line)"></b>已挤出窗口的点</span>
+   <span><b style="background:var(--ok)"></b>报告在主路（正确）</span><span><b style="background:var(--err)"></b>报告在平行路（错路）</span>
+   <span><b style="border:3px solid var(--brand)"></b>当前报告的位置</span><span><i style="border-color:var(--match)"></i>本窗口 Viterbi 选出的道路</span>
+  </div>
+  <h3 class="sub">当前窗口的 Viterbi 格子图</h3>
+  <p class="note">每一列是窗口里的一个点，上下两行是它的两个候选。圆越大发射分越高；折线是总分最高的那条选择；只有最右一列的结果会被报告出去。</p>
+  <div class="scroll"><svg id="wlat" viewBox="0 0 660 150" style="min-width:520px" role="img" aria-label="Viterbi 格子图"></svg></div>
+  <p class="verdict" id="wsum"></p>
+ </div>
+ <p>切换三种方案，看错路点（共 20 个报告点）：<b>基线</b>错 2 个，<b>A</b> 错 7 个，<b>B</b> 错 1 个。<b>基线</b> σ = 50 m 时两条路的发射分几乎一样（见 ③ 右图）。持续北偏时，换路要绕连接路，转移分低，所以留在主路。但第 20 个点横跳 28 m 时，“留在主路”和“换到平行路”的转移分也差不多，发射分又分不出，结果第 20、21 个点都判到了平行路，选哪条近乎随机。真实路网里还有 ③ 左图的候选不足问题。<b>A</b> 把 σ 收紧到 5 m，更相信 GPS 点，持续北偏时最后一个点就被拉到平行路——和新加坡实测里“只用 A 错路率从 7.17% 升到 11.13%”是同一个现象。<b>B</b> 在 A 的输出上加稳定层，北偏的点仍被吸附回路线；第 20 个点跳了 28 m，超出 20 m 门限，B 也会跟着错——实测中 B 剩下的错误大多就是这类跳点。</p>
+</div>
+
+<div class="mmrow">
+ <div>
+  <h3>③ 基线为什么在新加坡会错</h3>
+  <p><b>候选太少。</b>导出给 FMM 的路网由两点组成的短有向边构成，每段路有正反两条边。在路口，离 GPS 点差不多近的边能有十几条。基线只取最近 8 条，正确的那条可能根本不在候选里，HMM 再聪明也选不到它。下图中 GPS 点离真实道路 7 m，按距离排却在 15 名以后。</p>
+  <div class="ctl"><div class="seg" role="group" aria-label="候选数"><button data-k="8" aria-pressed="true">候选 8（基线）</button><button data-k="48" aria-pressed="false">候选 48（方案 B）</button></div></div>
+  <div class="card"><svg id="jx" viewBox="-30 -32 70 52" role="img" aria-label="路口候选边示意"></svg><p class="verdict" id="jsum"></p></div>
+ </div>
+ <div>
+  <h3>σ 太大，平行路分不出来</h3>
+  <p>发射分 = exp(−½·(d/σ)²)，d 是点到候选道路的距离。基线 σ = 50 m，远大于模拟漂移（约 4 m）：离 3 m 的真实道路和离 15 m 的平行路得分几乎一样。方案 B 让 σ 等于窗口内报告精度的中位数，限制在 5–30 m，搜索半径取 6σ（60–200 m）。拖动 σ 看两者差距。</p>
+  <div class="ctl"><label class="tg" for="es">σ <input type="range" id="es" min="5" max="50" value="50"></label><output id="esv" class="big2"></output></div>
+  <div class="card"><svg id="em" viewBox="0 0 420 200" role="img" aria-label="发射分随距离变化曲线"></svg><p class="verdict" id="esum"></p></div>
+ </div>
+</div>
+
+<div class="mmrow">
+ <div>
+  <h3>④ 方案 B 的稳定层：每个点先过几条规则，再决定吸附路线还是相信 HMM</h3>
+  <p>窗口最后一个点没有后续观测，而导航时我们其实知道车大概率在规划路线上。<code>applyRouteSnap()</code> 把路线当作一条强先验：</p>
+  <ul class="rules">
+   <li><b>门限</b>：观测点离路线 ≤ 2.5σ（σ 至少按 8 m 算，所以门限 ≥ 20 m，比偏航的 15 m 宽）。</li>
+   <li><b>拟合</b>：离路线的距离 ≤ 离 HMM 道路的距离 + σ，即路线解释这个点不比 HMM 差太多。</li>
+   <li><b>航向</b>：最近的移动方向与路线方向夹角超过 100° 就不吸附（在掉头或逆行）。</li>
+   <li><b>不后退</b>：吸附点沿路线后退超过 σ + 20 m 就不吸附。</li>
+   <li><b>滞回</b>：上一次在路线上时，要连续两次否决才离开；但点已超出门限就立即离开，真偏航最多晚一个点。</li>
+  </ul>
+  <p>拖动粉色的 GPS 点（也可以聚焦后用方向键），看结果怎么变。离开路线后，下一站偏航判定照常按 15 m、3 s 计时，所以真偏航不会被稳定层吞掉。</p>
+ </div>
+ <div>
+  <div class="ctl"><label class="tg" for="ss">报告精度 σ <input type="range" id="ss" min="5" max="30" value="6"></label><output id="ssv" class="big2"></output></div>
+  <div class="ctl"><label class="tg"><input type="checkbox" id="srev"> 车在逆着路线方向走</label><label class="tg"><input type="checkbox" id="sprev" checked> 上一次输出在路线上</label></div>
+  <div class="card"><svg id="sb" viewBox="-50 -34 100 46" role="img" aria-label="稳定层规则示意"></svg>
+  <ul class="checks" id="schk"></ul><p class="verdict" id="ssum"></p></div>
+ </div>
+</div>
+
+<h3>四个原因、四个对策、实测结果</h3>
+<div class="scroll"><table class="stack">
+<thead><tr><th>基线的问题</th><th>方案 B 的对策</th><th>对应参数</th></tr></thead>
+<tbody>
+<tr><td>路口两点有向边很多，正确道路不在最近 8 个候选里</td><td>扩大候选</td><td><code>candidates 48</code></td></tr>
+<tr><td>σ 50 m 远大于真实漂移，平行路发射分几乎相同</td><td>σ 跟随定位报告精度；半径随 σ 变化，但不能太小，否则单点无候选会让整窗失败</td><td><code>σ = 中位精度，限 5–30 m；半径 6σ，限 60–200 m</code></td></tr>
+<tr><td>每个窗口独立匹配、只取没有后续观测的末点，相邻窗口之间不连贯</td><td>稳定层：路线先验、沿线不后退、滞回</td><td><code>门限 2.5σ（σ ≥ 8 m）、连续 2 次否决</code></td></tr>
+<tr><td>FMM 不看行驶方向；GPS 抖动会让点在边上“后退”</td><td>航向一致性检查；FMM 允许同一边上小幅后退</td><td><code>航向 ≤ 100°、reverse_tolerance 0.5</code></td></tr>
+</tbody></table></div>
+<p class="note">新加坡 7 条路线 × 2 档漂移 × 2 个种子，共 5752 点：错路率基线 7.17%、只用 A 11.13%、B 2.64%（清理后复测）；跳变次数 284 → 120，误重算 14 → 10；每点耗时约 260 ms、峰值内存约 84 MiB，三者相同。来源 DEC-20261203-1-map-matching-01。上面的玩具例子是为了讲清机制，数字不来自它。</p>
+</div></section>
+
+<section class="band alt" id="oss"><div class="wrap">
+<h2>开源算法的选择：每个关键环节都比过候选，再由组员确认</h2>
+<p>X04/X05/X06/X09 等外部组接口未交付，按组员 1 的原话“涉及到其他组的接口时就使用开源算法代替”。关键算法按 AGENTS 第 7 节做 2–3 种组合的实测对比，组员选定后删除未选代码。</p>
+<div class="scroll"><table class="stack">
+<thead><tr><th>环节</th><th>最终采用</th><th>许可</th><th>比过的候选与依据</th><th>记录</th></tr></thead>
+<tbody id="ossrows"></tbody>
+</table></div>
+</div></section>
+
+<section class="band" id="numbers"><div class="wrap">
+<div class="two">
+ <div>
+ <h2>地图匹配：错路率靠稳定层降下来，单调参数反而变差</h2>
+ <p>新加坡 7 条路线 × 2 档模拟漂移 × 2 个种子，共 5752 个点；错路率 = 错路点数 / 匹配点数。</p>
+ <div class="bars" id="bars"></div>
+ <p class="note">只收紧 σ、加候选（A）会让 HMM 更跟随持续偏差走上平行路；改善主要来自稳定层。剩余错误多为 2–6 s 的多路径跳点。</p>
+ </div>
+ <div>
+ <h2>其他环节的取舍数字</h2>
+ <div class="figs" id="figs"></div>
+ </div>
+</div>
+</div></section>
+
+<section class="band alt" id="limits"><div class="wrap">
+<h2>哪些是真实算法，哪些是模拟，还有什么没做完</h2>
+<div class="two">
+ <div><h3>真实运行的部分</h3>
+ <ul class="lim">
+ <li>A* 规划、FMM 地图匹配、偏航判定、A* 重算、引导生成都是真实代码，走真实路网缓存（武汉、新加坡）。</li>
+ <li>真实 FMM 下 <code>realDriveReroute</code>：拖离路线约 150 m，4 个模拟秒重算并到达，全程播报正常。</li>
+ <li>播报经真实 <code>VoiceService</code>，Piper 写出 WAV 并到达语音桥（测试断言）。</li>
+ <li>最新记录：根 CTest 31/31，真实 FMM <code>p1-live-navigation-tests</code> 40/40（本机 Ubuntu 24.04.5、Qt 6.4.2）。</li>
+ </ul></div>
+ <div><h3>模拟或尚未完成的部分</h3>
+ <ul class="lim">
+ <li><span class="tag">模拟</span>GPS 误差是经验模型，不是真实 GNSS；匹配指标都在模拟漂移上测得。</li>
+ <li><span class="tag">未接入</span>4 号 Boost.MSM 状态机与 <code>NavigationSession</code> 已实现、有测试，但应用页面尚未引用。</li>
+ <li><span class="tag">未验证</span>本机 GeoClue2 权限被拒，真实定位驱动导航未取到真实位置；IP 定位只到城市级。</li>
+ <li><span class="tag">未验证</span>本机无声卡，未试听实际出声；真人语音识别未测。</li>
+ <li><span class="tag">限制</span>FMM 每个点重新加载 UBODT（新加坡约 260 ms/点）；<code>cmake --install</code> 未打包 FMM。</li>
+ <li><span class="tag">限制</span>拖动是瞬移，窗口内还有旧点时首批新点可能偏约 48 m。</li>
+ <li><span class="tag">待补</span>多数记录未在统一虚拟机复验；Navit 0.5.7 无源码，多项对标受阻。</li>
+ </ul></div>
+</div>
+</div></section>
+
+<footer class="band"><div class="wrap">
+资料来源：<code>project.md</code> 第 7 节 2026-11-23 至 2026-12-03 的记录、<code>decision_log.md</code> 中各 DEC 记录、<code>docs/assignment-3-navigation-ui.md</code>，以及 <code>src/navigation/GpsDriftModel.*</code>、<code>src/ui/map/SimulatedDrive.*</code>、<code>src/app/NavigationWorkflowLive.cpp</code>、<code>src/algorithms/progress/RouteSnapPrior.h</code>、<code>src/app/guidance/</code>、<code>src/app/voice/</code> 源码。数据截至提交 5c96bac（2026-12-03）。
+</div></footer>
+
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+/* ---------- static tables ---------- */
+const OSS=[
+['路线规划','Boost.Graph astar_search + CSR 路网','BSL-1.0','3 号按用户指定单方案接入；路网建模比较 A Boost 一体 / B Boost + GeographicLib，<span class="pick">选 A</span>：查询中位 43.3 → 1.47 ms，峰值内存 309 → 265 MiB','DEC-20261101-3、DEC-20261126-1-road-model-01'],
+['坐标投影','Boost.Geometry srs tmerc','BSL-1.0','规划对接投影换成与 RoadModel 同一定义，<span class="pick">选 C1</span>，往返误差 ≤ 4e-9 m','DEC-20261201-1-geo-projector-01'],
+['模拟 GPS','自写三层误差模型 + Boost.Geometry Vincenty 正解','BSL-1.0','未做方案对比：属模拟数据生成，非关键算法','project.md 2026-12-02'],
+['地图匹配','FMM 19ef34e + 方案 B（自适应 σ、48 候选、稳定层）','Apache-2.0 / BSL-1.0','A 只调参数 / <span class="pick">B 参数 + 稳定层</span> 入选试验；C 固定滞后平滑、D Valhalla Meili（离线分发太重）未入选。B 错路率最低','DEC-20261203-1-map-matching-01'],
+['偏离量与沿线里程','Boost.Geometry rtree&lt;segment, rstar&lt;16&gt;&gt;','BSL-1.0','A1 逐段扫描 / <span class="pick">A2 R*-tree</span>：2 万顶点查询中位 219.7 → 1.83 µs，结果与原实现 0 不一致','DEC-20261201-1-route-progress-01'],
+['偏航阈值','15 m、3 帧、3 s，冷却 10 s','—','候选 1：20 m / 2 帧 / 5 s；<span class="pick">候选 2</span>；候选 3：25 m 触发 10 m 回归。组员直接选 2（当时无真实噪声样本可比）','DEC-20261028-4-offroute-reroute-01'],
+['导航状态机','Boost.MSM 转换表','BSL-1.0','<span class="pick">B1 Boost.MSM</span> / B2 Boost.Statechart：事件中位 4.26 对 14.95 ns；B3 Qt SCXML 需改为异步测试，未入选','DEC-20261201-1-nav-fsm-01'],
+['转弯识别','路网拓扑 + 转角','自写，Boost.Geometry','A 纯几何转角 / <span class="pick">B 路网拓扑 + 转角</span>；C 移植 Navit 规则（GPL-2.0、无源码）未入选。合成精确率 0.18 对 1.00','DEC-20261202-1-guidance-maneuver-01'],
+['语音 TTS / ASR','Piper + Vosk','MIT / Apache-2.0','试验 espeak-ng + Vosk、speech-dispatcher + Vosk、Piper + whisper.cpp，<span class="pick">最终 Piper + Vosk</span>：Piper 可懂度最好（识别 CER 8%，espeak 177%），Vosk 句末 58 ms（Whisper 859 ms）','DEC-20261123-1-voice-backend-01'],
+['真实定位','GeoClue2（D-Bus）','系统服务','任务书指定；无模拟真值，其余链路与模拟相同','docs/location-adapter.md']];
+$('#ossrows').innerHTML=OSS.map(r=>`<tr><td class="k">${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td><td>${r[3]}</td><td><code>${r[4]}</code></td></tr>`).join('');
+
+const BARS=[['基线 k8 / σ50 m',7.17,''],['A 只调参数',11.13,''],['B 试验',3.13,'b'],['B 清理后复测',2.64,'b']];
+$('#bars').innerHTML=BARS.map(b=>`<div class="bar ${b[2]}"><span>${b[0]}</span><div class="tr"><span style="width:${b[1]/12*100}%"></span></div><output>${b[1].toFixed(2)}%</output></div>`).join('');
+const FIGS=[['4 s','偏航到发布新路线（模拟秒），修复前 54 s'],['131–151 ms','一次重算的计算耗时'],['112 ms','新加坡单点匹配（UBODT 300 m）'],['1.83 µs','2 万顶点路线上求偏离量'],['1.00 / 0.18','转弯识别精确率：拓扑 / 纯几何'],['65 ms','Piper 首音；打断 21 ms'],['326 ns','漂移模型生成一个点（中位）'],['84 MiB','匹配峰值内存，方案 B 不变']];
+$('#figs').innerHTML=FIGS.map(f=>`<div class="fig1"><b>${f[0]}</b><span>${f[1]}</span></div>`).join('');
+
+/* ---------- road grid (demo network) ---------- */
+const S=180,C=7,R=5,V=14;
+const rowN=['北环路','友谊路','中山大道','建设路','滨江路'],colN=['临江街','和平街','光明街','新华街','解放路','民主街','东湖路'];
+const N=[];for(let j=0;j<R;j++)for(let i=0;i<C;i++)N.push({i,j,x:i*S,y:j*S});
+const nid=(i,j)=>j*C+i,E=[],adj=N.map(()=>[]);
+const addE=(a,b,name,f)=>{const e={a,b,name,f,len:S};E.push(e);adj[a].push({to:b,e});adj[b].push({to:a,e})};
+for(let j=0;j<R;j++)for(let i=0;i<C;i++){if(i<C-1)addE(nid(i,j),nid(i+1,j),rowN[j],j===2?0.8:1);if(j<R-1)addE(nid(i,j),nid(i,j+1),colN[i],i===4?0.75:1)}
+const edgeOf=(a,b)=>(adj[a].find(o=>o.to===b)||{}).e;
+const START=nid(0,4),GOAL=nid(6,0);
+function astar(s,g,ban){
+ const h=n=>(Math.abs(N[n].x-N[g].x)+Math.abs(N[n].y-N[g].y))*0.75;
+ const gs=new Map([[s,0]]),prev=new Map(),open=[[h(s),s]],done=new Set();
+ while(open.length){open.sort((p,q)=>p[0]-q[0]);const u=open.shift()[1];if(done.has(u))continue;done.add(u);
+  if(u===g){const p=[g];let c=g;while(prev.has(c)){c=prev.get(c);p.unshift(c)}return p}
+  for(const o of adj[u]){if(u===s&&o.to===ban)continue;const ng=gs.get(u)+o.e.len*o.e.f;
+   if(ng<(gs.has(o.to)?gs.get(o.to):Infinity)-1e-9){gs.set(o.to,ng);prev.set(o.to,u);open.push([ng+h(o.to),o.to])}}}
+ return null}
+function mkPath(pts){const cum=[0];for(let k=1;k<pts.length;k++)cum.push(cum[k-1]+Math.hypot(pts[k][0]-pts[k-1][0],pts[k][1]-pts[k-1][1]));return{pts,cum,total:cum[cum.length-1]}}
+function mkRoute(nodes){const r=mkPath(nodes.map(n=>[N[n].x,N[n].y]));r.nodes=nodes;r.man=[];
+ for(let k=1;k<nodes.length-1;k++){const a=r.pts[k-1],b=r.pts[k],c=r.pts[k+1];const cr=(b[0]-a[0])*(c[1]-b[1])-(b[1]-a[1])*(c[0]-b[0]);
+  if(Math.abs(cr)>1e-6)r.man.push({at:r.cum[k],kind:cr>0?'右转':'左转',road:edgeOf(nodes[k],nodes[k+1]).name})}
+ return r}
+function roadAt(r,s){let k=0;while(k<r.cum.length-2&&s>=r.cum[k+1])k++;return edgeOf(r.nodes[k],r.nodes[k+1]).name}
+function at(p,s){s=Math.max(0,Math.min(p.total,s));let k=0;while(k<p.cum.length-2&&s>p.cum[k+1])k++;const L=(p.cum[k+1]-p.cum[k])||1,t=(s-p.cum[k])/L,a=p.pts[k],b=p.pts[k+1];return{x:a[0]+(b[0]-a[0])*t,y:a[1]+(b[1]-a[1])*t}}
+function proj(px,py,a,b){const dx=b[0]-a[0],dy=b[1]-a[1],L2=dx*dx+dy*dy;let t=L2?((px-a[0])*dx+(py-a[1])*dy)/L2:0;t=Math.max(0,Math.min(1,t));const x=a[0]+dx*t,y=a[1]+dy*t;return{x,y,t,d:Math.hypot(px-x,py-y)}}
+function progress(p,x,y,hint){let best=null;for(let k=0;k<p.pts.length-1;k++){const q=proj(x,y,p.pts[k],p.pts[k+1]);q.along=p.cum[k]+q.t*(p.cum[k+1]-p.cum[k]);q.k=k;
+ if(!best||q.d<best.d-0.5||(Math.abs(q.d-best.d)<=0.5&&hint!=null&&Math.abs(q.along-hint)<Math.abs(best.along-hint)))best=q}return best}
+const len=m=>{m=Math.max(0,m);if(m>=1000)return (Math.round(m/100)/10).toString()+'公里';return (m<200?Math.round(m/10)*10:Math.round(m/50)*50)+'米'};
+
+/* ---------- GPS drift model (port of GpsDriftModel) ---------- */
+let seed=20261202;
+const rnd=()=>(seed=seed*16807%2147483647)/2147483647;
+const nrm=()=>{let u=0;while(!u)u=rnd();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*rnd())};
+let g;
+function gpsSample(tx,ty,dt){
+ if(!g.started){g.bx=4*nrm();g.by=4*nrm();g.started=true}else{const a=Math.exp(-dt/60),dr=4*Math.sqrt(1-a*a);g.bx=a*g.bx+dr*nrm();g.by=a*g.by+dr*nrm()}
+ if(g.mp>0)g.mp-=dt;
+ if(g.mp<=0){g.mp=0;g.mx=g.my=0;if(g.seq>0&&rnd()<1-Math.exp(-0.8/60*dt)){const m=12+23*rnd(),d=2*Math.PI*rnd();g.mx=m*Math.sin(d);g.my=m*Math.cos(d);g.mp=2+4*rnd()}}
+ const mp=g.mp>0;
+ return{x:tx+g.bx+1.2*nrm()+g.mx,y:ty+g.by+1.2*nrm()+g.my,acc:Math.hypot(4,1.2)*(mp?1.6:1)*Math.exp(0.25*nrm()),mp,seq:g.seq++}}
+
+/* ---------- state ---------- */
+let st;
+function reset(){
+ seed=20261202;g={started:false,bx:0,by:0,mp:0,mx:0,my:0,seq:0};
+ const route=mkRoute(astar(START,GOAL));
+ st={t:0,acc:0,speed:st?st.speed:2,run:!matchMedia('(prefers-reduced-motion: reduce)').matches||!!st,route,tp:mkPath(route.pts),onRoute:true,ta:0,
+  fixes:[],obs:[],trail:[],m:null,along:0,dR:0,snapped:true,votes:0,offSince:null,offFrames:0,lastRR:null,pending:null,reroutes:0,old:[],
+  arrived:false,voice:'—',ann:null,log:[],hits:{}};
+ st.ann=announcer(route,false);
+ addLog(`A* 规划完成：全程 ${len(route.total)}，${route.man.length} 个转弯`,'rr');
+ hit(1);ui();
+}
+function addLog(text,cls){st.log.unshift({t:st.t,text,cls});if(st.log.length>40)st.log.pop()}
+function hit(n){st.hits[n]=performance.now()}
+
+/* ---------- guidance announcer (port of GuidanceAnnouncer rules) ---------- */
+function announcer(route,rer){return{route,rer,started:false,fired:new Set(),passed:new Set(),approach:false}}
+function onward(a,s){const r=a.route,nx=r.man.find(m=>m.at>s+1);return nx?`沿${roadAt(r,s)}行驶${len(nx.at-s)}后${nx.kind}`:`沿当前道路行驶${len(r.total-s)}后到达目的地`}
+function annUpdate(a,s){
+ const r=a.route,out=[];
+ if(!a.started){a.started=true;out.push({text:`${a.rer?'已为您重新规划路线，全程':'开始导航，全程'}${len(r.total-s)}，${onward(a,s)}`})}
+ const next=r.man.findIndex(m=>m.at-s>-15);
+ r.man.forEach((m,i)=>{const d=m.at-s;
+  if(d<=-15&&!a.passed.has(i)){a.passed.add(i);const nx=r.man[i+1];if(!nx)out.push({text:onward(a,s)});else if(nx.at-s>=300)out.push({text:onward(a,s)})}
+  if(i===next&&d<=500){for(const tier of [50,200,500]){if(d<=tier){if(!a.fired.has(i+':'+tier)){[50,200,500].filter(x=>x>=tier).forEach(x=>a.fired.add(i+':'+x));
+   const nx=r.man[i+1],then=nx&&nx.at-m.at<=120?`，随后${nx.kind}`:'';
+   out.push(tier===50?{text:`前方路口${m.kind}${then}`,urgent:true}:{text:`前方${len(d)}${m.kind}，进入${m.road}${then}`})}break}}}});
+ if(!a.approach&&r.total>=150&&r.total-s<=100){a.approach=true;out.push({text:'即将到达目的地'})}
+ return out}
+function say(list){for(const x of list){st.voice=x.text;addLog('播报：'+x.text,'');hit(7);
+ if($('#speak').checked&&'speechSynthesis' in window){try{if(x.urgent)speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(x.text);u.lang='zh-CN';u.rate=1.1;speechSynthesis.speak(u)}catch(e){}}}}
+
+/* ---------- simplified matcher: nearest road + route prior / heading / monotonic / hysteresis ---------- */
+function match(f){
+ const sigma=Math.min(30,Math.max(5,f.acc)),radius=Math.min(200,Math.max(60,6*sigma));
+ const back=st.obs[Math.max(0,st.obs.length-4)],mv=back?[f.x-back.x,f.y-back.y]:[0,0],mvL=Math.hypot(mv[0],mv[1]);
+ let best=null;const pm=st.m;
+ for(const e of E){const q=proj(f.x,f.y,[N[e.a].x,N[e.a].y],[N[e.b].x,N[e.b].y]);if(q.d>radius)continue;
+  const near=pm&&(pm.e===e||e.a===pm.from||e.a===pm.to||e.b===pm.from||e.b===pm.to);q.score=q.d+(pm&&!near?6:0);q.e=e;if(!best||q.score<best.score)best=q}
+ if(!best)return null;
+ const e=best.e;let fwd=true;
+ if(mvL>=8)fwd=mv[0]*(N[e.b].x-N[e.a].x)+mv[1]*(N[e.b].y-N[e.a].y)>=0;
+ else if(pm&&pm.e===e)fwd=pm.from===e.a;
+ else{const rn=st.route.nodes;for(let k=0;k<rn.length-1;k++)if(rn[k]===e.b&&rn[k+1]===e.a)fwd=false}
+ let m={x:best.x,y:best.y,e,from:fwd?e.a:e.b,to:fwd?e.b:e.a,snap:false};
+ const sg=Math.max(8,sigma),gate=2.5*sg,rp=progress(st.route,f.x,f.y,st.along),hd=Math.hypot(f.x-best.x,f.y-best.y);
+ let ok=rp.d<=gate&&rp.d<=hd+sg,why='';
+ if(ok&&mvL>=8){const a=st.route.pts[rp.k],b=st.route.pts[rp.k+1],L=Math.hypot(b[0]-a[0],b[1]-a[1]);if((mv[0]*(b[0]-a[0])+mv[1]*(b[1]-a[1]))/(L*mvL)<Math.cos(100*Math.PI/180)){ok=false;why='逆向'}}
+ if(ok&&st.along!=null&&rp.along<st.along-(sg+20)){ok=false;why='后退'}
+ if(ok)st.votes=0;else if(st.snapped&&rp.d<=gate&&++st.votes<2){ok=true;why='滞回保持'}else st.votes=0;
+ if(ok){const rn=st.route.nodes;m={x:rp.x,y:rp.y,e:edgeOf(rn[rp.k],rn[rp.k+1]),from:rn[rp.k],to:rn[rp.k+1],snap:true,why}}
+ st.snapped=ok;m.sigma=sigma;m.gate=gate;return m}
+
+/* ---------- one GPS fix through the whole chain ---------- */
+function fix(){
+ if(st.pending){applyReroute(st.pending);st.pending=null}
+ const tr=at(st.tp,st.ta),f=gpsSample(tr.x,tr.y,1);f.t=st.t;
+ st.fixes.push(f);if(st.fixes.length>24)st.fixes.shift();st.obs.push(f);if(st.obs.length>16)st.obs.shift();hit(2);
+ if(f.mp&&(!st.fixes[st.fixes.length-2]||!st.fixes[st.fixes.length-2].mp))addLog('GPS 出现多路径跳点','off');
+ const m=match(f);hit(3);
+ if(!m){addLog('附近没有候选道路，本点不匹配','off');return}
+ st.m=m;st.trail.push([m.x,m.y]);if(st.trail.length>16)st.trail.shift();
+ const pr=progress(st.route,m.x,m.y,st.along);st.dR=m.snap?0:pr.d;
+ if(st.dR<=15)st.along=pr.along;
+ hit(4);
+ if(st.dR>15){if(st.offSince==null){st.offSince=st.t;st.offFrames=0;addLog(`匹配点离路线 ${st.dR.toFixed(0)} m，开始计时`,'off')}st.offFrames++}
+ else{if(st.offSince!=null&&!st.pending)addLog('回到路线，偏航证据清零','');st.offSince=null;st.offFrames=0}
+ if(st.offSince!=null&&st.offFrames>=3&&st.t-st.offSince>=3-1e-6&&!st.pending){
+  if(st.lastRR!=null&&st.t-st.lastRR<10){if(!st.cool){st.cool=true;addLog('偏航已确认，但距上次重算不足 10 s，等待冷却','off')}}
+  else requestReroute(f)}
+ if(!st.pending){const list=annUpdate(st.ann,st.along);if(list.length)hit(6);say(list)}
+ if(st.onRoute&&st.ta>=st.tp.total-0.5&&st.route.total-st.along<=25){st.arrived=true;say([{text:'您已到达目的地，本次导航结束'}]);addLog('到达：真值到终点且匹配剩余 ≤ 25 m','rr');$('#play').textContent='重新开始'}
+}
+function requestReroute(f){
+ const m=st.m;st.lastRR=st.t;st.cool=false;hit(5);
+ addLog(`偏航确认（${st.offFrames} 帧、${(st.t-st.offSince).toFixed(0)} s）${f.mp||st.obs.slice(-4).some(o=>o.mp)?'，与多路径跳点有关，属误重算':''}`,'off');
+ say([{text:'您已偏离路线，正在重新规划',urgent:true}]);
+ const rest=m.to===GOAL?[GOAL]:astar(m.to,GOAL,m.from);
+ if(!rest){addLog('重算失败，保留原路线','off');return}
+ st.pending=[m.from].concat(rest);
+ addLog(`A* 重算：从 ${m.e.name} 的有向边终点出发`,'rr')}
+function applyReroute(nodes){
+ st.old.push(st.route.pts);if(st.old.length>3)st.old.shift();
+ const tr=at(st.tp,st.ta);st.route=mkRoute(nodes);st.tp=mkPath(st.route.pts);st.onRoute=true;
+ st.ta=progress(st.tp,tr.x,tr.y).along;st.along=st.ta;st.snapped=true;st.votes=0;st.offSince=null;st.offFrames=0;st.reroutes++;
+ st.ann=announcer(st.route,true);hit(5);hit(1);
+ addLog(`新路线发布：剩余 ${len(st.route.total-st.along)}，第 ${st.reroutes} 次重算`,'rr')}
+
+/* ---------- wrong turn: truth leaves the route at the next junction ---------- */
+function wrongTurn(){
+ if(st.arrived)return;
+ if(!st.onRoute){addLog('车辆已经在错路上，等重算','');ui();return}
+ const r=st.route;let k=-1;for(let q=1;q<r.nodes.length-1;q++)if(r.cum[q]>st.ta+8){k=q;break}
+ if(k<0){addLog('前方已没有路口','');ui();return}
+ const n=r.nodes[k],p=r.nodes[k-1],nx=r.nodes[k+1],di=N[n].i-N[p].i,dj=N[n].j-N[p].j;
+ const ok=(i,j)=>i>=0&&i<C&&j>=0&&j<R;const straight=[di,dj],right=[-dj,di],left=[dj,-di];
+ const turns=nid(N[n].i+di,N[n].j+dj)!==nx||!ok(N[n].i+di,N[n].j+dj);
+ const order=turns?[straight,right,left]:[right,left];let dir=null;
+ for(const d of order){const i=N[n].i+d[0],j=N[n].j+d[1];if(ok(i,j)&&nid(i,j)!==nx){dir=d;break}}
+ if(!dir){addLog('这个路口没有别的路可走','');ui();return}
+ const chain=[];let i=N[n].i+dir[0],j=N[n].j+dir[1];while(ok(i,j)){chain.push([N[nid(i,j)].x,N[nid(i,j)].y]);i+=dir[0];j+=dir[1]}
+ st.tp=mkPath(r.pts.slice(0,k+1).concat(chain));st.onRoute=false;
+ const should=r.man.find(m=>Math.abs(m.at-r.cum[k])<1),did=dir===straight?'直行':dir===right?'右转':'左转';
+ addLog(`将在${colN[N[n].i]}与${rowN[N[n].j]}路口走错：应${should?should.kind:'直行'}，实际${did}进入${edgeOf(n,nid(N[n].i+dir[0],N[n].j+dir[1])).name}`,'off');ui()}
+
+/* ---------- drawing ---------- */
+const pl=p=>p.map(q=>q[0].toFixed(1)+','+q[1].toFixed(1)).join(' ');
+function drawBase(){
+ let h=`<rect x="-50" y="-50" width="1180" height="820" fill="var(--land)"/>`;
+ [[1,0,'park'],[5,3,'park'],[2,3,'water'],[3,3,'water'],[5,0,'park']].forEach(c=>h+=`<rect x="${c[0]*S+16}" y="${c[1]*S+16}" width="${S-32}" height="${S-32}" rx="14" fill="var(--${c[2]})"/>`);
+ const w=e=>e.f<1?26:18;
+ E.forEach(e=>h+=`<line x1="${N[e.a].x}" y1="${N[e.a].y}" x2="${N[e.b].x}" y2="${N[e.b].y}" stroke="var(--roadE)" stroke-width="${w(e)+6}" stroke-linecap="round"/>`);
+ E.forEach(e=>h+=`<line x1="${N[e.a].x}" y1="${N[e.a].y}" x2="${N[e.b].x}" y2="${N[e.b].y}" stroke="var(--road)" stroke-width="${w(e)}" stroke-linecap="round"/>`);
+ rowN.forEach((n,j)=>h+=`<text class="lbl" x="${(j%2?3.5:1.5)*S}" y="${j*S-20}" text-anchor="middle">${n}</text>`);
+ colN.forEach((n,i)=>h+=`<text class="lbl" transform="translate(${i*S-20} ${(i%2?1.5:2.5)*S}) rotate(-90)" text-anchor="middle">${n}</text>`);
+ $('#base').innerHTML=h}
+function draw(){
+ let h='';
+ st.old.forEach(p=>h+=`<polyline points="${pl(p)}" fill="none" stroke="var(--ink2)" stroke-width="6" stroke-dasharray="16 14" opacity=".55"/>`);
+ h+=`<polyline points="${pl(st.route.pts)}" fill="none" stroke="var(--route)" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>`;
+ const A=N[START],B=N[GOAL];
+ h+=`<circle cx="${A.x}" cy="${A.y}" r="20" fill="var(--ok)" stroke="#fff" stroke-width="4"/><text x="${A.x}" y="${A.y+7}" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">A</text>`;
+ h+=`<circle cx="${B.x}" cy="${B.y}" r="20" fill="var(--err)" stroke="#fff" stroke-width="4"/><text x="${B.x}" y="${B.y+7}" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">B</text>`;
+ if(st.trail.length>1)h+=`<polyline points="${pl(st.trail)}" fill="none" stroke="var(--match)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>`;
+ const n=st.fixes.length;st.fixes.forEach((f,i)=>h+=`<circle cx="${f.x.toFixed(1)}" cy="${f.y.toFixed(1)}" r="${f.mp?8:6.5}" fill="var(--gps)" opacity="${(0.15+0.75*(i+1)/n).toFixed(2)}"/>`);
+ if(n){const f=st.fixes[n-1];h+=`<circle cx="${f.x.toFixed(1)}" cy="${f.y.toFixed(1)}" r="${f.acc.toFixed(1)}" fill="none" stroke="var(--gps)" stroke-width="2.5" stroke-dasharray="6 6"/>`}
+ const tr=at(st.tp,st.ta);h+=`<circle cx="${tr.x.toFixed(1)}" cy="${tr.y.toFixed(1)}" r="13" fill="none" stroke="var(--ink)" stroke-width="4"/>`;
+ if(st.m){const m=st.m,ang=Math.atan2(N[m.to].y-N[m.from].y,N[m.to].x-N[m.from].x)*180/Math.PI;
+  h+=`<g transform="translate(${m.x.toFixed(1)} ${m.y.toFixed(1)}) rotate(${ang.toFixed(1)})"><circle r="24" fill="var(--pos)" opacity=".18"/><path d="M20 0 L-13 -14 L-6 0 L-13 14Z" fill="var(--pos)" stroke="#fff" stroke-width="4" stroke-linejoin="round"/></g>`}
+ $('#dyn').innerHTML=h}
+const ARROWS={'左转':'M6 14 V-2 Q6 -8 0 -8 H-12 M-6 -14 L-12 -8 L-6 -2','右转':'M-6 14 V-2 Q-6 -8 0 -8 H12 M6 -14 L12 -8 L6 -2','到达':'M0 14 V-12 M-7 -5 L0 -12 L7 -5'};
+function ui(){
+ const r=st.route,s=st.along,f=st.fixes[st.fixes.length-1],m=st.m;
+ $('#v1').textContent=`全程 ${len(r.total)}，${r.man.length} 个转弯${st.reroutes?`，已重算 ${st.reroutes} 次`:''}`;
+ $('#v2').textContent=f?`第 ${f.seq+1} 个点 · 报告精度 ${f.acc.toFixed(1)} m · 实际误差 ${Math.hypot(f.x-at(st.tp,st.ta).x,f.y-at(st.tp,st.ta).y).toFixed(1)} m${f.mp?' · 多路径跳点':''}`:'等待第一个定位点';
+ $('#v3').textContent=m?`${m.e.name} · ${m.snap?`吸附路线（门限 ${m.gate.toFixed(0)} m${m.why?'，'+m.why:''}）`:'最近道路，未吸附路线'} · σ ${m.sigma.toFixed(1)} m`:'—';
+ const off=st.offSince!=null;
+ $('#v4').textContent=`离路线 ${st.dR.toFixed(1)} m${off?` · 已持续 ${(st.t-st.offSince).toFixed(0)} s / ${st.offFrames} 帧`:''}`;
+ const m4=$('#m4');m4.firstElementChild.style.width=Math.min(100,st.dR/30*100)+'%';m4.classList.toggle('hot',st.dR>15);
+ const t4=$('#t4');t4.firstElementChild.style.width=(off?Math.min(100,(st.t-st.offSince)/3*100):0)+'%';t4.classList.toggle('hot',off);
+ $('#v5').textContent=st.pending?'重算中：A* 从当前有向边终点出发…':st.lastRR!=null&&st.t-st.lastRR<10?`冷却中，还剩 ${(10-(st.t-st.lastRR)).toFixed(0)} s`:st.reroutes?`已重算 ${st.reroutes} 次`:'未触发';
+ const nx=r.man.find(q=>q.at>s+1);
+ $('#v6').textContent=st.arrived?'已到达目的地':nx?`前方${len(nx.at-s)}${nx.kind}，进入${nx.road}`:`${len(r.total-s)} 后到达目的地`;
+ $('#tarrow').setAttribute('d',ARROWS[nx&&!st.arrived?nx.kind:'到达']);
+ $('#v7').textContent=st.voice;
+ const now=performance.now();for(let i=1;i<=7;i++)$('#s'+i).classList.toggle('hit',now-(st.hits[i]||-1e9)<700);
+ $('#log').innerHTML=st.log.slice(0,30).map(l=>`<li class="${l.cls}"><span class="tm">${l.t.toFixed(0)} s</span>${esc(l.text)}</li>`).join('')}
+
+/* ---------- loop & controls ---------- */
+let last=performance.now(),uiT=0;
+function frame(now){const dt=Math.min(0.1,(now-last)/1000);last=now;
+ if(st.run&&!st.arrived){const d=dt*st.speed;st.t+=d;st.ta=Math.min(st.tp.total,st.ta+V*d);st.acc+=d;while(st.acc>=1){st.acc-=1;fix()}}
+ draw();if(now-uiT>120){uiT=now;ui()}requestAnimationFrame(frame)}
+$('#play').onclick=()=>{if(st.arrived){reset();st.run=true}else st.run=!st.run;$('#play').textContent=st.run?'暂停':'继续'};
+$('#wrong').onclick=wrongTurn;
+$('#reset').onclick=()=>{reset();$('#play').textContent=st.run?'暂停':'继续'};
+document.querySelectorAll('[data-sp]').forEach(b=>b.onclick=()=>{st.speed=+b.dataset.sp;document.querySelectorAll('[data-sp]').forEach(x=>x.setAttribute('aria-pressed',x===b))});
+$('#speak').onchange=e=>{if(!e.target.checked)try{speechSynthesis.cancel()}catch(x){}};
+const ro=new ResizeObserver(()=>$('#mapbox').classList.toggle('nar',$('#map').clientWidth<560));ro.observe($('#map'));
+drawBase();reset();$('#play').textContent=st.run?'暂停':'开始';requestAnimationFrame(frame);
+
+/* ===== 图解 ①：UBODT ===== */
+const UN=[[40,250],[160,250],[300,260],[440,250],[560,240],[60,140],[190,130],[320,150],[450,120],[110,40],[280,40],[520,40]],UL='ABCDEFGHIJKL';
+const UE=[[0,1],[1,2],[2,3],[3,4],[0,5],[1,6],[2,7],[3,8],[4,11],[5,6],[6,7],[7,8],[8,11],[5,9],[9,10],[6,10],[10,11],[7,10]];
+const ulen=(a,b)=>Math.hypot(UN[a][0]-UN[b][0],UN[a][1]-UN[b][1]);
+const uadj=UN.map(()=>[]);UE.forEach(([a,b])=>{uadj[a].push([b,ulen(a,b)]);uadj[b].push([a,ulen(a,b)])});
+function ubodtFrom(s,delta){const dist=new Map([[s,0]]),first=new Map(),prev=new Map(),done=new Set(),q=[[0,s]];
+ while(q.length){q.sort((a,b)=>a[0]-b[0]);const [d,u]=q.shift();if(done.has(u))continue;done.add(u);
+  for(const [v,l] of uadj[u]){const nd=d+l;if(nd>delta||done.has(v))continue;if(nd<(dist.has(v)?dist.get(v):Infinity)){dist.set(v,nd);prev.set(v,u);first.set(v,u===s?v:first.get(u));q.push([nd,v])}}}
+ const m=new Map();for(const [t,c] of dist)if(t!==s)m.set(t,{t,c,next:first.get(t),prev:prev.get(t)});return m}
+let uo=6,upick=null;
+$('#uo').innerHTML=UN.map((_,i)=>`<option value="${i}">${UL[i]}</option>`).join('');$('#uo').value=uo;
+function uDraw(){
+ const d=+$('#ud').value;$('#udv').textContent=d+' m';const UT=UN.map((_,s)=>ubodtFrom(s,d));
+ const rows=[...UT[uo].values()].sort((a,b)=>a.c-b.c);if(upick!=null&&!UT[uo].has(upick))upick=null;
+ const path=[];if(upick!=null){let u=uo,g=0;path.push(u);while(u!==upick&&g++<20){u=UT[u].get(upick).next;path.push(u)}}
+ const key=(a,b)=>Math.min(a,b)+'-'+Math.max(a,b),onE=new Set(path.slice(1).map((v,i)=>key(path[i],v)));
+ let h='';
+ UE.forEach(([a,b])=>{const on=onE.has(key(a,b)),A=UN[a],B=UN[b];h+=`<line x1="${A[0]}" y1="${A[1]}" x2="${B[0]}" y2="${B[1]}" stroke="${on?'var(--brand)':'var(--roadE)'}" stroke-width="${on?9:6}" stroke-linecap="round"/><text x="${(A[0]+B[0])/2}" y="${(A[1]+B[1])/2-7}" text-anchor="middle" font-size="12" fill="var(--ink2)">${ulen(a,b).toFixed(0)}</text>`});
+ UN.forEach((p,i)=>{const r=UT[uo].has(i),o=i===uo;h+=`<circle data-n="${i}" cx="${p[0]}" cy="${p[1]}" r="${o?18:14}" fill="${o?'var(--brand)':r?'var(--route)':'var(--raised)'}" stroke="${o||r?'#fff':'var(--ink2)'}" stroke-width="3"/><text x="${p[0]}" y="${p[1]+5}" text-anchor="middle" font-size="15" font-weight="700" fill="${o||r?'#fff':'var(--ink2)'}" pointer-events="none" style="stroke:none">${UL[i]}</text>`});
+ $('#ug').innerHTML=h;
+ $('#ut tbody').innerHTML=rows.length?rows.map(r=>`<tr data-t="${r.t}" class="${r.t===upick?'on':''}" tabindex="0"><td>${UL[r.t]}</td><td>${UL[r.next]}</td><td>${UL[r.prev]}</td><td class="num">${r.c.toFixed(0)} m</td></tr>`).join(''):'<tr><td colspan="4">δ 内没有可达的终点</td></tr>';
+ const total=UT.reduce((s,m)=>s+m.size,0);
+ $('#usum').textContent=`起点 ${UL[uo]} 有 ${rows.length} 行（深蓝为起点，蓝色为表里有的终点）；12 个节点整张表 ${total} 行，最多 132 行。`+(path.length>1?` 还原路径 ${path.map(i=>UL[i]).join(' → ')}：每一步查“当前节点 → ${UL[upick]}”那一行的“下一节点”。`:' 点表里的一行可还原路径。')}
+$('#ud').oninput=uDraw;
+$('#uo').onchange=e=>{uo=+e.target.value;upick=null;uDraw()};
+$('#ug').onclick=e=>{const n=e.target.getAttribute('data-n');if(n!=null){uo=+n;$('#uo').value=uo;upick=null;uDraw()}};
+const upickRow=e=>{const tr=e.target.closest('tr[data-t]');if(tr){upick=+tr.dataset.t;uDraw()}};
+$('#ut tbody').onclick=upickRow;$('#ut tbody').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();upickRow(e)}};
+uDraw();
+
+/* ===== 图解 ②：滑动窗口 + HMM（两条平行路的玩具例子） ===== */
+const YO=[-2,-3,-1,-4,-3,-2,-5,-6,-8,-10,-12,-13,-13,-12,-14,-11,-8,-5,-3,-28,-4,-2];
+const WX=YO.map((_,k)=>12*k+((k*7)%5-2)*0.8),WY=YO,PY=-20,CON=[0,100,200],WIN=16,SIG=[50,5,5];
+const emL=(d,s)=>-0.5*(d/s)**2;
+const cands=k=>[{r:0,x:WX[k],y:0,d:Math.abs(WY[k])},{r:1,x:WX[k],y:PY,d:Math.abs(WY[k]-PY)}];
+function trL(k,a,b){const eu=Math.hypot(WX[k+1]-WX[k],WY[k+1]-WY[k]);const sp=a.r===b.r?Math.max(0.5,Math.abs(b.x-a.x)):Math.min(...CON.map(c=>Math.abs(a.x-c)+20+Math.abs(c-b.x)));return Math.log(Math.min(eu,sp)/Math.max(eu,sp))}
+function viterbi(i0,i1,s){const C=[],sc=[],bp=[];for(let k=i0;k<=i1;k++)C.push(cands(k));
+ sc.push(C[0].map(c=>emL(c.d,s)));bp.push([0,0]);
+ for(let j=1;j<C.length;j++){const row=[],b=[];C[j].forEach(c=>{let best=-Infinity,bi=0;C[j-1].forEach((p,pi)=>{const v=sc[j-1][pi]+trL(i0+j-1,p,c);if(v>best){best=v;bi=pi}});row.push(best+emL(c.d,s));b.push(bi)});sc.push(row);bp.push(b)}
+ let last=sc[sc.length-1][0]>=sc[sc.length-1][1]?0:1;const path=[last];for(let j=C.length-1;j>0;j--){last=bp[j][last];path.unshift(last)}
+ return{C,path,i0}}
+const WH=[0,1,2].map(mode=>{const out=[];let snapped=true,votes=0;
+ for(let n=1;n<WY.length;n++){const v=viterbi(Math.max(0,n-WIN+1),n,SIG[mode]);const hmm=v.path[v.path.length-1];let r=hmm,why='';
+  if(mode===2){const sg=Math.max(8,SIG[mode]),gate=2.5*sg,dr=Math.abs(WY[n]),hd=v.C[v.C.length-1][hmm].d;let ok=dr<=gate&&dr<=hd+sg;
+   if(ok){votes=0;if(hmm===1)why=`HMM 选了平行路，但点离路线 ${dr} m ≤ 门限 ${gate} m、且路线拟合不差，稳定层吸附回路线。`}
+   else if(snapped&&dr<=gate&&++votes<2){ok=true;why='第一次否决，滞回先保持在路线上。'}
+   else{votes=0;why=dr>gate?`点离路线 ${dr} m，超出门限 ${gate} m，稳定层立即放手，采用 HMM 结果。`:'拟合规则否决，采用 HMM 结果。'}
+   snapped=ok;if(ok)r=0}
+  else if(hmm===1)why=mode===1?'σ = 5 m 时 GPS 点离平行路更近，发射分的差距超过换路的转移代价，Viterbi 把最后一点放到平行路。':'';
+  out[n]={r,why,v}}
+ return out});
+let wm=2,wn=12,wtimer=null;
+function wDraw(){
+ $('#wn').value=wn;$('#wnv').textContent=`第 ${wn+1} 个`;
+ const H=WH[wm],cur=H[wn],v=cur.v,i0=v.i0;let h='';
+ h+=`<rect x="${WX[i0]-4}" y="-47" width="${WX[wn]-WX[i0]+8}" height="62" rx="3" fill="var(--brand)" opacity=".07" stroke="var(--brand)" stroke-dasharray="2 2" stroke-width=".5"/>`;
+ h+=`<text x="${WX[i0]-3}" y="-42" font-size="5.2">窗口：第 ${i0+1}–${wn+1} 个点</text>`;
+ h+=`<line x1="-10" y1="${PY}" x2="272" y2="${PY}" stroke="var(--ink2)" stroke-width="2.6" opacity=".5"/>`;
+ CON.forEach(c=>h+=`<line x1="${c}" y1="0" x2="${c}" y2="${PY}" stroke="var(--ink2)" stroke-width="1.8" opacity=".5"/>`);
+ h+=`<line x1="-10" y1="0" x2="272" y2="0" stroke="var(--route)" stroke-width="3"/>`;
+ h+=`<text x="262" y="${PY-2}" text-anchor="end" font-size="5.2">平行路</text><text x="262" y="6.5" text-anchor="end" font-size="5.2">路线所在的主路 →</text>`;
+ h+=`<polyline points="${v.path.map((r,j)=>v.C[j][r].x.toFixed(1)+','+v.C[j][r].y).join(' ')}" fill="none" stroke="var(--match)" stroke-width="1.4" stroke-linejoin="round" opacity=".9"/>`;
+ for(let k=0;k<=wn;k++)h+=`<circle cx="${WX[k].toFixed(1)}" cy="${WY[k]}" r="1.5" fill="${k>=i0?'var(--gps)':'var(--line)'}"/>`;
+ for(let n=1;n<=wn;n++)h+=`<circle cx="${WX[n].toFixed(1)}" cy="${H[n].r?PY:0}" r="1.4" fill="${H[n].r?'var(--err)':'var(--ok)'}"/>`;
+ h+=`<line x1="${WX[wn]}" y1="${WY[wn]}" x2="${WX[wn]}" y2="${cur.r?PY:0}" stroke="var(--brand)" stroke-width=".6" stroke-dasharray="1.2 1"/><circle cx="${WX[wn].toFixed(1)}" cy="${cur.r?PY:0}" r="3.2" fill="none" stroke="var(--brand)" stroke-width="1"/>`;
+ $('#wmap').innerHTML=h;
+ const s=SIG[wm],x0=58,cw=37;let L=`<text x="6" y="44" font-size="13">平行路</text><text x="6" y="109" font-size="13">主路</text>`;
+ v.C.forEach((col,j)=>{const x=x0+j*cw,e=col.map(c=>Math.exp(emL(c.d,s))),mx=Math.max(...e);
+  col.forEach((c,ri)=>{const y=ri?40:105,on=v.path[j]===ri;L+=`<circle cx="${x}" cy="${y}" r="${(3+10*e[ri]/mx).toFixed(1)}" fill="${on?'var(--brand)':'var(--line)'}"/>`});
+  L+=`<text x="${x}" y="140" text-anchor="middle" font-size="11" fill="var(--ink2)">${v.i0+j+1}</text>`});
+ L+=`<polyline points="${v.path.map((r,j)=>(x0+j*cw)+','+(r?40:105)).join(' ')}" fill="none" stroke="var(--brand)" stroke-width="2.5" opacity=".7"/>`;
+ const lx=x0+(v.C.length-1)*cw;L+=`<rect x="${lx-17}" y="14" width="34" height="114" rx="8" fill="none" stroke="var(--match)" stroke-width="2.5"/><text x="${lx}" y="10" text-anchor="middle" font-size="12" fill="var(--match)">报告</text>`;
+ $('#wlat').innerHTML=L;
+ let wrong=0;for(let n=1;n<=wn;n++)wrong+=H[n].r;
+ $('#wsum').innerHTML=`第 ${wn+1} 个点报告在<b>${cur.r?'平行路（错）':'主路（对）'}</b>，到目前为止错路 ${wrong} / ${wn} 个点。${esc(cur.why)}`;
+}
+$('#wn').oninput=e=>{wn=+e.target.value;wDraw()};
+document.querySelectorAll('[data-wm]').forEach(b=>b.onclick=()=>{wm=+b.dataset.wm;document.querySelectorAll('[data-wm]').forEach(x=>x.setAttribute('aria-pressed',x===b));wDraw()});
+$('#wplay').onclick=()=>{if(wtimer){clearInterval(wtimer);wtimer=null;$('#wplay').textContent='播放';return}
+ if(wn>=WY.length-1)wn=1;$('#wplay').textContent='停止';wtimer=setInterval(()=>{if(wn>=WY.length-1){clearInterval(wtimer);wtimer=null;$('#wplay').textContent='播放';return}wn++;wDraw()},800)};
+wDraw();
+
+/* ===== 图解 ③：路口候选边 + σ 与发射分 ===== */
+const JSEG=[],JO=[5,-7];
+[[0,'主路'],[-10,'辅路']].forEach(([y,n])=>{const b=[-15,0,10,25];for(let i=0;i<3;i++)JSEG.push({a:[b[i],y],b:[b[i+1],y],n})});
+[[0,'横街 1'],[10,'横街 2']].forEach(([x,n])=>{const b=[-25,-10,0,15];for(let i=0;i<3;i++)JSEG.push({a:[x,b[i]],b:[x,b[i+1]],n})});
+const JD=[];JSEG.forEach((s,i)=>{const d=proj(JO[0],JO[1],s.a,s.b).d;JD.push({i,dir:'正',d,ok:s.n==='主路'&&s.a[0]===0},{i,dir:'反',d,ok:false})});
+const JR=JD.slice().sort((a,b)=>a.d-b.d),jrank=JR.findIndex(e=>e.ok)+1;let jk=8;
+function jDraw(){
+ const inc=new Set(JR.slice(0,jk).map(e=>e.i));let h='';
+ JSEG.forEach((s,i)=>{const t=JSEG[i].n==='主路'&&s.a[0]===0;h+=`<line x1="${s.a[0]}" y1="${s.a[1]}" x2="${s.b[0]}" y2="${s.b[1]}" stroke="${inc.has(i)?'var(--brand)':'var(--roadE)'}" stroke-width="${t?1.6:1.2}" stroke-linecap="round"/>`;
+  h+=`<circle cx="${s.a[0]}" cy="${s.a[1]}" r=".55" fill="var(--ink2)"/><circle cx="${s.b[0]}" cy="${s.b[1]}" r=".55" fill="var(--ink2)"/>`});
+ h+=`<path d="M0 2.6 H10" stroke="var(--ok)" stroke-width=".7" marker-end="url(#jar)"/><defs><marker id="jar" viewBox="0 0 6 6" refX="5" refY="3" markerWidth="4" markerHeight="4" orient="auto"><path d="M0 0 L6 3 L0 6Z" fill="var(--ok)"/></marker></defs>`;
+ h+=`<text x="1" y="6.4" font-size="2.6" fill="var(--ok)">真实道路：主路这一段向东</text>`;
+ h+=`<line x1="${JO[0]}" y1="${JO[1]}" x2="${JO[0]}" y2="0" stroke="var(--gps)" stroke-width=".4" stroke-dasharray="1 .6"/><text x="${JO[0]+1}" y="-3" font-size="2.6" fill="var(--gps)">7 m</text>`;
+ h+=`<circle cx="${JO[0]}" cy="${JO[1]}" r="1.3" fill="var(--gps)"/><text x="${JO[0]+2}" y="${JO[1]+1}" font-size="2.6">GPS 点</text>`;
+ h+=`<text x="-29" y="-0.8" font-size="2.6">主路</text><text x="-29" y="-10.8" font-size="2.6">辅路</text><text x="-1" y="-29" font-size="2.6" text-anchor="end">横街 1</text><text x="11" y="-29" font-size="2.6">横街 2</text>`;
+ $('#jx').innerHTML=h;
+ $('#jsum').innerHTML=`每段路有正、反两条有向边，共 ${JD.length} 条。比真实道路离 GPS 点更近的有 ${jrank-1} 条，真实那条排<b>第 ${jrank} 名</b>：候选 ${jk} 时${jrank<=jk?'<b>在</b>候选里，HMM 才有机会选对':'<b>不在</b>候选里，HMM 不可能选对'}。蓝色为进入候选的路段。`}
+document.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>{jk=+b.dataset.k;document.querySelectorAll('[data-k]').forEach(x=>x.setAttribute('aria-pressed',x===b));jDraw()});
+jDraw();
+function eDraw(){
+ const s=+$('#es').value;$('#esv').textContent=s+' m';
+ const X=d=>40+d/40*360,Y=p=>170-p*150,curve=ss=>{let p='';for(let d=0;d<=40;d+=0.5)p+=(d?' L':'M')+X(d).toFixed(1)+' '+Y(Math.exp(emL(d,ss))).toFixed(1);return p};
+ let h=`<line x1="40" y1="170" x2="400" y2="170" stroke="var(--line)"/><line x1="40" y1="20" x2="40" y2="170" stroke="var(--line)"/>`;
+ [0,10,20,30,40].forEach(d=>h+=`<text x="${X(d)}" y="188" text-anchor="middle" font-size="12" fill="var(--ink2)">${d} m</text>`);
+ h+=`<text x="34" y="24" text-anchor="end" font-size="12" fill="var(--ink2)">1</text><text x="34" y="174" text-anchor="end" font-size="12" fill="var(--ink2)">0</text>`;
+ if(s!==50)h+=`<path d="${curve(50)}" fill="none" stroke="var(--ink2)" stroke-width="2" stroke-dasharray="6 5"/><text x="398" y="${Y(Math.exp(emL(40,50)))-8}" text-anchor="end" font-size="12" fill="var(--ink2)">基线 σ 50 m</text>`;
+ h+=`<path d="${curve(s)}" fill="none" stroke="var(--brand)" stroke-width="3"/>`;
+ [[3,'真实道路 3 m','var(--ok)'],[15,'平行路 15 m','var(--err)']].forEach(([d,t,c],i)=>{const p=Math.exp(emL(d,s));h+=`<line x1="${X(d)}" y1="170" x2="${X(d)}" y2="${Y(p)}" stroke="${c}" stroke-width="2"/><circle cx="${X(d)}" cy="${Y(p)}" r="5" fill="${c}"/><text x="236" y="${74+i*20}" font-size="13" fill="${c}">● ${t}：${p.toFixed(2)}</text>`});
+ $('#em').innerHTML=h;
+ const ratio=Math.exp(emL(3,s)-emL(15,s));
+ $('#esum').innerHTML=`σ = ${s} m 时，真实道路的发射分是平行路的 <b>${ratio<10?ratio.toFixed(2):ratio<1e4?ratio.toFixed(0):ratio.toExponential(1)} 倍</b>。${ratio<1.2?'几乎分不出，只能靠转移分和路口拓扑，容易被别的因素带偏。':'能明显分开；但 σ 太小又会过分相信 GPS，持续偏差时会被带到平行路（见 ②中的 A）。'}`}
+$('#es').oninput=eDraw;eDraw();
+
+/* ===== 图解 ④：稳定层规则 ===== */
+const sb=$('#sb'),so={x:12,y:-13};
+sb.innerHTML='<g id="sbg"></g><circle id="sobs" class="drag" r="2.6" fill="var(--gps)" stroke="#fff" stroke-width=".6" tabindex="0" aria-label="GPS 点，可拖动或用方向键移动"/>';
+sb.style.touchAction='none';
+function sDraw(){
+ const s=+$('#ss').value;$('#ssv').textContent=s+' m';
+ const sg=Math.max(8,s),gate=2.5*sg,dr=Math.abs(so.y),dp=Math.abs(so.y-PY),hmmR=dr<=dp?0:1,hd=Math.min(dr,dp),rev=$('#srev').checked,prev=$('#sprev').checked;
+ const c1=dr<=gate,c2=dr<=hd+sg,c3=!rev;let snap=c1&&c2&&c3,hyst=false;if(!snap&&prev&&c1){snap=true;hyst=true}
+ const oy=snap?0:hmmR?PY:0;
+ let h=`<rect x="-70" y="${-gate}" width="140" height="${2*gate}" fill="var(--brand)" opacity=".08"/><line x1="-70" y1="${-gate}" x2="70" y2="${-gate}" stroke="var(--brand)" stroke-dasharray="2 1.5" stroke-width=".5"/><text x="-48" y="${Math.max(-gate-1.5,-30)}" font-size="3.8" fill="var(--brand)">门限 2.5σ = ${gate} m</text>`;
+ h+=`<line x1="-70" y1="${PY}" x2="70" y2="${PY}" stroke="var(--ink2)" stroke-width="2.4" opacity=".55"/><text x="48" y="${PY-2}" text-anchor="end" font-size="3.8">平行路</text>`;
+ h+=`<line x1="-70" y1="0" x2="70" y2="0" stroke="var(--route)" stroke-width="3"/><text x="48" y="6.5" text-anchor="end" font-size="3.8">导航路线 →</text>`;
+ h+=`<line x1="${so.x}" y1="${so.y}" x2="${so.x}" y2="0" stroke="var(--route)" stroke-width=".6" stroke-dasharray="1.2 1"/><text x="${so.x-1.5}" y="${so.y/2+1}" text-anchor="end" font-size="3.6" fill="var(--route)">${dr.toFixed(1)} m</text>`;
+ if(hmmR)h+=`<line x1="${so.x}" y1="${so.y}" x2="${so.x}" y2="${PY}" stroke="var(--match)" stroke-width=".6" stroke-dasharray="1.2 1"/><text x="${so.x+1.5}" y="${(so.y+PY)/2+1}" font-size="3.6" fill="var(--match)">${hd.toFixed(1)} m</text>`;
+ h+=`<circle cx="${so.x}" cy="${hmmR?PY:0}" r="2" fill="var(--match)"/><text x="${so.x+3}" y="${(hmmR?PY:0)+(hmmR?4.5:4.5)}" font-size="3.6" fill="var(--match)">HMM 结果</text>`;
+ h+=`<g transform="translate(${so.x} ${oy})"><circle r="4.5" fill="none" stroke="var(--brand)" stroke-width="1.1"/><path d="M${rev?-3:3} 0 L${rev?2:-2} -2.4 L${rev?1:-1} 0 L${rev?2:-2} 2.4Z" fill="var(--pos)"/></g>`;
+ $('#sbg').innerHTML=h;const c=$('#sobs');c.setAttribute('cx',so.x);c.setAttribute('cy',so.y);
+ const li=(cls,t)=>`<li class="${cls}">${t}</li>`;
+ $('#schk').innerHTML=li(c1?'y':'n',`门限：离路线 ${dr.toFixed(1)} m ≤ 2.5 × ${sg} = ${gate} m`)+li(c2?'y':'n',`拟合：${dr.toFixed(1)} ≤ 离 HMM 道路 ${hd.toFixed(1)} + ${sg} = ${(hd+sg).toFixed(1)} m`)+li(c3?'y':'n',`航向：${rev?'逆着路线走，夹角 > 100°':'顺着路线走'}`)+li('s','沿线不后退：本图只有一个点，不涉及')+li(hyst?'y':'s',hyst?'滞回：上次在路线上、点仍在门限内，第一次否决先保持':'滞回：未触发');
+ $('#ssum').innerHTML=snap?(hyst?'输出<b>仍在路线上</b>（滞回）；若下一个点还被否决，就离开路线。':hmmR?'输出<b>吸附到路线</b>：HMM 选了平行路，稳定层把它拉回来。':'输出<b>路线上的点</b>：HMM 本来就在路线上。'):`输出 <b>HMM 结果（${hmmR?'平行路':'主路'}）</b>，交给偏航判定按 15 m、3 s 计时。`}
+const spt=e=>{const p=sb.createSVGPoint();p.x=e.clientX;p.y=e.clientY;const q=p.matrixTransform(sb.getScreenCTM().inverse());so.x=Math.max(-45,Math.min(45,q.x));so.y=Math.max(-32,Math.min(10,q.y));sDraw()};
+let sdrag=false;
+sb.addEventListener('pointerdown',e=>{if(e.target.id==='sobs'||e.target.closest('#sbg')){sdrag=true;sb.setPointerCapture(e.pointerId);spt(e)}});
+sb.addEventListener('pointermove',e=>{if(sdrag)spt(e)});
+sb.addEventListener('pointerup',()=>{sdrag=false});
+$('#sobs').addEventListener('keydown',e=>{const m={ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0]}[e.key];if(m){e.preventDefault();so.x=Math.max(-45,Math.min(45,so.x+m[0]*2));so.y=Math.max(-32,Math.min(10,so.y+m[1]));sDraw()}});
+['#ss','#srev','#sprev'].forEach(id=>$(id).addEventListener('input',sDraw));
+sDraw();
+}
+</script>
+</body>
+</html>

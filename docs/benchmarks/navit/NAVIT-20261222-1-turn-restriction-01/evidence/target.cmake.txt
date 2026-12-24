@@ -1,0 +1,2 @@
+add_executable(localbench /tmp/claude-1000/s/889873783215/scratchpad/bench/localbench.cpp)
+target_link_libraries(localbench PRIVATE p1_ui)

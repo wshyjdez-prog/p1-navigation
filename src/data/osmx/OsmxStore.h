@@ -31,6 +31,11 @@ public:
     QString activeId() const;
     QVector<QString> datasetIds() const;
 
+    // Forgets one dataset whose local copy was deleted. When it was active there
+    // is no active dataset until the next publish(). Snapshots already held by
+    // consumers remain valid.
+    void remove(const QString& datasetId);
+
     // Test/session cleanup. Published snapshots held by consumers remain valid.
     void clear();
 

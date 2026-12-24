@@ -124,9 +124,9 @@ MainWindow::MainWindow(Theme& theme, QWidget* parent, const QString& importCache
     status->addWidget(notice_);
     status->addStretch();
 #ifdef P1_VOICE_AVAILABLE
-    auto* serviceStatus = label("真实路网 / A* / FMM  ·  本地中文语音 TTS/ASR", "caption");
+    auto* serviceStatus = label("真实路网 / A* / HMM  ·  本地中文语音 TTS/ASR", "caption");
 #else
-    auto* serviceStatus = label("真实路网 / A* / FMM  ·  本次构建未包含语音模块", "caption");
+    auto* serviceStatus = label("真实路网 / A* / HMM  ·  本次构建未包含语音模块", "caption");
 #endif
     serviceStatus->setWordWrap(false);
     status->addWidget(serviceStatus);
@@ -142,6 +142,7 @@ MainWindow::MainWindow(Theme& theme, QWidget* parent, const QString& importCache
     // 默认路线模式（偏好，地图菜单改动后随时保存）；在地图页创建前设置，菜单勾选与之一致。
     workflow->setRouteMode(userData_->preference(UserDataService::kScopeNavigation, UserDataService::kRouteMode)
                                == QLatin1String("driving") ? RouteMode::Driving : RouteMode::General);
+    workflow->setRouteAlgorithm(routeAlgorithmFromKey(userData_->preference(UserDataService::kScopeNavigation, UserDataService::kRouteAlgorithm)));
     connect(workflow,&NavigationWorkflow::mapPickRequested,this,[this]{setCurrentPage("map");});
     trace("workflow");
     auto* map=createMapPage(theme,workflow,importCacheDirectory);
@@ -150,6 +151,10 @@ MainWindow::MainWindow(Theme& theme, QWidget* parent, const QString& importCache
     trace("mapPage");
     connect(map,SIGNAL(toggleMapOnlyRequested()),this,SLOT(toggleMapOnly()));
     map_ = map;
+    // GPU 渲染开关：只有用户切换过才保存；换到没有 GPU 的设备时偏好保留但不生效。
+    if(userData_->preference(UserDataService::kScopeNavigation,UserDataService::kMapGpu)==QLatin1String("0"))
+        QMetaObject::invokeMethod(map,"setGpuRendering",Q_ARG(bool,false));
+    connect(map,SIGNAL(gpuRenderingChanged(bool)),this,SLOT(saveMapGpu(bool)));
     connect(map,SIGNAL(framePublished()),this,SIGNAL(mapFramePublished()));
     wireUserSystem(map);
 #ifdef P1_VOICE_AVAILABLE
@@ -161,7 +166,7 @@ MainWindow::MainWindow(Theme& theme, QWidget* parent, const QString& importCache
     registerPage("voice","语音助手","本地离线中文播报与语音指令，回调经 FFI 返回导航核心。",createVoicePage(theme,voice,voiceBridge));
     // 语音服务已启用时播报规划结果（不因规划而强制加载语音模型）。
     connect(workflow,&NavigationWorkflow::completed,voiceBridge,[voice,voiceBridge](const QString& kind,bool ok){
-        if(kind==QStringLiteral("A* 规划") && voice->running())
+        if(kind==QStringLiteral("路线规划") && voice->running())
             voiceBridge->announce(ok?QStringLiteral("路线规划完成"):QStringLiteral("路线规划失败，请调整起终点"),false);
     });
     // 地图页模拟导航的引导播报（转弯前后、限速、即将到达/到达、偏航重算）。
@@ -240,6 +245,7 @@ MainWindow::MainWindow(Theme& theme, QWidget* parent, const QString& importCache
                 result.minLon<=114.305 && result.maxLon>=114.305;
             QVector<QPointF> candidates; if(wuhan) candidates.append(QPointF(114.305,30.593));
             workflow->loadNearRoads(result,candidates,1.0); setCurrentPage("map"); } });
+    connectDatasetRemoval();
     userPage_ = new UserPage(theme,userData_);
     registerPage("history","收藏历史","收藏地点与最近路线，保存在本机 SQLite，重启后仍在。",userPage_);
     connect(userPage_,&UserPage::navigateToRequested,this,[this](QPointF geo,const QString& name){navigateTo(geo,name);});
@@ -268,6 +274,12 @@ MainWindow::MainWindow(Theme& theme, QWidget* parent, const QString& importCache
     setCurrentPage("import");
     refreshNavigation();
     trace("finish");
+}
+
+// 先停止导航，再由 Qt 逐个析构子对象。否则地图页析构时才停止，changed 信号会进入 wireUserSystem 的
+// 槽函数，而收藏页或本窗口自建的 UserDataService 可能已经析构（顺序取决于当前页）。
+MainWindow::~MainWindow() {
+    workflow_->stopNavigation();
 }
 
 QPushButton* MainWindow::addNavigation(const QString& id, const QString& text, const QString& icon, bool enabled) {
@@ -333,6 +345,10 @@ bool MainWindow::setCurrentPage(const QString& id) {
     for (auto it=buttons_.begin();it!=buttons_.end();++it) it.value()->setChecked(it.key()==id);
     applyMapLayout();
     return true;
+}
+
+void MainWindow::saveMapGpu(bool on) {
+    userData_->setPreference(UserDataService::kScopeNavigation,UserDataService::kMapGpu,on?QStringLiteral("1"):QStringLiteral("0"));
 }
 
 void MainWindow::toggleMapOnly() {
@@ -459,7 +475,7 @@ void MainWindow::notify(const QString& message) {
 }
 
 void MainWindow::wireUserSystem(QWidget* map) {
-    // 端点变化：同步“收藏当前起终点”按钮；改到别处的端点名称失效；路线模式变化即保存。
+    // 端点变化：同步“收藏当前起终点”按钮；改到别处的端点名称失效；路线模式与路径规划算法变化即保存。
     connect(workflow_,&NavigationWorkflow::changed,this,[this]{
         if(userPage_) userPage_->setCurrentEndpoints(workflow_->startPoint(),workflow_->endPoint());
         auto stale=[](const std::optional<std::pair<QPointF,QString>>& named,const std::optional<QPointF>& now){
@@ -468,6 +484,7 @@ void MainWindow::wireUserSystem(QWidget* map) {
         if(stale(endName_,workflow_->endPoint())) endName_.reset();
         userData_->setPreference(UserDataService::kScopeNavigation,UserDataService::kRouteMode,
             workflow_->routeMode()==RouteMode::Driving?QStringLiteral("driving"):QStringLiteral("general"));
+        userData_->setPreference(UserDataService::kScopeNavigation,UserDataService::kRouteAlgorithm,routeAlgorithmKey(workflow_->routeAlgorithm()));
         // 记住最近使用的标准 OSM 地图（启动恢复用），只在数据集切换时写一次。
         if(workflow_->datasetRevision()!=lastSavedDataset_&&workflow_->activeDataset()&&workflow_->state().network) {
             lastSavedDataset_=workflow_->datasetRevision();
@@ -481,7 +498,7 @@ void MainWindow::wireUserSystem(QWidget* map) {
         }
     });
     connect(workflow_,&NavigationWorkflow::completed,this,[this](const QString& kind,bool ok){
-        if(kind==QStringLiteral("A* 规划")&&ok) recordRouteHistory();
+        if(kind==QStringLiteral("路线规划")&&ok) recordRouteHistory();
     });
     Q_UNUSED(map);
 }
@@ -553,6 +570,38 @@ void MainWindow::toggleMapVoiceControl() {
     if(mapListenId_==0)
         QMetaObject::invokeMethod(map,"showVoiceStatus",Q_ARG(QString,QStringLiteral("语音服务未就绪，请稍后再试或在“语音助手”页检查麦克风")));
 #endif
+}
+
+// 数据导入页“删除所选数据集”：导航或计算中不允许删除正在使用的地图；删除成功后卸下地图、
+// 清掉启动恢复记录与该数据集的瓦片缓存。瓦片缓存目录取决于数据文件的修改时间，须在删除前取得。
+void MainWindow::connectDatasetRemoval() {
+    auto* page=qobject_cast<ImportPage*>(registry_["import"].widget);
+    page->setDatasetUsageQuery([this](const ImportResult& dataset){
+        ImportPage::DatasetUsage usage;
+        usage.inUse=workflow_->usesDataset(dataset.cachePath);
+        bool navigating=false;QMetaObject::invokeMethod(map_,"navigationActive",Q_RETURN_ARG(bool,navigating));
+        if(usage.inUse&&(navigating||workflow_->liveNavigation().active))
+            usage.blocked=QStringLiteral("正在用这份地图导航，请先停止导航再删除。");
+        else if(restoring_||(usage.inUse&&workflow_->busy()))
+            usage.blocked=QStringLiteral("地图正在加载或计算，请等它完成或取消后再删除。");
+        return usage;
+    });
+    connect(page,&ImportPage::datasetRemoving,this,[this](const ImportResult& dataset){
+        removedTileCache_.clear();
+        QMetaObject::invokeMethod(map_,"tileCacheDirectory",Q_RETURN_ARG(QString,removedTileCache_),Q_ARG(p1::app::ImportResult,dataset));
+    });
+    connect(page,&ImportPage::datasetRemoved,this,[this](const ImportResult& dataset,const QString& error){
+        if(!error.isEmpty()) {notify(QStringLiteral("删除数据集失败：%1").arg(error));return;}
+        workflow_->unloadDataset(dataset.cachePath);
+        QMetaObject::invokeMethod(map_,"discardTileCache",Q_ARG(QString,removedTileCache_));
+        if(userData_->preference(UserDataService::kScopeApp,UserDataService::kLastDataset)==dataset.cachePath) {
+            userData_->setPreference(UserDataService::kScopeApp,UserDataService::kLastDataset,QString());
+            userData_->setPreference(UserDataService::kScopeApp,"startup.lastCenter",QString());
+        }
+        // 算法页只在打开时和点“刷新数据集”时读取列表；地图菜单每次打开都会刷新。
+        if(auto* refresh=findChild<QPushButton*>("refreshMapDatasets")) refresh->click();
+        notify(QStringLiteral("已删除本地数据集：%1").arg(dataset.fileName));
+    });
 }
 
 bool MainWindow::restoreLastMap() {
@@ -673,7 +722,7 @@ void MainWindow::showHelp() {
     layout->setContentsMargins(24,24,24,24); layout->setSpacing(24);
     layout->addWidget(label(QStringLiteral("P1 导航 · %1").arg(QCoreApplication::applicationVersion()), "sectionTitle"));
     layout->addWidget(label("1. 数据导入：导入 OSMX、PBF、OSM XML 或 gzip/bzip2 压缩的 OSM 数据；下次启动自动恢复上次地图。\n"
-        "2. 地图导航：右键设置起点/终点或“收藏此地点”，点“导航”规划 A* 路线并开始导航；底部选择模拟定位或真实 GeoClue2 定位，可暂停/倍速/拖离路线测试偏航重算。\n"
+        "2. 地图导航：右键设置起点/终点或“收藏此地点”，点“导航”规划路线并开始导航（菜单可选路线模式与路径规划算法）；底部选择模拟定位或真实 GeoClue2 定位，可暂停/倍速/拖离路线测试偏航重算。\n"
         "3. 语音助手：本地中文播报与识别。可说“开始导航”“暂停”“继续”“还有多远”“重新规划”“导航到 + 收藏名称”“放大/缩小”“关闭语音播报”。\n"
         "4. 收藏历史：收藏地点与最近路线保存在本机，可一键再次导航。\n"
         "5. 离线数据：查看随应用分发的离线包，从本地仓库增量下载更新，并校验完整性。\n\n"

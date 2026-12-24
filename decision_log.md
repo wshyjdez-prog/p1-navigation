@@ -43,6 +43,12 @@
 | `DEC-20261203-1-map-matching-01` | 连续地图匹配（FMM/HMM）在高密度路网的错路 / 1 授权，主责 3，影响 4（偏航判定）、5（车辆显示） | 已完成（Navit 对标受阻待补） | A 参数调整（自适应误差）+扩大候选、B A+输出稳定层 | B（清理后加稳定层 σ 下限 8 m 并复测）；试验开关与试验程序已清理 | project.md 2026-12-03 地图匹配记录；AI 日志 40； `NAVIT-20261203-1-map-matching-01`；试验数据 `docs/benchmarks/trials/DEC-20261203-1-map-matching-01/` |
 | `DEC-20261210-2-offline-update-01` | 离线包下载与增量更新 / 2（含 X07 跨组接口选择） | 本次忽略（单方案；新增源码未构建、未测试） | X07：A 传输抽象+本地/离线仓库、B Qt Network HTTP、C 仅本地镜像；增量策略：文件级清单差分、二进制 delta patch、整包替换 | X07 选 **A**（HTTP 预留 seam，`http(s)://` 明确拒绝）；增量选 **文件级清单差分 + 未变化文件本地复用 + 断点续传**；其余候选与 delta/整包未实现、未清理 | project.md 2026-12-10 记录与 X07 接口行；ai_log 对话 50；NAVIT-20261201-2-storage-adapter-01（受阻） |
 | `DEC-20261213-4-g6-integration-01` | G6 导航引擎接入（X06 第 4 次）/ 4 | 已完成（适配层交付；整组端到端/真实 GPS 待后续） | 方案 A 替换为 G6 真实 HTTP 实现、方案 B 继续本组自研状态机（第 3 次已采用） | 方案 A：`G6NavigationClient` 实现 `NavigationController`，消费 G6 HTTP 服务替换自研状态机/偏航/引导；详见 `docs/G6-联调测试报告.md` | project.md 进度表 4 号行；ai_log 对话 48；Navit：不适用（纯 HTTP 客户端适配，无算法选型） |
+| `DEC-20261222-1-turn-restriction-01` | 行车转向限制与路网模型 / 1 授权，主责 3，涉及 2、4 | 已完成（Navit 对标受阻待补） | B1 按边搜索 A*（含 B1N：禁止原地掉头）、B2 拆分受限路口节点 | B1N；B1（不禁掉头）、B2 与试验开关已清理 | Comparison.md；project.md 2026-12-22 记录；ai_log 对话 56；NAVIT-20261222-1-turn-restriction-01 |
+| `DEC-20261222-1-route-kernel-01` | 行车查询内核 / 1 授权，主责 3；X04 选方案 C | 已完成（Navit 对标受阻待补） | C1 G4 CH、C2 G4 双向 A* | C1；其后由 `DEC-20261222-1-route-selector-01` 改为并存 | Comparison.md；project.md 2026-12-22 记录；ai_log 对话 60；NAVIT-20261222-1-route-kernel-01 |
+| `DEC-20261222-1-route-selector-01` | 路径规划算法可切换 / 1 授权，主责 3 | 已完成（Navit 对标受阻待补） | A*、G4 双向 A*、G4 CH（沿用上一条的试验） | 三种并存，默认 CH，地图菜单切换 | Comparison.md；project.md 2026-12-22 记录；ai_log 对话 62；NAVIT-20261222-1-route-selector-01 |
+| `DEC-20261222-render-style-01` | 底图道路分级、并行生成与路线显示 / 编号待确认，主责 5；X08 只借鉴 G8 思路 | 已完成（Navit 对标受阻待补；5 号待评审） | B1 道路分级+4 线程、B2 = B1+箭头/已走路段/沿路路名 | B2，去掉箭头和已走路段，灰色分级；试验开关已清理 | Comparison.md 第 6、8、9 节；NAVIT-20261222-render-style-01 |
+| `DEC-20261222-1-offroute-direction-01` | 偏航判定加入行驶方向 / 1 授权，主责 4；X06（借鉴 G6 思路） | 已完成（Navit 对标受阻待补；4 号、3 号待评审） | B1 15 m + 逆行判断、B2 G6 完整偏航规则（50 m、道路、方向） | B1；B2 与试验开关已清理 | Comparison.md；project.md 2026-12-22 记录；ai_log 对话 64；NAVIT-20261222-1-offroute-direction-01 |
+| `DEC-20261223-1-buildings-3d-01` | 3D 建筑的网格与绘制方式 / 1 授权，主责 5、2 | 已完成（Navit 对标受阻待补；5 号、2 号待评审） | A 合并网格、B 实例化墙面、C 合并网格加远处简化 | C |
 
 ### DEC-20261201-1-route-progress-01：偏航距离/沿线里程改用开源几何
 
@@ -1263,3 +1269,330 @@ Windows Qt 6.12 Release 预检中 A 相对 B 的中位耗时低约 3.0%，P95 �
 - Navit 登记 `NAVIT-20261204-3-routing-snap-02`，关联 `NAVIT-20261204-3-routing-snap-01`。正式 G6 联调状态独立登记。
 - 交付复验记录：最终 Release 正常安装。根工程首轮 35/36，新增事件用例重新生成 Qt 测试目标后复验通过，独立算法 6/6。200 m 热批量零重复建表。1 km 330 s 会话一次装载，进程树峰值 103.15 MiB，换图和退出完成资源结算。该结果已通过 Stage 05 独立审核，AI 使用日志 48。
 - 2026-12-05 收尾通过。固定 main 的真实 Git 对象已恢复，交付补丁在独立本地分支通过核验。安装态主窗口通过批量、连续匹配及正常停退。正式使用方式及现有性能依据见 [3 号交付实测](docs/verification/member3-fmm-release.md)。C 的算法及资源设计沿用 Stage 05 版本。正式源码、说明与必要证据通过 GitHub 个人交付分支交付。
+
+### DEC-20261223-1-buildings-3d-01：3D 建筑的网格与绘制方式
+
+- 日期和负责人：2026-12-23；1 号授权，模块主责 5（渲染）、2（导入）。状态：**已完成**（Navit 对标受阻待补；5 号、2 号待评审；真实显卡未测）。不涉及跨组接口。
+- 起因：后续要做 3D 导航，需要能倾斜、旋转的真 3D 地图。
+- 要求原文：“我后面还要做3D视图的导航，因此做真3D，保留GPU绘制功能，没有GPU就默认关闭GPU绘制。自行寻找开源数据填充这两个城市的高度数据。可以查找开源算法并使用开源算法来完成。”
+- 试验范围确认（2026-12-23，选项）：“A + B + C”；数据下载：“下载这两份 (推荐)”。
+
+| 组合 | 内容 |
+| --- | --- |
+| A | 每个 16 级瓦片的墙和屋顶合成一个网格，做法类似 MapLibre 的建筑拉伸 |
+| B | 屋顶同 A；每面墙是一个 GPU 实例，由着色器展开 |
+| C | A，加远处简化：轮廓误差小于 1 像素时使用简化网格，省略矮小建筑 |
+
+三种都用开源 [earcut.hpp](third_party/earcut/SOURCE.md)（ISC）切分屋顶。没有选 MapLibre Native：需要替换整套底图和样式。没有选 Qt3D：统一环境未安装，也难与现有叠加层共用。
+
+| 指标（3 轮中位数，软件 OpenGL） | A | B | C |
+| --- | ---: | ---: | ---: |
+| 每帧，武汉 街区 / 片区 / 全景 | 6.2 / 8.6 / 13.1 ms | 6.6 / 9.4 / 15.3 ms | 6.2 / 8.6 / **11.6 ms** |
+| 每帧，新加坡 街区 / 片区 / 全景 | 13.5 / 17.2 / 29.6 ms | 14.5 / 19.5 / 36.3 ms | 13.5 / 16.4 / **23.1 ms** |
+| 每帧 P95，新加坡全景 | 31.5 ms | 38.3 ms | **25.0 ms** |
+| 建筑模型，新加坡全景 | 6.5 MiB | **3.0 MiB** | 4.6 MiB |
+| 三角形，新加坡全景 | 258,864 | 258,864 | **177,862** |
+| 峰值内存（试验程序），新加坡全景 | 304 MiB | 291 MiB | 291 MiB |
+| 与 A 画面差异明显的像素 | — | 0% | 不超过 0.1% |
+
+- 街区、片区、全景为视野宽 750、1500、3000 米，倾斜 50 度。只画地面约 4.2 ms，已包含在内。吞吐量不适用。
+- 契合度：三种都是高。共用同一相机、索引和图层，规划、匹配和平面地图不受影响。B 另需实例化支持（OpenGL 3.3 或 ES 3.0），A、C 只需 ES 2.0。
+- AI 建议：**C**。近处与 A 相同，远处最快；3D 导航会长时间看向远处。
+- 最终选择：**C**。确认原文（2026-12-23）：“用 C”。选择理由：待组员填写。
+- 作废的数据：第一次测量时截图后没有重新绑定缓冲，帧耗时无效，已丢弃重测。
+
+#### 高度数据
+
+- 直接使用 3D-GloBFP 不可行：新加坡误差中位数 16.4 米，真实 4 到 10 米的房子被估成约 26 米。
+- 改为用每座城市自己的已标注建筑训练模型，3D-GloBFP 只作为输入之一。误差中位数：新加坡 2.4 米，武汉 4.8 米；误差在一层或 25% 以内的比例为 67% 和 50%。
+- 武汉有 3,744 栋只标了“1 层”，其中 745 栋是公寓楼，卫星估高中位数 17.7 米，判断为误填，全部改用估算值。
+- 说明与许可见 [建筑高度数据](resources/building-heights/README.md)。
+
+#### 文件清单（试验时）
+
+- 共用，保留：`src/pal/linux/renderer/MapCamera.h`、`BuildingMesh.{h,cpp}`、`BuildingLayer.{h,cpp}`；`src/ui/map/BuildingStore.{h,cpp}`、`MapGlLayer.h`、`MapView.cpp`；导入的 `building_heights` 表；`tools/building-heights/`、`resources/building-heights/`、`third_party/earcut/`；`tests/Buildings3DTests.cpp`。
+- 仅 B：`WallInstance`、`BuildingMesh::walls`、`buildMesh()` 的 `instancedWalls`、`kWallVertex` 与 `BuildingLayer` 的实例化绘制。
+- 仅 C：`simplified()`、`buildMesh()` 的 `simplify`、`BuildingStore::tiles()` 的远近判断、测试 `simplifiedMeshKeepsShape`。
+- 试验专用，选定后删除：`BuildingVariant`、`BuildingStore::setVariant()`；`tools/bench/Buildings3DTrial.cpp`、`Map3DWindowTrial.cpp`；`CMakeLists.txt` 的 `P1_BUILD_3D_TRIAL`。
+- 证据：[试验程序、数据与截图](docs/benchmarks/trials/DEC-20261223-1-buildings-3d-01/)；对标 `NAVIT-20261223-1-buildings-3d-01`；日志：ai_log 对话编号 67。
+
+#### 清理与复测（2026-12-23）
+
+- 已删除：B 的 `WallInstance`、`walls`、`instancedWalls`、`kWallVertex` 和实例化绘制；`BuildingVariant`、`setVariant()`；两个试验程序和 `P1_BUILD_3D_TRIAL`。A 是 C 的近处部分，随 C 保留。检查后代码中没有残留引用。
+- 画面：6 个场景与试验时的 C 逐像素相同。
+- 性能：删除试验程序前复测。编译后立即测的 3 轮比试验高 1% 到 9%；空闲后再测 1 轮，全景为武汉 11.8、新加坡 23.1 ms，与试验的 11.6、23.1 ms 相当。峰值内存不变。4 轮数据都在 `results-final.txt`。
+- 测试：全量 CTest 41/41；软件 OpenGL 下 3D 窗口测试、GPU 与 CPU 平面画面对比通过。
+
+### DEC-20261222-1-turn-restriction-01：行车路线遵守转向限制
+
+- 日期和负责人：2026-12-22，1 号授权的跨模块修改；路网模型主责 3，导入主责 2，重新规划涉及 4。状态：**已完成**（Navit 对标受阻待补）。
+- 起因：与 G2 路网项目对比（[Comparison.md](Comparison.md)）发现，新加坡 20/165 条行车路线违反转向限制，另有两处准入错误。X02 选择方案 B：保留本组 Boost 模型，参照 G2 的规则范围自行实现。G2 仓库（`d3e69f1`）没有许可证文件，未复制其代码。
+- 确认原文（组员 1）：“方案 B，试验 B1+B2”。
+- 基线：`21cd587` 加本机已有的未提交修改（OSMX v2 兼容等，已保留）。
+
+#### 候选
+
+| 组合 | 算法与数据结构 | 入选 |
+| --- | --- | --- |
+| B1 | 按有向边搜索的 A*，状态为“从哪条边到达”；复用现有 CSR，优先队列；禁转为有序表 | 是 |
+| B1N | B1 加“只有别无合法走法时才原地掉头”。试验中发现掉头影响导航进度后增加，属于 B1 的变体 | 是 |
+| B2 | 每条带禁转的进入边使用 via 节点的独立副本，副本只保留允许的出边；另建一份 CSR，仍用 `boost::astar_search` | 是 |
+| C | 把 G2 的建图与寻路整体移植为 C++ | 否 |
+| D | 外挂 G2 的 Node 服务 | 否 |
+
+#### 实测
+
+环境、方法与原始数据见 [NAVIT-20261222-1-turn-restriction-01](docs/benchmarks/navit/NAVIT-20261222-1-turn-restriction-01.md)。
+
+| 指标 | 改动前 | B1 | B1N（B1 + 禁止原地掉头） | B2 |
+| --- | ---: | ---: | ---: | ---: |
+| 违反转向限制的行车路线，新加坡 | 20/165 | 0 | 0 | 0 |
+| 穿过禁行节点的路线，武汉 / 新加坡 | 8 / 3 | 0 / 1（有提示） | 0 / 1（有提示） | 0 / 1（有提示） |
+| 含原地掉头的路线，新加坡 | 0 | 4/165 | **1/165** | 4/165 |
+| 行车查询，武汉，中位 / P95 | 1.15 / 3.97 ms | 1.59 / 7.53 ms | 1.49 / 7.57 ms | **1.22 / 4.41 ms** |
+| 行车查询，新加坡，中位 / P95 | 1.22 / 11.2 ms | 1.85 / 45.1 ms | 1.83 / 68.2 ms | **1.62 / 28.4 ms** |
+| 建网中位，武汉 / 新加坡 | 65 / 114 ms | 72 / 142 ms | 74 / 140 ms | 79 / 148 ms |
+| 建网增加内存，武汉 / 新加坡 | 66.7 / 78.2 MiB | 66.6 / 76.6 MiB | 66.6 / 76.5 MiB | 75.3 / 85.9 MiB |
+| 新加坡路线总里程 | 1047.8 km | 1050.6 km | 1052.3 km | 1050.6 km |
+| 全量 CTest | — | 37/37 | 37/37 | 37/37 |
+
+- 数据：武汉 10 km、新加坡 5 km，各 200 对相同随机点（成功 158 / 165 条，三种做法成功数相同）。三种做法各跑 3 轮，表中是三轮的中位数；“改动前”用旧缓存单轮测得，仅作参考。
+- B1 与 B2 总里程一致，并与小图穷举搜索逐条一致，可互相印证。对方（G2）的规则解析器独立核对 B1N、B2 的路线，违规均为 0。
+- **原地掉头会影响导航**：掉头返回时，现有沿程进度停在去程位置，行进方向也相反（用一条折返路线实测）。B1N 只在没有其他合法走法时才掉头；B2 按节点搜索，不能普遍加入这条规则。
+- B1N 的 P95 较高，是因为算不出路线时要逐级放宽条件再搜索。
+- 契合度：三者对外接口相同，导入、应用层与重新规划的改动共用；差别只在 `detail/TurnSearch.inl` 内。
+- `user-system` 的语音按钮用例偶发失败（离线识别听错）。改动前编译的程序 24 次中也失败 1 次，与本次无关。
+
+#### 建议与最终选择
+
+- AI 建议 **B1N**：耗时差距相对读取路网可忽略，掉头路线更少，不多占内存。看重查询速度则选 B2。
+- 最终选择：**B1N**。确认原文（组员 1，2026-12-22）：“用 B1（禁掉头）”。选择理由：待组员填写。
+
+#### 文件清单
+
+- 共用，保留：`src/app/TurnRestrictions.{h,cpp}`；`RoadModel.h` 的 `TurnBan`、`Input::bans/blocked_nodes`、`route(..., arriving)`；`OsmImportParser.cpp`、`ImportedRoads.cpp`、`Sqlite.h`、`OsmxParser.cpp`、`NavigationRuntime.h`、`NavigationWorkflow.cpp`、`NavigationWorkflowLive.cpp`、`MapPage.cpp`（说明文字）、两个 `CMakeLists.txt` 与测试。
+- 已删除：`detail/TurnSearch.inl`（含 B2 的拆分图与搜索；B1N 部分并入 `ModelImpl.h`）、`Trial` 与环境变量 `P1_TURN_MODEL`、`src/algorithms/CMakeLists.txt` 的对应条目、`RoadModelTests.cpp` 中对三种做法的循环。仓库内已无残留引用。
+
+#### 清理后验证（2026-12-22）
+
+- 清理后复测（武汉 / 新加坡，3 轮中位数）：行车查询中位 1.49 / 1.80 ms，P95 7.98 / 67.6 ms；建网 70.7 / 141.4 ms；内存 66.7 / 76.7 MiB。354 个查询的结果与试验版逐条相同；G2 规则解析器核对违规为 0。
+- 路网模型测试 12/12，其中随机用例改为与同一规则的穷举结果逐条相等。全量 CTest 跑两次：一次 37/37，一次 36/37，失败项为 `voice-bridge` 的语音识别用例（“暂停导航”被听成“三挺导航”）。该用例不涉及寻路，语音代码未改；合成语音带随机噪声，单独重复 100 次全部通过。改动前的程序 120 次未失败，但也出现过一次听错（“停止到行”）。
+
+#### 规则补充：需许可的道路与门禁（2026-12-22，**已撤回**）
+
+- 与 G2 模型第二次对比后，组员 1 选择方案 B，确认原文：“改（方案 B）”。只补准入规则，搜索算法不变，不触发第 7 节的方案试验。
+- 规则：最具体的通行标签（`motorcar` > `motor_vehicle` > `vehicle` > `access`）为 `permit` 时，道路和门禁都按禁行处理；没有其他路时仍放行，结果中提示“路线经过标注为禁行、私有或需许可的道路或门禁”。一般模式不变。
+- 路线：武汉 6 条、新加坡 3 条改道，经过需许可路段或禁行门禁的路线从 7 / 4 条降到 1 / 1 条；剩下的两条没有其他路，都已提示，且各只经过一处门禁。成功路线数不变（158 / 165），转向违规仍为 0。
+- 代价：武汉 6 条改道多绕 147–2,795 m，新加坡 3 条各多 5 m。
+- 性能（3 轮中位数）：行车查询中位 1.59 / 1.79 ms，P95 6.8 / 64.2 ms；建网 72.6 / 142.3 ms，与改动前相当。
+- 测试：路网模型 13/13，全量 CTest 37/37。
+- **不需要重新导入数据**（以 2026-12-22 已含转向限制的数据为准）。
+- 与 Navit 不同：Navit 0.5.7 的车辆配置把 `permit` 当作未知值并放行。
+- 代码：`RoutingProfile.*`（`carNeedsPermit`）、`TurnRestrictions.cpp`、`RoadModel.h`（`InputEdge::restricted`）、`ModelImpl.h`、`NavigationWorkflow.cpp`。以上代码已删除。
+
+#### 撤回 `permit` 规则（2026-12-22，当前口径）
+
+- 组员 1 确认原文：“还原到对 permit 放行，以对标Navit”。
+- 撤回范围：只撤回 `permit` 规则。带 `permit` 的道路和门禁恢复放行，不再提示；转向限制、明确禁行（`no`/`private`）的门禁规则和禁止原地掉头都保留。
+- 核对：武汉、新加坡两种模式共 721 个查询，路线与加入该规则之前逐条相同；转向违规仍为 0。
+- 测试：路网模型 12/12，全量 CTest 37/37。业务用例 `drivingAccessFollowsNavit` 固定了“`permit` 放行、私有门禁避开”的行为。
+- 已知影响：武汉 7/158、新加坡 3/165 条测试路线会经过需许可的路段或门禁，界面没有提示。
+
+### DEC-20261222-1-route-kernel-01：行车查询接入 G4 寻路内核
+
+- 日期和负责人：2026-12-22，1 号授权的跨模块修改；路网模型主责 3，重新规划涉及 4。状态：**已完成**（Navit 对标受阻待补）。
+- 起因：与 G4 组 xingdao（`dc9bfa2`，MIT 许可）对比，全部数据、方法和限制见 [Comparison.md](Comparison.md)。X04 选择方案 C：行车查询换成对方内核，保留现有 A* 作后备。
+- 确认原文（组员 1）：选项“C 行车查询换成 CH”。选择前已说明建议方案为 B（保留内核、补功能）。
+- 基线：`21cd587` 加本机已有的未提交修改（含转向限制）。
+
+#### 候选
+
+| 组合 | 算法与数据结构 | 入选 |
+| --- | --- | --- |
+| C1 | CH（收缩层次）；每条机动车道路为一个节点，只连接合法转弯；后台准备 | 是 |
+| C2 | 双向 A*（BAE*，8 个地标）；同一张图；后台准备 | 是 |
+| — | 对方单向 A*、Dijkstra：同规则下比现有 A* 慢 | 否 |
+| — | 对方内核直接使用、不补规则：新加坡 20/165 条路线违规转弯 | 否 |
+
+#### 实测
+
+| 指标 | 现有 A* | C1 CH | C2 双向 A* |
+| --- | ---: | ---: | ---: |
+| 查询，武汉，中位 / P95 | 1.52 / 7.12 ms | 0.19 / 0.32 ms | 1.18 / 7.68 ms |
+| 查询，新加坡，中位 / P95 | 1.76 / 66.9 ms | 0.11 / 45.1 ms | 1.33 / 45.2 ms |
+| 查询，武汉到十堰 | 19 ms | 0.27 ms | 21 ms |
+| 后台准备，武汉 / 新加坡 / 十堰 | 无 | 4.3 / 0.71 / 6.6 s | 0.94 / 0.81 / 2.7 s |
+| 长期增加内存，武汉 / 新加坡 / 十堰 | 无 | 45 / 32 / 102 MiB | 126 / 107 / 398 MiB |
+| 路线与现有 A* 不同 | — | 0/323 | 0/323 |
+| 全量 CTest | 37/37 | 37/37 | 37/37 |
+
+- 契合度：两者对外接口相同，导入、匹配、引导与坐标投影不变；`RoadModel` 只新增“准备”接口。
+
+#### 建议与最终选择
+
+- AI 建议 **C1**：查询最快、内存更少、准备可以取消。
+- 最终选择：**C1**。确认原文（组员 1，2026-12-22）：选项“C1 CH”。选择理由：待组员填写。
+
+#### 文件清单
+
+- 共用：`src/algorithms/external/xingdao/{LICENSE,algorithms.hpp,graph_types.hpp}`；`roadmodel/DrivingKernel.cpp`、`roadmodel/detail/DrivingKernel.h`；`RoadModel.h`、`detail/ModelImpl.h`、`core/BoostAStar.h`（`RoutePath::algorithm`）；`NavigationWorkflow.{h,cpp}`、`NavigationWorkflowLive.cpp`；`src/algorithms/CMakeLists.txt`；`RoadModelTests.cpp`、`BusinessTests.cpp`。
+- 仅 C1，保留：`external/xingdao/{ch.cpp,SOURCE.md}`，`DrivingKernel.cpp` 的 `ChKernel`。
+- 仅 C2，已删除：`external/xingdao/bidirectional_astar_*.{hpp,cpp}`、`a4_bidirectional_astar_c_api.cpp`，`DrivingKernel.cpp` 的 `BidirectionalKernel` 与 C 接口声明，CMake 中的 `__declspec` 选项。
+- 试验开关，已删除：环境变量 `P1_ROUTE_KERNEL`、`P1_ROUTE_KERNEL_SYNC`。仓库源码内已无残留引用。
+
+#### 清理后验证（2026-12-22）
+
+- 路网模型 14/14；线程与内存检查工具无告警；全量 CTest 两次 37/37；真实数据导航（偏航、重算并到达）武汉、新加坡通过。
+- 323 条行车路线与 A* 完全相同，转向违规 0。查询中位 1.55 → 0.18 ms（武汉）、1.77 → 0.11 ms（新加坡）、18.8 → 0.30 ms（武汉到十堰）。
+- 环境、方法与原始数据见 [NAVIT-20261222-1-route-kernel-01](docs/benchmarks/navit/NAVIT-20261222-1-route-kernel-01.md)。
+
+### DEC-20261222-1-route-selector-01：路径规划算法并存，由使用者切换
+
+- 日期和负责人：2026-12-22，1 号授权的跨模块修改；路网模型主责 3，重新规划涉及 4，地图页涉及 5。状态：**已完成**（Navit 对标受阻待补）。
+- 取代 `DEC-20261222-1-route-kernel-01` 中“只保留 C1”的最终选择，候选与试验数据沿用该记录。
+- 确认原文（组员 1）：“将CH和双向A*都加入本项目的路径规划模块，在地图视图中加上替换路径规划算法的选项”。
+- 与第 7.3 节的关系：该节要求只留一种方案；此处按组员明确要求保留三种。它们是正式功能，不是试验开关。
+- AI 的实现决定（组员未指定，可调整）：默认 CH；一般模式也适用；内存中只保留当前算法；导航中切换不打断导航。
+- 新增文件：`src/algorithms/external/xingdao/` 的 `a4_bidirectional_astar_c_api.cpp`、`bidirectional_astar_variants.{cpp,hpp}`、`bidirectional_astar_received.cpp`（均未修改）。`DrivingKernel.*` 改名为 `RouteKernel.*`。
+- 实测：661 条路线与 A* 完全相同；各算法的速度、准备时间和内存见 [Comparison.md](Comparison.md) 与 [NAVIT-20261222-1-route-selector-01](docs/benchmarks/navit/NAVIT-20261222-1-route-selector-01.md)。
+- 验证：路网模型 17/17；最终代码全量 CTest 37/37；线程与内存检查工具无告警；两种新算法的真实数据导航均通过。
+
+### DEC-20261222-1-map-matching-core-01：连续导航的匹配核心改用 G5 的 HMM
+
+- 日期和负责人：2026-12-22，1 号授权的跨模块修改；匹配主责 3，偏航与重新规划涉及 4。接口：X05（采用 G5 算法，移植为 C++）。状态：**已完成**（Navit 对标受阻待补；3 号、4 号待评审）。
+- 基线：`21cd587` 加本机未提交修改。候选 A 到 D 及移植前的对比见 [Comparison.md](Comparison.md) 第 1 到 7 节。
+- 试验范围确认原文（组员 1）：“能将对方的python代码重写为C++再替换吗？”；“B1+B2 都试验 (Recommended)”；“G5 已同意，直接移植”。
+
+| 组合 | 内容 |
+| --- | --- |
+| B1 | G5 HMM（C++）+ 现有路线层；窗口 16 点，立即输出，精度逐点生效 |
+| B2 | B1，并把规划路线作为加分放进 HMM（权重 2.0，只给行驶方向一致的一侧） |
+
+#### 实测
+
+| 指标 | 现状 | B1 | B2 |
+| --- | ---: | ---: | ---: |
+| 错路率（200 条轨迹，43,158 点） | 4.37% | 2.92% | 2.33% |
+| 误判偏航 | 66 | 45 | 27 |
+| 掉头后转为正确方向，最长 | 11 s | 8 s | 8 s |
+| 每点耗时，中位 / P95 | 1.42 / 2.92 ms | 0.12 / 0.22 ms | 0.12 / 0.23 ms |
+| 全量 CTest / 连续导航用例 | 38/38、41/41 | 38/38、41/41 | 38/38、41/41 |
+
+- 契合度：高。`MapMatcher` 接口、投影、窗口、取消和结果交付不变；结果换算回原有向边；不需要转换数据。
+- 失败与放弃的做法：
+  - B2 按对方原加分方式，掉头后最长 28 秒以上停在原方向，已修正。
+  - “同一条路上不计转弯扣分”使错路率略升（B1 2.98%，B2 2.38%），未采用。
+  - 首轮连续导航用例 39/41：一处倒退距离不足 20 米，已改用例；一处故意损坏 UBODT，新核心不使用它，改为指定了其他 FMM 程序时仍走 FMM。
+- AI 建议：**B2**。最终选择：**B2**。确认原文（组员 1，2026-12-22）：“用 B2”。选择理由：待组员填写。
+
+#### 文件清单
+
+- 共用：`src/algorithms/external/g5/{HmmMatcher.h,HmmMatcher.cpp,SOURCE.md}`、`src/algorithms/tests/HmmTests.cpp`、`src/algorithms/CMakeLists.txt`、`src/algorithms/qt/FmmMapMatcher.{h,cpp}`、`src/app/NavigationWorkflowLive.cpp`、`tests/LiveNavigationTests.cpp`。
+- 仅 B2，保留：`HmmParameters::prior*`、`RoutePrior`、`routePrior()`、`plannedOpposite()`、`FmmMapMatcher` 的 `hmmRoute_`、单元测试 `plannedRoute`。
+- 仅 B1，已删除：`setHmm()` 的 `usePlannedRoute` 参数与 `hmmUsesRoute_`（B1 是 B2 的子集，没有其他专属代码）。
+- 试验开关，已删除：环境变量 `P1_MATCH_CORE` 与 `matchCore()`。
+- 选定后随之修改：`NavigationWorkflow.{h,cpp}`（批量匹配缺少程序时的提示）、`MainWindow.cpp`、`SimulatedDrive.{h,cpp}`、`MapView.cpp`（文字；去掉连续导航的 FMM 检查）、`tests/BusinessTests.cpp`。
+- 保留 FMM：批量匹配使用；连续导航只在选项指定了其他 FMM 程序时使用。常驻进程正常使用中不再启动，去留由 3 号决定。
+- 证据：[NAVIT-20261222-1-map-matching-core-01](docs/benchmarks/navit/NAVIT-20261222-1-map-matching-core-01.md)；日志：ai_log 对话编号 63。
+
+#### 清理后验证（2026-12-22）
+
+- 全量 CTest 38/38，连续导航用例 41/41，武汉、新加坡真实地图重新规划通过，内存与线程检查无告警。
+- 200 条轨迹与试验版逐点相同，错路率 2.33%；每点耗时中位 / P95 为 0.12 / 0.23 ms。源码内无 `P1_MATCH_CORE` 残留。
+
+#### 后续修复：新加坡批量匹配（2026-12-22）
+
+- 确认原文（组员 1）：“修复它”。只调整阈值、候选数和参与匹配的道路范围，没有更换算法，因此不另做方案对比。
+- 文件：新增 `src/app/BatchMatching.{h,cpp}`；修改 `NavigationWorkflow.cpp`、`MatchingAssetCache.h`、`CMakeLists.txt`、`tests/{BusinessTests,LiveNavigationTests}.cpp`。
+- 实测与限制见 [Comparison.md](Comparison.md) 第 9 节。
+
+### DEC-20261222-1-offroute-direction-01：偏航判定加入行驶方向
+
+- 日期和负责人：2026-12-22，1 号授权的跨模块修改；偏航规则主责 4，重新规划起点涉及 3。接口：X06（只借鉴 G6 v3.0.6 `d79dfc6` 的思路，代码自行编写，没有接入 G6 服务）。状态：**已完成**（Navit 对标受阻待补；4 号、3 号待评审）。
+- 起因：现有规则只看离路线的距离（`DEC-20261028-4-offroute-reroute-01`），车辆掉头后沿原路返回时发现不了。
+- 基线：`21cd587` 加本机未提交修改。候选 A 到 D 及对比见 [Comparison.md](Comparison.md) 第 1 到 7 节。
+- 试验范围确认原文（组员 1，2026-12-22）：“选 B，试验 B1+B2”。
+
+| 组合 | 内容 |
+| --- | --- |
+| B1 | 保留 15 m；匹配道路和 GPS 移动方向都与路线相反（135° 以上），且附近没有同向的计划路段，也算偏航 |
+| B2 | G6 默认规则：50 m（回归 30 m）；不在计划道路上或方向差 45° 以上时为 20 m；135° 以上算逆行；没有置信度，相关条件不生效 |
+
+- 两者都沿用“持续 3 秒且至少 3 个点”和 10 秒最小重算间隔。
+
+| 指标（真实导航流程，360 条轨迹） | 现状 | B1 | B2 |
+| --- | ---: | ---: | ---: |
+| 发现掉头 | 6/160 | 160/160 | 160/160 |
+| 驶离后发现，中位 / P95 / 最慢 | 6 / 36 / 77 s | 6 / 10 / 21 s | 6 / 10 / 13 s |
+| 误判轨迹（200 条） | 22 | 23 | 27 |
+| 每次判断耗时，中位 | 0.4 µs | 0.4 µs | 0.5 µs |
+| 全量 CTest / 连续导航用例 | 38/38（修改前） | 40/40、44/44 | 40/40、44/44 |
+
+- 契合度：高。公共接口、数据格式和匹配器不变；所需的道路方向和路线几何已有。
+- 试验中的错误：移植前的 Python 试算没有计入路线层对位置的修正，高估了 G6 规则和 B1 的误判，已更正。
+- AI 建议：**B1**。最终选择：**B1**。确认原文（组员 1，2026-12-22）：“用 B1”。选择理由：待组员填写。
+
+#### 文件清单
+
+- 共用：`src/algorithms/progress/RouteDeparture.{h,cpp}`、`src/algorithms/tests/DepartureTests.cpp`、`src/algorithms/CMakeLists.txt`、`src/algorithms/qt/FmmMapMatcher.h`（`referenceRoute()`）、`src/app/NavigationWorkflow.h`（`offRoute`、`wrongWay`）、`src/app/NavigationWorkflowLive.cpp`、`src/ui/map/SimulatedDrive.cpp`、`tests/LiveNavigationTests.cpp`、`CMakeLists.txt`。
+- 仅 B1，保留：`motion()`、`routeRunsAlong()`。
+- 仅 B2，已删除：`G6Evidence` 分支、`moving()`、`onRoute()`、`active_`、单元测试 `g6Rule`。
+- 试验开关，已删除：`DepartureRule` 枚举、环境变量 `P1_OFFROUTE_RULE`。
+- 选定后随之修改：`include/contracts/NavigationController.h` 第 ⑥ 节的注释（待 4 号评审）。
+- 证据：[NAVIT-20261222-1-offroute-direction-01](docs/benchmarks/navit/NAVIT-20261222-1-offroute-direction-01.md)。
+
+#### 清理后验证（2026-12-22）
+
+- 全量 CTest 40/40，连续导航用例 44/44，武汉、新加坡真实地图重新规划通过，内存越界、未定义行为和泄漏检查无告警。
+- 360 条轨迹的结果文件与试验时的 B1 逐字节相同。源码内无 `P1_OFFROUTE_RULE`、`DepartureRule` 残留。
+
+### DEC-20261222-render-style-01：底图道路分级、并行生成与路线显示
+
+- 日期和负责人：2026-12-22；组员编号待确认，模块主责 5。接口：X08（只借鉴 G8 1.15.0 `2c79ab3` 的思路，代码自行编写）。状态：**已完成**（Navit 对标受阻待补；5 号待评审）。
+- 起因：三级及以上道路同色同宽，看不出主次；图块单线程生成，新区域要等 0.5 到 2 秒。
+- 基线：`21cd587` 加本机未提交修改。候选 A 到 D 及对比见 [Comparison.md](Comparison.md) 第 1 到 7 节。
+- 试验范围确认原文（2026-12-22）：“选 B，试验 B1+B2。保留GPU渲染选项（在地图界面增加一个GPU启用开关，在设备上没有GPU时关闭，有就默认打开）”。
+
+| 组合 | 内容 |
+| --- | --- |
+| B1 | 道路按 7 级分色分宽（灰色系，真实宽度与示意最小值取大）；图块最多 4 线程生成 |
+| B2 | B1，加路线方向箭头、已走路段变灰、路名沿道路书写 |
+
+| 指标（武汉 3 地点 × 3 轮，中位） | 现状 | B1 | B2 |
+| --- | ---: | ---: | ---: |
+| 首次显示完整：全景 / 街区 / 路口 | 1855 / 1128 / 553 ms | 463 / 347 / 231 ms | 458 / 370 / 242 ms |
+| 峰值内存 | 171 MiB | 234 MiB | 227 MiB |
+| 全量 CTest | 40/40 | 受影响的 5 组通过 | 40/40 |
+
+- 契合度：高。公共接口、导入数据和几何索引不变，旧图块自动按新样式重新生成。
+- AI 建议：**B2**。最终选择：**B2，去掉路线箭头，加大道路配色区分度**。确认原文（2026-12-22）：“用 B2，取消箭头，同时加大道路分级色彩的区分度”。选择理由：待组员填写。
+- GPU 渲染开关为用户指定的功能，不属于本次二选一，选定后保留。
+
+#### 文件清单（试验时）
+
+- 共用，保留：`src/ui/map/RoadStyle.h`、`TilePyramid.cpp`（并行生成、道路分级）、`RoadPainter.h`（描边宽度参数）、`Theme.{h,cpp}`（`roadClass`）
+- GPU 开关，保留：`src/pal/linux/renderer/GpuSupport.{h,cpp}`、`LinuxRenderer::paintOverlays()`、`src/ui/map/MapGlLayer.h`、`MapView.cpp`、`MainWindow.{h,cpp}`、`UserDataService.h`（`map.gpu`）、`CMakeLists.txt`（`Qt6::OpenGLWidgets`）
+- 仅 B2（若选 B1 则删除）：`src/ui/map/RouteSplit.{h,cpp}`；`RouteLine::arrows/arrowPhase` 与 `drawRouteArrows()`；`AreaLabels.*` 的 `findRoadPath()`、`roadLabelAngle()`、旋转避让；`TileBackend::labelPath()`；`MapColors::routeDone`；对应测试
+- 试验开关（选定后删除）：`src/ui/map/RenderTrial.h`、环境变量 `P1_RENDER_TRIAL`、图块目录名中的 `b1`/`b2`
+- 证据：[试验程序与结果](docs/benchmarks/trials/CMP-20261222-renderer-g8/)，其中 `results-trial.txt` 为试验数据，`results-final.txt` 为清理后数据。
+
+#### 清理与复测（2026-12-22）
+
+- 已删除：`RenderTrial.h`、`P1_RENDER_TRIAL`、B1 分支；按用户要求删除箭头（`drawRouteArrows()`、`RouteLine::arrows/arrowPhase` 及测试）。其余 B2 代码保留。图块目录改为 `raster-style7-d<密度>`，旧图块自动重新生成。
+- 配色：7 级道路改为彩色，每级有自己的描边（`MapColors::roadClassEdge`）。只加深灰色的方案也画过，相邻两级仍不易分辨。
+- 连带修改：地图匹配路径由 `#C16A1A` 改为紫色 `MapColors::matched`，原色与新的橙色快速路太接近。
+- 测试修改：`roadClassesAreDistinct` 原来要求道路为灰色，按新要求改为检查色差下限。
+- 过程中的失败：住宅路描边加深后，`areaRingsAndTiles` 失败（细路跨水面变暗）；恢复原描边后通过，该测试未改。
+- 复测：全量 CTest 40/40；ASan/UBSan（未开泄漏检查）瓦片 19、渲染器 9、GPU 模式业务 4 项通过，无告警；武汉 GPU 与 CPU 模式、新加坡 GPU 模式导航通过。GPU 模式使用软件 OpenGL。
+- 性能（中位）：全景 460、街区 362、路口 239 ms，与试验时的 B2 相当；峰值内存 246 到 257 MiB，高于试验时的 227 MiB，原因未确认。
+
+#### 后续调整（2026-12-22）
+
+- 确认原文：“将道路改为灰色分级渲染，取消导航时已走过路线的显示”。上一节的彩色配色、紫色匹配路径和已走路段变灰由本节取代。
+- 配色：7 级灰色，明度间隔约 9；浅色高级别更深，深色高级别更亮。匹配路径恢复 `#C16A1A`。图块目录 `raster-style8-d<密度>`。
+- 已走路线：删除 `MapColors::routeDone`，用 `routeAhead()` 只画前方路线。导航产生的匹配与观测痕迹同样属于走过的路，新增 `liveTrail` 标记后不再画出；批量匹配结果不受影响。
+- 测试：新增 `drivenRouteIsNotShown`；`roadClassesAreDistinct` 同时检查灰色与色差下限；`routeSplitsAtTheVehicle` 检查剩余路线。全量 CTest 40/40；ASan/UBSan（未开泄漏检查）瓦片 19、渲染器 9、GPU 模式业务 5 项通过；武汉、新加坡真实地图导航通过。
+- 性能（中位）：455 / 356 / 238 ms，峰值内存 236 MiB；全景 P95 998 ms，来自一个偏慢样本，原因未确认。
+- 再次调整，原文：“将最高级与次高级颜色调浅”。浅色主题高速、快速路及其描边调浅；为避免与主干路混淆，主干路到三级道路同步略微变浅，前五级明度间隔由约 9 改为 7，测试的色差下限由 8 改为 6.5。深色主题不变。图块目录 `raster-style9-d<密度>`。全量 CTest 40/40。
+- 样式调整（2026-12-23），原文：“参考成熟地图产品对现在的地图渲染进行优化，比如google maps在低级瓦片上显示出道路的分级，但在更精细的瓦片上就不会用分级色彩，而是只通过宽度区分。同时对于火车道一类的道路用专属的铁路线要素描绘。”。属样式改动，不涉及算法更换，未做多方案试验。16 级及以上道路统一颜色、只靠宽度区分；新增铁路导入表、索引与线型；匝道收窄；步行道单列。索引版本 `xyz-v5-rail`，图块目录 `raster-style10-d<密度>`。全量 CTest 40/40；ASan/UBSan（未开泄漏检查）瓦片 21、渲染器 9、GPU 模式业务 4 项通过。数据见 Comparison.md 第 10 节。
+- 再次调整（2026-12-23），原文：“改淡并推迟显示”。站场股道（`service=yard`）由 14 级改为 16 级起显示，其余岔线改为 15 级，颜色改为 55% 不透明。索引版本 `xyz-v6-rail`，不需重新导入。全量 CTest 40/40。
