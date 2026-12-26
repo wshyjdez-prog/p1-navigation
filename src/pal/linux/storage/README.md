@@ -66,7 +66,7 @@ QT_QPA_PLATFORM=offscreen ctest --test-dir build -R storage-adapter --output-on-
 cmake --install build --prefix /tmp/p1-install   # 离线包安装到 share/p1-navigation/offline
 ```
 
-依赖：Qt6::Core、系统 SQLite3（项目已有依赖）、libarchive（`sudo apt install -y libarchive-dev`，安装暂存，2026-12-01 起）；不新增 Qt SQL 插件、不使用 Qt Network。
+依赖：Qt6::Core、系统 SQLite3（项目已有依赖）、libarchive（`sudo apt install -y libarchive-dev`，安装暂存，2026-12-01 起）、libzstd（`sudo apt install -y libzstd-dev`，差量更新，2026-12-26 起）；不新增 Qt SQL 插件、不使用 Qt Network。
 
 ## 目录
 
@@ -76,6 +76,7 @@ cmake --install build --prefix /tmp/p1-install   # 离线包安装到 share/p1-n
 | `OfflinePackage.h/.cpp` | manifest 解析/校验/建包/目录扫描 |
 | `OfflinePackageStore.h/.cpp` | 包扫描、读取、安装/替换、删除、校验、检查更新、增量更新 |
 | `PackageUpdate.h/.cpp` | 清单差分、断点续传接收、边传边算 SHA-256 |
+| `FileDelta.h/.cpp` | 单个大文件的差量生成与还原（zstd，以旧文件为前缀） |
 | `PackageSource.h/.cpp` | 本地镜像 / `file://` 离线仓库（G7 传输缝的当前实现） |
 | `AsyncStorageService.h/.cpp` | 后台单线程任务队列 + Qt 排队信号（不阻塞 UI） |
 | `UserDataStore.h/.cpp` | 偏好/收藏/历史 CRUD |
@@ -84,11 +85,11 @@ cmake --install build --prefix /tmp/p1-install   # 离线包安装到 share/p1-n
 | `StorageIo.h/.cpp` | 流式哈希/复制、原子发布、路径安全 |
 | `StoragePaths.h/.cpp` | 数据目录与 bundled 搜索顺序 |
 | `tools/StorageCli.cpp` | 诊断/建包/安装/检查更新/更新/基准 |
-| `tests/StorageTests.cpp` | Qt Test 用例（26 个槽） |
+| `tests/StorageTests.cpp` | Qt Test 用例 |
 
 ## 边界
 
 - 只做存储；不解析地图、不做 UI、不做定位/语音/导航。
 - G7 的 HTTP 下载协议未确认：本轮交付传输抽象 + 本地/离线仓库实现，`http(s)://` 会被明确拒绝，不会隐式联网；协议确认后新增一个 `PackageSourceReader` 实现即可。
-- 增量更新是文件级的（未变化文件复用 + 变化文件整传 + 断点续传），不做二进制 delta patch。
+- 未变化的文件复用；变化的文件在来源提供差量时只传差量，否则整传；都可断点续传。
 - 目标环境统一 Ubuntu 24.04 / Qt 6.4.2。2026-12-10 轮次新增源码**未构建、未测试**（宿主终端不可用、无 Ubuntu 环境），详见文档第 10.3 节。

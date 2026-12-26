@@ -3,9 +3,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QDir>
-#include <QtEndian>
 #include <cerrno>
-#include <chrono>
 #include <csignal>
 #include <cstdio>
 #include <fcntl.h>

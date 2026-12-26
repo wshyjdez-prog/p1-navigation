@@ -17,7 +17,6 @@
 #include <QtTest>
 
 #include <cmath>
-#include <optional>
 #include <vector>
 
 namespace {

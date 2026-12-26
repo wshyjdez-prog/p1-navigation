@@ -8,6 +8,7 @@
 #include "pal/linux/storage/StorageIo.h"
 #include "protocol/Protocol.h"
 #include "remote/HttpPackageSource.h"
+#include "server/DatasetCatalog.h"
 #include "server/DatasetPublisher.h"
 #include "server/MapServer.h"
 
@@ -288,7 +289,8 @@ private slots:
         QCOMPARE(get(port(), QByteArray("/datasets?token=") + kToken).status, 401);  // 不接受网址里的令牌
         QCOMPARE(get(port(), "/datasets", bearer()).status, 200);
         QCOMPARE(get(port(), "/datasets", QByteArray("authorization: bearer ") + kToken + "\r\n").status, 200);
-        const QByteArray log = logText();
+        QByteArray log;  // 只看请求记录：后台准备好地图时也会写一行，其中有城市编号
+        for (const auto& line : logText().split('\n')) if (!line.contains("数据集")) log += line + '\n';
         QVERIFY(!log.contains(kToken) && !log.contains("wrong-token") && !log.contains("city"));
         QVERIFY(log.contains("/datasets/{id}/file") || log.contains(" 401 "));
     }
@@ -385,6 +387,66 @@ private slots:
         QCOMPARE(get(port(), path, "If-None-Match: " + etag + "\r\n").status, 304);
     }
 
+    // 第二次发布生成差量：列表、续传、核对与整份文件相同；客户端只下载差量。
+    void deltaBetweenVersions() {
+        const QString changed = dir_->filePath("changed.sqlite");
+        QVERIFY(QFile::copy(large_, changed));
+        data::detail::Db(changed).exec("INSERT INTO padding VALUES(randomblob(50000));");
+        QVERIFY(publish("city", "2026.12.24", large_));
+        QVERIFY(start());
+        const auto listed = [&] { return QJsonDocument::fromJson(get(port(), "/datasets").body).object()["datasets"].toArray().at(0).toObject(); };
+        QVERIFY(!listed().contains("deltas"));  // 第一次发布没有旧版
+        const QByteArray oldSha = fileSha(dataDir() + "/city/data/map.sqlite");
+        auto storage = openStorage();
+        contracts::StorageError error;
+        QVERIFY2(storage->offline().updateFromSource(*source(address()), "city", {}, {}, nullptr, &error), qPrintable(error.toString()));
+
+        QVERIFY(publish("city", "2026.12.25", changed));
+        QTest::qWait(1100);
+        const auto offered = listed()["deltas"].toArray();
+        QCOMPARE(offered.size(), 1);
+        const auto delta = offered[0].toObject();
+        QCOMPARE(delta["fromSha256"].toString().toLatin1(), oldSha);
+        const qint64 size = qint64(delta["sizeBytes"].toDouble());
+        QVERIFY2(size > 50000 && size < 200000, QByteArray::number(size).constData());
+        const QByteArray path = "/datasets/city/deltas/" + oldSha;
+        const auto whole = get(port(), path);
+        QCOMPARE(whole.status, 200);
+        QCOMPARE(QCryptographicHash::hash(whole.body, QCryptographicHash::Sha256).toHex(), delta["sha256"].toString().toLatin1());
+        const auto tail = get(port(), path, "Range: bytes=100-\r\nIf-Range: " + whole.header("ETag") + "\r\n");
+        QCOMPARE(tail.status, 206);
+        QCOMPARE(tail.body, whole.body.mid(100));
+        QCOMPARE(get(port(), path, {}, "HEAD").header("Content-Length"), QByteArray::number(size));
+        for (const QByteArray other : {QByteArray(64, '0'), QByteArray(".."), QByteArray("..%2f..%2fmanifest.json"), QByteArray()})
+            QCOMPARE(get(port(), "/datasets/city/deltas/" + other).status, 404);
+
+        const QByteArray before = logText();
+        contracts::PackageUpdatePlan plan;
+        QVERIFY2(storage->offline().updateFromSource(*source(address()), "city", {}, {}, &plan, &error), qPrintable(error.toString()));
+        QCOMPARE(plan.transferBytes(), size);
+        QCOMPARE(fileSha(installedFile(*storage, "city")), fileSha(dataDir() + "/city/data/map.sqlite"));
+        QTRY_VERIFY(logText().mid(before.size()).contains("/datasets/{id}/deltas/{sha256} 200"));
+        QVERIFY(!logText().mid(before.size()).contains("/datasets/{id}/file"));
+
+        // 服务端的差量文件损坏：不再提供，地图照常可以下载。
+        const QString deltas = dataDir() + "/city/deltas";
+        QFile f(deltas + "/" + QDir(deltas).entryList(QDir::Files).value(0));
+        QVERIFY(f.open(QIODevice::ReadWrite) && f.seek(size / 2) && f.write("oops") == 4);
+        f.close();
+        QTRY_VERIFY_WITH_TIMEOUT(!listed().contains("deltas"), 5000);
+        QCOMPARE(get(port(), path).status, 404);
+        QCOMPARE(get(port(), "/datasets/city/file", {}, "HEAD").status, 200);
+
+        // 服务端的旧文件已被改动：客户端手里不是这份内容，不生成差量，但仍可发布。
+        QFile map(dataDir() + "/city/data/map.sqlite");
+        QVERIFY(map.open(QIODevice::ReadWrite) && map.seek(map.size() - 9) && map.write("oops") == 4);
+        map.close();
+        QString why, warning;
+        QVERIFY2(server::publishDataset({large_, dataDir(), "city", {}, "2026.12.26"}, nullptr, &why, &warning), qPrintable(why));
+        QVERIFY(warning.contains(QStringLiteral("不一致")));
+        QVERIFY(!QFileInfo::exists(deltas));
+    }
+
     void downloadSlotsAndConcurrency() {
         QVERIFY(publish("city", "2026.12.24", large_));
         QVERIFY(start([](auto& o) { o.maxDownloads = 4; }));
@@ -434,6 +496,55 @@ private slots:
         QVERIFY(limited >= 5);
         QTest::qWait(400);
         QCOMPARE(get(port(), "/health").status, 200);
+    }
+
+    // 默认设置要容得下 8 人同时导航：每个客户端会保持十几个连接。
+    void manyClientsStayConnected() {
+        QVERIFY(publish("city", "2026.12.24", small_));
+        QVERIFY(start());
+        std::vector<std::unique_ptr<QTcpSocket>> open;
+        for (int i = 0; i < 8 * 15; ++i) {
+            open.push_back(std::make_unique<QTcpSocket>());
+            open.back()->connectToHost(QHostAddress::LocalHost, port());
+            QVERIFY(open.back()->waitForConnected());
+        }
+        QTest::qWait(100);
+        QCOMPARE(get(port(), "/datasets").status, 200);
+    }
+
+    // 核对刚放进来的大文件要读很久，这段时间其他地图照常使用；核对不通过的不会出现在列表里。
+    void verifyingDoesNotBlockOthers() {
+        QVERIFY(publish("city", "2026.12.24", small_));
+        QStringList problems;
+        std::mutex lock;
+        auto catalog = std::make_unique<server::DatasetCatalog>(dataDir(), [&](const QString& text) { const std::lock_guard<std::mutex> guard(lock); problems += text; });
+        QCOMPARE(catalog->datasets()->size(), 1);
+        const qint64 huge = 6LL << 30;  // 稀疏文件，不占磁盘空间
+        QVERIFY(QDir().mkpath(dir_->filePath("huge/data")));
+        QFile map(dir_->filePath("huge/data/map.sqlite")), manifest(dataDir() + "/city/manifest.json"), copy(dir_->filePath("huge/manifest.json"));
+        QVERIFY(map.open(QIODevice::WriteOnly) && map.resize(huge) && manifest.open(QIODevice::ReadOnly) && copy.open(QIODevice::WriteOnly));
+        auto json = QJsonDocument::fromJson(manifest.readAll()).object();
+        auto files = json["files"].toArray();
+        auto file = files[0].toObject();
+        file["bytes"] = double(huge);
+        files[0] = file;
+        json["files"] = files;
+        json["id"] = "huge";
+        copy.write(QJsonDocument(json).toJson());
+        copy.close();
+        QTest::qWait(1100);  // 过了 1 秒才会重新扫描
+        QVERIFY(QDir().rename(dir_->filePath("huge"), dataDir() + "/huge"));
+        QElapsedTimer t;
+        t.start();
+        QCOMPARE(catalog->datasets()->size(), 1);
+        QVERIFY2(t.elapsed() < 900, qPrintable(QString::number(t.elapsed())));
+        t.restart();
+        for (int i = 0; i < 100; ++i) QVERIFY(catalog->find("city") && !catalog->find("huge"));
+        QVERIFY2(t.elapsed() < 200, qPrintable(QString::number(t.elapsed())));
+        t.restart();
+        catalog.reset();  // 停止服务时不必等核对完
+        QVERIFY2(t.elapsed() < 1000, qPrintable(QString::number(t.elapsed())));
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join(";")));
     }
 
     void publishingDoesNotDisturbRunningDownload() {

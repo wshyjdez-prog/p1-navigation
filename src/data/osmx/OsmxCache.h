@@ -7,7 +7,6 @@
 #include <QStringList>
 #include <QVector>
 
-#include <functional>
 
 namespace p1::data {
 

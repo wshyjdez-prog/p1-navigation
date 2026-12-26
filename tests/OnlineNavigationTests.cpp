@@ -15,7 +15,6 @@
 #include "ui/map/SimulatedDrive.h"
 
 #include <QElapsedTimer>
-#include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QOpenGLWidget>
@@ -655,6 +654,44 @@ private slots:
         qInfo() << "定位到显示的延迟：中位" << delays[delays.size() / 2] << "P95" << delays[int(delays.size() * .95)] << "ms，样本" << delays.size();
         QVERIFY(!flow.liveNavigation().active);
         QTRY_COMPARE_WITH_TIMEOUT(activeSessions(), 0, 5000);  // 到达后通知服务端释放
+    }
+
+    // 网络“假死”（连接没有断开，但收不到数据）：几秒内接着导航，播报也一起恢复，不等长轮询超时。
+    void recoversFromStalledNetwork() {
+        QVERIFY(startCity());
+        Relay relay(port_);
+        port_ = relay.serverPort();
+        const auto map = openRemote();
+        QVERIFY(map);
+        app::NavigationWorkflow flow;
+        flow.openMap(map);
+        flow.setRouteMode(app::RouteMode::Driving);
+        flow.plan(cross(1, 0), cross(12, 16));
+        QTRY_VERIFY_WITH_TIMEOUT(!flow.busy() && flow.lastResult().ok, 10000);
+        Feed feed;
+        feed.start();
+        const auto run = map->createNavigation(&flow);
+        int spoken = 0;
+        connect(run.get(), &app::NavigationRun::announcement, this, [&] { ++spoken; });
+        QVERIFY(run->start(&feed));
+        Driver truth(flow.state().route);
+        for (int i = 0; i < 50 && !run->matched(); ++i) { feed.publish(truth.next()); QTest::qWait(100); }
+        QVERIFY(run->matched());
+        QTest::qWait(300);  // 事件的长轮询已经在等
+        relay.stall();
+        spoken = 0;
+        QElapsedTimer t;
+        t.start();
+        const auto before = run->matchedSeq();
+        double positionS = -1, speechS = -1;
+        while (t.elapsed() < 25000 && (positionS < 0 || speechS < 0)) {
+            feed.publish(truth.next());
+            QTest::qWait(200);
+            if (positionS < 0 && run->matchedSeq() > before + 1 && run->activity().linkProblem.isEmpty()) positionS = t.elapsed() / 1000.;
+            if (speechS < 0 && spoken > 0) speechS = t.elapsed() / 1000.;
+        }
+        qInfo() << "网络假死后恢复：位置" << positionS << "秒，播报" << speechS << "秒";
+        QVERIFY(positionS > 0 && positionS < 14 && speechS > 0 && speechS < 16);
     }
 
     // 开始和进行中的各种失败：说明原因，不留下半截状态。

@@ -52,8 +52,6 @@ public:
         double distanceM = 0.0;   // geo -> closest route point (planar tmerc metres)
     };
     std::optional<RouteHit> nearestOnRoute(QPointF geo) const;
-    // Route point at travelledM (clamped), x=longitude, y=latitude.
-    std::optional<QPointF> pointAtTravelled(double travelledM) const;
     double totalM() const { return totalM_; }
     // Moves the vehicle to travelledM (clamped to the route). Reaching the end
     // arrives; moving back from an arrival resumes navigation in the paused state.

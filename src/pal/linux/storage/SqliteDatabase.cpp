@@ -5,7 +5,6 @@
 
 #include <sqlite3.h>
 
-#include <limits>
 
 namespace p1::storage {
 namespace {
@@ -128,23 +127,6 @@ bool SqliteStatement::bindText(int index, const QString& value, StorageError* er
     return true;
 }
 
-bool SqliteStatement::bindBlob(int index, const QByteArray& value, StorageError* error) {
-    if (!statement_) {
-        if (error) *error = makeStorageError(StorageErrorCode::DatabaseError, QStringLiteral("SQL 语句无效"));
-        return false;
-    }
-    if (value.size() > std::numeric_limits<int>::max()) {
-        if (error) *error = makeStorageError(StorageErrorCode::InvalidArgument, QStringLiteral("BLOB 过大"));
-        return false;
-    }
-    const int rc = sqlite3_bind_blob(statement_, index, value.constData(), value.size(), SQLITE_TRANSIENT);
-    if (rc != SQLITE_OK) {
-        if (error) *error = statementError(database_, rc, QStringLiteral("绑定 BLOB 失败"));
-        return false;
-    }
-    return true;
-}
-
 bool SqliteStatement::step(bool* hasRow, StorageError* error) {
     if (hasRow) *hasRow = false;
     if (!statement_) {
@@ -161,20 +143,6 @@ bool SqliteStatement::step(bool* hasRow, StorageError* error) {
     return false;
 }
 
-bool SqliteStatement::reset(StorageError* error) {
-    if (!statement_) {
-        if (error) *error = makeStorageError(StorageErrorCode::DatabaseError, QStringLiteral("SQL 语句无效"));
-        return false;
-    }
-    const int rc = sqlite3_reset(statement_);
-    if (rc != SQLITE_OK) {
-        if (error) *error = statementError(database_, rc, QStringLiteral("重置 SQL 失败"));
-        return false;
-    }
-    sqlite3_clear_bindings(statement_);
-    return true;
-}
-
 qint64 SqliteStatement::columnInt64(int index) const {
     return statement_ ? sqlite3_column_int64(statement_, index) : 0;
 }
@@ -189,18 +157,6 @@ QString SqliteStatement::columnText(int index) const {
     const int bytes = sqlite3_column_bytes(statement_, index);
     if (!text) return QString();
     return QString::fromUtf8(text, bytes);
-}
-
-QByteArray SqliteStatement::columnBlob(int index) const {
-    if (!statement_) return QByteArray();
-    const auto* data = static_cast<const char*>(sqlite3_column_blob(statement_, index));
-    const int bytes = sqlite3_column_bytes(statement_, index);
-    if (!data || bytes <= 0) return QByteArray();
-    return QByteArray(data, bytes);
-}
-
-bool SqliteStatement::columnIsNull(int index) const {
-    return !statement_ || sqlite3_column_type(statement_, index) == SQLITE_NULL;
 }
 
 SqliteTransaction::SqliteTransaction(SqliteDatabase& database) : database_(database) {}
@@ -393,10 +349,6 @@ qint64 SqliteDatabase::lastInsertRowId() const {
 
 int SqliteDatabase::changes() const {
     return database_ ? sqlite3_changes(database_) : 0;
-}
-
-StorageError SqliteDatabase::errorFor(int sqliteResult, const QString& context) const {
-    return statementError(database_, sqliteResult, context);
 }
 
 } // namespace p1::storage

@@ -2,6 +2,8 @@
 
 #include "model/Types.h"
 
+#include <memory>
+
 namespace p1::algorithms::model {
 
 inline constexpr double endpoint_tolerance_m = 1e-6;

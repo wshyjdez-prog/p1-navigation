@@ -117,7 +117,6 @@ QString roadClassName(RoadClass roadClass);
 bool roadClassIsRoutable(RoadClass roadClass);
 
 enum class OsmxMemberType : quint8 { Node = 0, Way = 1, Relation = 2 };
-QString osmxMemberTypeName(OsmxMemberType type);
 
 // Tag keys and values are interned in the dataset string pool. A tag is a pair
 // of pool indices, so tag lists stay disengaged from task- or locale-specific

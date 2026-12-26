@@ -2,7 +2,6 @@
 #include "AreaLabels.h"
 #include "pal/linux/renderer/MapCamera.h"
 #include <QCache>
-#include <QHash>
 #include <QPixmap>
 
 namespace p1::ui {

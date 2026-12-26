@@ -15,8 +15,25 @@ OsmxImportAdapter::OsmxImportAdapter(QString cacheDirectory, data::OsmxStore* st
     : directory_(cacheDirectory.isEmpty() ? data::OsmxCache::defaultDirectory() : std::move(cacheDirectory)),
       store_(store == nullptr ? &data::OsmxStore::shared() : store) {}
 
-QString OsmxImportAdapter::inputFormat(const QString& path) {
-    return data::OsmxParser::inputFormat(path);
+void describeDataset(const data::OsmxParseResult& parsed, ImportResult* result) {
+    const auto& dataset = *parsed.dataset;
+    const auto& info = dataset.info();
+    result->sourceSha256 = parsed.sha256;
+    result->importedAt = info.importedAt;
+    result->hasBounds = info.bounds.valid;
+    result->minLat = info.bounds.minLat;
+    result->minLon = info.bounds.minLon;
+    result->maxLat = info.bounds.maxLat;
+    result->maxLon = info.bounds.maxLon;
+    result->warnings = parsed.warnings;
+    result->stats.nodes = dataset.nodeCount();
+    result->stats.ways = dataset.wayCount();
+    result->stats.relations = dataset.relationCount();
+    result->stats.nodeReferences = info.wayNodeReferenceCount;
+    result->stats.relationMembers = info.relationMemberCount;
+    result->stats.tags = info.nodeTagCount + info.wayTagCount + info.relationTagCount;
+    result->stats.routableWays = info.routableWayCount;
+    result->stats.directedEdges = info.directedEdgeCount;
 }
 
 ImportResult OsmxImportAdapter::parse(const QString& path, const ImportProgressCallback& progress,
@@ -85,22 +102,7 @@ ImportResult OsmxImportAdapter::parse(const QString& path, const ImportProgressC
     result.sourceName = QStringLiteral("OSMX v%1").arg(info.formatVersion);
     result.datasetId = info.datasetId;
     result.cachePath = installed.datasetDirectory;
-    result.sourceSha256 = parsed.sha256;
-    result.importedAt = info.importedAt;
-    result.hasBounds = info.bounds.valid;
-    result.minLat = info.bounds.minLat;
-    result.minLon = info.bounds.minLon;
-    result.maxLat = info.bounds.maxLat;
-    result.maxLon = info.bounds.maxLon;
-    result.warnings = parsed.warnings;
-    result.stats.nodes = dataset.nodeCount();
-    result.stats.ways = dataset.wayCount();
-    result.stats.relations = dataset.relationCount();
-    result.stats.nodeReferences = info.wayNodeReferenceCount;
-    result.stats.relationMembers = info.relationMemberCount;
-    result.stats.tags = info.nodeTagCount + info.wayTagCount + info.relationTagCount;
-    result.stats.routableWays = info.routableWayCount;
-    result.stats.directedEdges = info.directedEdgeCount;
+    describeDataset(parsed, &result);
     result.elapsedMs = timer.elapsed();
     report(100, QStringLiteral("加载完成"));
     message(QStringLiteral("统一数据已发布：数据集 %1，可导航道路 %2 条，有向边 %3 条；"

@@ -6,7 +6,6 @@
 #include <QSet>
 #include <algorithm>
 #include <cmath>
-#include <optional>
 namespace p1::data {
 namespace {
 using TagMap=detail::TagMap;
@@ -18,7 +17,8 @@ bool valid(const Chain& c){
  double area=0;const auto origin=c.points.front();QSet<qint64> unique;
  for(int i=0;i<c.points.size()-1;++i){const auto p=c.points[i]-origin,q=c.points[i+1]-origin;
   if(!std::isfinite(p.x())||!std::isfinite(p.y()))return false;
-  if(unique.contains(c.ids[i]))return false;unique.insert(c.ids[i]);area+=p.x()*q.y()-q.x()*p.y();}
+  if(unique.contains(c.ids[i]))return false;
+  unique.insert(c.ids[i]);area+=p.x()*q.y()-q.x()*p.y();}
  return unique.size()>=3&&std::abs(area)>1e-16;
 }
 bool inside(QPointF p,const QVector<QPointF>& ring){bool in=false;for(int i=0,j=ring.size()-1;i<ring.size();j=i++){const auto a=ring[i],b=ring[j];if((a.y()>p.y())!=(b.y()>p.y())&&p.x()<(b.x()-a.x())*(p.y()-a.y())/(b.y()-a.y())+a.x())in=!in;}return in;}
@@ -31,7 +31,8 @@ bool assemble(QVector<Chain> parts,QVector<Chain>& rings,const std::function<voi
   while(ring.ids.back()!=ring.ids.front()){check();int next=-1;for(auto index:ends.value(ring.ids.back()))if(!used[index]){next=index;break;}if(next<0)return false;used[next]=true;auto& p=parts[next];
    if(p.ids.front()!=ring.ids.back()){std::reverse(p.ids.begin(),p.ids.end());std::reverse(p.points.begin(),p.points.end());}
    for(int j=1;j<p.ids.size();++j){ring.ids.append(p.ids[j]);ring.points.append(p.points[j]);}}
-  if(!valid(ring))return false;rings.append(std::move(ring));}
+  if(!valid(ring))return false;
+  rings.append(std::move(ring));}
  return !rings.isEmpty();
 }
 }

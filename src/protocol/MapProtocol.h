@@ -46,6 +46,13 @@ bool parsePoiQuery(const QByteArray& body, PoiQuery* query, QString* problem);
 QByteArray poisBody(const QVector<Poi>& pois, bool truncated);
 bool parsePois(const QByteArray& body, QVector<Poi>* pois, bool* truncated, QString* problem);
 
+// 附近的地点名称，客户端用作语音识别的词表。
+inline constexpr int kMaxPlaceNames = 3000;
+QByteArray placeNamesQueryBody(QPointF origin, int limit);
+bool parsePlaceNamesQuery(const QByteArray& body, QPointF* origin, int* limit, QString* problem);
+QByteArray placeNamesBody(const QStringList& names);
+bool parsePlaceNames(const QByteArray& body, QStringList* names, QString* problem);
+
 // 路线模式："general"、"driving"（路程最短）、"fastest"（时间最短）、"fewerSignals"（少红绿灯）。
 // 服务端是否支持见 DatasetOffer::routeModes。
 bool isRouteMode(const QString& mode);

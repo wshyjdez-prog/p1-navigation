@@ -30,7 +30,6 @@
 #include <QDateTime>
 #include <QPointer>
 #include <QTimer>
-#include <functional>
 #include <optional>
 #include <vector>
 
@@ -61,15 +60,9 @@ public:
     qint64 locationLostTimeoutMs() const { return locationLostTimeoutMs_; }
     double maxHorizontalAccuracyM() const { return maxHorizontalAccuracyM_; }
 
-    // 测试注入时钟（返回 Unix 毫秒）；默认 QDateTime::currentMSecsSinceEpoch。
-    // 仅用于定位丢失阈值等墙钟逻辑的确定性测试；偏航/重算去重按样本时间戳，不受影响。
-    void setClockForTest(std::function<qint64()> clock) { clock_ = std::move(clock); }
-
     // 测试观察：全部事件（含被丢弃的），与 RecordingController 同构。
     const std::vector<p1::contracts::NavigationEvent>& events() const { return events_; }
     void clearEvents() { events_.clear(); }
-    // 最近一次结果回流是否发生在构造线程（回归守护：队列连接生效证明）。
-    bool lastCallbackOnControllerThread() const { return lastCallbackOnControllerThread_; }
 
     // ── contracts::NavigationController（转换表第 ⑤ 节逐条实现） ─────────────
     p1::contracts::NavigationSnapshot snapshot() const override;
@@ -120,7 +113,7 @@ private:
         return status() == p1::contracts::NavigationStatus::Navigating ||
                status() == p1::contracts::NavigationStatus::OffRoute;
     }
-    qint64 now() const { return clock_ ? clock_() : QDateTime::currentMSecsSinceEpoch(); }
+    qint64 now() const { return QDateTime::currentMSecsSinceEpoch(); }
 
     // ── 状态 ────────────────────────────────────────────────────────────────
     // 五态由 Boost.MSM 驱动（转换表见 navigation/fsm/NavigationFsm.h）。
@@ -149,13 +142,11 @@ private:
     std::optional<qint64> lastRerouteSampleMs_; // 上次自动重算的样本时间戳（第 ⑥ 节：按样本时间戳）
     std::optional<qint64> locationLostSinceMs_; // NoFix 起始墙钟时刻
     std::vector<p1::contracts::NavigationEvent> events_;
-    bool lastCallbackOnControllerThread_ = false;
 
     // 配置（默认值即 DEC-20261126-4-state-machine-01 决策值）。
     double arrivalRadiusM_ = 25.0;
     qint64 locationLostTimeoutMs_ = 30000;
     double maxHorizontalAccuracyM_ = 50.0;
-    std::function<qint64()> clock_;
 
     // 接线。
     QPointer<p1::contracts::LocationSource> source_;

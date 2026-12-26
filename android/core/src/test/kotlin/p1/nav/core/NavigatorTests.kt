@@ -38,9 +38,11 @@ private class Ear : SpeechInput {
         this.listener = listener
         listener.onReady()
     }
-    override fun finish() { listener?.let { listener = null; it.onHeard("") } }
+    override fun finish() { listener?.let { listener = null; it.onHeard(emptyList()) } }
     override fun cancel() { listener = null }
-    fun hear(text: String) { listener!!.also { listener = null }.onHeard(text) }
+    fun hear(candidates: List<String>) { listener!!.also { listener = null }.onHeard(candidates) }
+    var vocabulary = emptyList<String>() to emptyList<String>()
+    override fun setVocabulary(phrases: List<String>, places: List<String>) { vocabulary = phrases to places }
 }
 
 private class Phone(scope: CoroutineScope, port: Int, change: (Settings) -> Settings = { it }) {
@@ -64,10 +66,10 @@ private class Phone(scope: CoroutineScope, port: Int, change: (Settings) -> Sett
     }
 
     /** 点麦克风，说一句话，等处理完。 */
-    suspend fun say(text: String): String {
+    suspend fun say(vararg candidates: String): String {
         nav.toggleListening()
-        ear.hear(text)
-        waitFor("处理“$text”") { state.voice == Voice.Idle && !state.planning }
+        ear.hear(candidates.toList())
+        waitFor("处理“${candidates.first()}”") { state.voice == Voice.Idle && !state.planning }
         return state.notice?.text.orEmpty()
     }
 
@@ -148,6 +150,8 @@ class NavigatorTest {
         assertTrue(p.state.start!!.isHere)
         val station = p.state.destination!!.name
         waitFor("开始导航") { p.state.drive != null }
+        assertTrue(p.say("导航到不存在的地方", "停止导航").let { p.state.drive != null }) // 后面的候选不能停掉导航
+        assertTrue(p.say("不要停止导航", "停止导航").let { p.state.drive != null })
         waitFor("出现位置", 20_000) { p.state.drive?.position != null }
 
         p.say("导航到最近的停车场")
@@ -214,7 +218,7 @@ class NavigatorTest {
         }
     }
 
-    /** 收藏只在本机使用，名称和坐标都不发给服务器；发出的内容全部是文字。 */
+    /** 收藏的名称不发给服务器；发出的内容全部是文字。 */
     @Test fun nothingPrivateIsSent() = TestServer().use { server ->
         Relay { server.port }.use { relay ->
             onMain {
@@ -225,6 +229,16 @@ class NavigatorTest {
                 p.say("终点设为秘密基地")
                 assertEquals("秘密基地", p.state.destination!!.name)
                 p.say("我在哪")
+                // 两地之间、其中一端是收藏：确认后起点仍显示收藏名。
+                val asked = p.say("从秘密基地到测试停车场5")
+                assertTrue(asked, "从秘密基地到测试停车场5" in asked)
+                p.say("确认")
+                assertEquals("秘密基地" to "测试停车场5", p.state.start!!.name to p.state.destination!!.name)
+                p.say("嗯嗯", "导航到秘密基地") // 后面的候选里有收藏名，也不发送
+                p.say("导航到测试停车场5", "导航到秘密基地", "导航到测试停车场7")
+                assertTrue("导航到测试停车场7" in relay.sent)
+                assertEquals(rules.phrases, p.ear.vocabulary.first) // 词表已经交给识别器
+                assertEquals(listOf("江汉博物馆"), p.ear.vocabulary.second)
                 assertFalse("秘密基地" in relay.sent)
                 assertTrue("我在哪" in relay.sent)
                 val types = Regex("(?i)content-type: ([^\r\n]+)").findAll(relay.sent).map { it.groupValues[1] }.toSet()

@@ -18,6 +18,6 @@
 
 限制：真实 `test.osmx` 未提供，`parsesRealFileWhenProvided` 明确跳过；本机无固定版本 FMM、真实网络与 UBODT，`member3-fmm-official` 未注册，FMM fixture 仅测试进程调度/回调，不是 HMM 正确性证明。A* 与导航桥测试使用固定样例路网。地图截图仍标注 Mock。
 
-来宾安装入口：`/home/navigation/p1-team-final-20261103/install/bin/p1-navigation`。源码/构建在同目录的 `source/`、`build/`。桌面验证可复用 `tools/verify-team-desktop.py`；构建命令见 [团队整合说明](../../assignment-2-team-integration.md)。
+来宾安装入口：`/home/navigation/p1-team-final-20261103/install/bin/p1-navigation`。源码/构建在同目录的 `source/`、`build/`。桌面验证当时使用 `tools/verify-team-desktop.py`（2026-12-26 已删除，可从 Git 历史取回）；构建命令见 [团队整合说明](../../assignment-2-team-integration.md)。
 
 图像已检查导入/地图明暗及紧凑布局；全部截图在 [captures](evidence/captures/)。标准湖北 SQLite 缓存仍可从启动列表读取；OSMX 列表项可从本机重开，PBF 行不冒充 OSMX 可路由数据。完整业务连通与性能缺口见 [本轮 Navit 报告](../../benchmarks/navit/NAVIT-20261103-1-team-integration-01.md)。

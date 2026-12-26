@@ -221,10 +221,10 @@ private:
         VoiceOptions o = selectedOptions();
         o.ttsBackend = QStringLiteral("none");
         o.inputWavPath = path;
-        connect(fileVoice, &VoiceService::listenResult, this, [this, fileVoice](std::uint64_t, const QString& t, float) {
+        connect(fileVoice, &VoiceService::listenResult, this, [this, fileVoice](std::uint64_t, const QString& t, float, const QStringList& candidates) {
             heard_->setText(t);
             addLog(QStringLiteral("文件识别：%1").arg(t));
-            bridge_->handleRecognized(t);
+            bridge_->handleRecognized(candidates);
             fileVoice->deleteLater();
         });
         connect(fileVoice, &VoiceService::errorOccurred, this, [this, fileVoice](std::uint64_t id, int, const QString& msg) {

@@ -1,5 +1,6 @@
 #include "app/voice/VoiceNavigationBridge.h"
 
+#include "app/voice/VoiceInterpreter.h"
 #include "app/voice/VoiceService.h"
 #include "contracts/NavigationController.h"
 
@@ -13,7 +14,7 @@ using namespace p1::contracts;
 VoiceNavigationBridge::VoiceNavigationBridge(VoiceService* voice, QObject* parent) : QObject(parent), voice_(voice) {
     qRegisterMetaType<p1::app::VoiceCommand>("p1::app::VoiceCommand");
     connect(voice_, &VoiceService::listenResult, this,
-            [this](std::uint64_t, const QString& text, float) { handleRecognized(text); });
+            [this](std::uint64_t, const QString&, float, const QStringList& candidates) { handleRecognized(candidates); });
 }
 
 void VoiceNavigationBridge::attach(NavigationController* c) {
@@ -38,10 +39,7 @@ void VoiceNavigationBridge::setGuidanceEnabled(bool enabled) {
 
 void VoiceNavigationBridge::say(const QString& text, bool urgent) {
     if (text.isEmpty() || !guidanceEnabled_) return;
-    if (voice_->speak(text, urgent)) {
-        ++spoken_;
-        emit announcement(text);
-    }
+    if (voice_->speak(text, urgent)) emit announcement(text);
 }
 
 void VoiceNavigationBridge::onGuidance(const GuidanceInstruction& g) {
@@ -83,7 +81,7 @@ void VoiceNavigationBridge::answerRemaining() {
                              : QStringLiteral("距离目的地还有%1米").arg(static_cast<int>(std::lround(m / 10) * 10));
     if (s.remainingDurationSec) text += QStringLiteral("，预计%1分钟").arg(std::max(1, int(std::lround(*s.remainingDurationSec / 60))));
     // 询问的回答不受“关闭语音播报”限制。
-    if (voice_->speak(text, true)) { ++spoken_; emit announcement(text); }
+    if (voice_->speak(text, true)) emit announcement(text);
 }
 
 void VoiceNavigationBridge::control(VoiceCommandKind kind) {
@@ -107,14 +105,15 @@ void VoiceNavigationBridge::control(VoiceCommandKind kind) {
     }
 }
 
-VoiceCommand VoiceNavigationBridge::handleRecognized(const QString& text) {
-    if (awaitingAnswer_) {
-        if (const auto answer = parseVoiceAnswer(text); answer != VoiceAnswer::None) {
-            emit answered(answer == VoiceAnswer::Yes);
-            return {VoiceCommandKind::None, {}, text};
+VoiceCommand VoiceNavigationBridge::handleRecognized(const QStringList& heard) {
+    if (awaitingAnswer_) {  // 同意只看最可信的候选，拒绝看全部
+        const bool yes = parseVoiceAnswer(heard.value(0)) == VoiceAnswer::Yes;
+        if (yes || std::any_of(heard.begin(), heard.end(), [](const QString& t) { return parseVoiceAnswer(t) == VoiceAnswer::No; })) {
+            emit answered(yes);
+            return {VoiceCommandKind::None, {}, heard.value(0)};
         }
     }
-    const VoiceCommand c = parseVoiceCommand(text);
+    const VoiceCommand c = chooseVoiceCommand(heard);
     emit commandRecognized(c);
     switch (c.kind) {
     case VoiceCommandKind::PauseNavigation:
@@ -128,7 +127,7 @@ VoiceCommand VoiceNavigationBridge::handleRecognized(const QString& text) {
         say(QStringLiteral("语音播报已打开"), false);
         break;
     case VoiceCommandKind::VoiceGuidanceOff:
-        if (voice_->speak(QStringLiteral("语音播报已关闭"), true)) ++spoken_;
+        voice_->speak(QStringLiteral("语音播报已关闭"), true);
         guidanceEnabled_ = false;
         break;
     default:

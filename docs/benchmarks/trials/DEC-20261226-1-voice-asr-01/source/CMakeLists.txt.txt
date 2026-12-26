@@ -1,0 +1,34 @@
+# 语音识别试验（DEC-20261226-1-voice-asr-01），独立构建，不进入正式程序：
+#   cmake -S trials/voice-asr -B <构建目录> -G Ninja -DCMAKE_BUILD_TYPE=Release
+# 依赖放在 third_party/voice/trial/（不进 Git）。
+cmake_minimum_required(VERSION 3.24)
+project(p1_voice_asr_trial LANGUAGES C CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(ROOT "${CMAKE_CURRENT_LIST_DIR}/../..")
+set(TP "${ROOT}/third_party/voice")
+file(GLOB PINYIN "${TP}/trial/dl-cpppinyin/cpp-pinyin-*")
+file(GLOB RAPIDFUZZ "${TP}/trial/dl-rapidfuzz/rapidfuzz-cpp-*")
+set(VOSK "${TP}/vosk/vosk-linux-x86_64-0.3.45")
+find_package(Qt6 REQUIRED COMPONENTS Core)
+find_package(SQLite3 REQUIRED)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(PULSE REQUIRED IMPORTED_TARGET libpulse-simple libpulse)
+set(BUILD_SHARED_LIBS OFF)
+add_subdirectory("${PINYIN}" cpp-pinyin EXCLUDE_FROM_ALL)
+add_compile_options(-Wall -Wextra)
+
+add_executable(p1-voice-trial-bench bench.cpp VoskNbestAsr.cpp ZipformerAsr.cpp "${ROOT}/src/pal/linux/voice/AudioIo.cpp")
+target_include_directories(p1-voice-trial-bench PRIVATE "${ROOT}/src" "${ROOT}/include" "${VOSK}" "${TP}/trial/sherpa/include")
+target_compile_definitions(p1-voice-trial-bench PRIVATE P1_TRIAL_THIRD_PARTY="${TP}")
+target_link_libraries(p1-voice-trial-bench PRIVATE PkgConfig::PULSE "${VOSK}/libvosk.so" "${TP}/trial/sherpa/lib/libsherpa-onnx-c-api.so" "${TP}/trial/sherpa/lib/libonnxruntime.so")
+
+set(P1_BASE "${ROOT}" CACHE PATH "正式代码的位置；复现试验时指向 cafbd54 的副本")
+set(S "${P1_BASE}/src")
+add_executable(p1-voice-trial-lookup lookup.cpp PinyinPlaces.cpp ${S}/app/voice/VoiceCommands.cpp ${S}/app/voice/VoicePlaces.cpp
+    ${S}/data/import/PoiSearch.cpp ${S}/data/import/PoiSearchMemory.cpp ${S}/data/import/PoiDedup.cpp ${S}/data/import/ImportedDataset.cpp)
+target_include_directories(p1-voice-trial-lookup PRIVATE "${S}" "${P1_BASE}/include")
+target_include_directories(p1-voice-trial-lookup SYSTEM PRIVATE "${RAPIDFUZZ}")
+target_compile_definitions(p1-voice-trial-lookup PRIVATE P1_TRIAL_DICT="${PINYIN}/data/dialects")
+target_link_libraries(p1-voice-trial-lookup PRIVATE Qt6::Core SQLite::SQLite3 cpp-pinyin2)

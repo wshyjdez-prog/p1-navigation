@@ -3,7 +3,6 @@
 
 #include <QElapsedTimer>
 #include <QFont>
-#include <QFontMetrics>
 #include <QFuture>
 #include <QPainter>
 #include <QPainterPath>
@@ -12,7 +11,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <memory>
 #include <numeric>
 #include <utility>
 

@@ -1,0 +1,189 @@
+// 评测：把识别文字交给正式的指令解析和地点查找，再加上按读音查找，统计每种方案做对多少。
+//   hints <地图> <hints.txt> <地名数>          写出固定指令和离市中心最近的地名
+//   score <地图> <语料目录> <dev|test> <现有|读音> <阈值> <识别结果.tsv...>
+//   details ...                                 同 score，并列出每句结果
+#include "PinyinPlaces.h"
+#include "app/voice/VoiceCommands.h"
+#include "app/voice/VoicePlaces.h"
+#include "data/import/PoiSearch.h"
+#include "data/import/Sqlite.h"
+
+#include <QCoreApplication>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QHash>
+#include <QMap>
+#include <QRegularExpression>
+#include <QSet>
+#include <QTextStream>
+
+#include <algorithm>
+
+using namespace p1;
+using namespace p1::voice::trial;
+using app::VoiceCommandKind;
+static const QPointF kCentre(114.305, 30.593);
+static const QStringList kCommands{"开始导航", "停止导航", "结束导航", "取消导航", "暂停导航", "继续导航", "重新规划路线", "换一条路", "还有多远", "还要多久", "几点到达", "放大地图", "缩小地图",
+    "关闭语音播报", "打开语音播报", "静音", "定位我的位置", "从这里出发", "我在哪", "我现在在哪里", "收藏当前位置", "清除路线", "路线总览", "查看全程", "行车模式", "一般模式", "夜间模式", "深色模式", "白天模式", "浅色主题",
+    "放大一点", "缩小一点", "暂停一下", "切换浅色主题", "切换深色主题", "最近的停车场", "最近的加油站", "最近的医院", "附近的厕所", "导航到最近的加油站"};
+static const QStringList kTemplates{"导航到{}", "我想去{}", "终点设为{}", "{}在哪", "从{}出发"};
+
+struct Said { QString id, split, kind, intent, place, text; };
+struct Answer { QString intent, argument, place; bool bySound = false; };
+
+class Resolver {
+public:
+    Resolver(const QString& map, bool sound, double cutoff) : map_(map), cutoff_(cutoff) {
+        if (sound) { pinyin_ = std::make_unique<Pinyin>(QStringLiteral(P1_TRIAL_DICT)); QElapsedTimer t; t.start(); places_ = std::make_unique<PinyinPlaces>(*pinyin_, map); buildMs = double(t.nsecsElapsed()) / 1e6; }
+    }
+    // 现有：只看第一个候选，与正式程序相同。
+    // 读音：依次尝试各个候选，名称对得上的优先，其次按读音找；只有“最近的…”才退回同类地点。
+    Answer resolve(const QStringList& heard) {
+        Answer first, fallback;
+        for (int i = 0; i < heard.size(); ++i) {
+            const auto c = parse(heard[i]);
+            Answer a{app::voiceIntentId(c.kind), c.argument, {}};
+            if (i == 0) first = a;
+            if (a.intent.isEmpty()) continue;
+            if (!namesPlace(c.kind)) return a;
+            const bool nearest = c.kind == VoiceCommandKind::FindNearby || c.kind == VoiceCommandKind::NavigateToNearby;
+            bool wholeCategory = false;
+            const bool category = app::placeCategoryFor(c.argument, &wholeCategory).has_value();
+            if (places_ && !(category && wholeCategory)) {
+                if (const auto hit = places_->exact(c.argument, kCentre)) { a.place = hit->name; return a; }
+                if (c.argument.size() < 2) continue;  // 一个字几乎总能碰上某个地名
+            }
+            const auto hit = app::findNearestPlace(map_, c.argument, kCentre);
+            if (!hit) { if (!places_) return a; continue; }
+            a.place = hit->name;
+            if (!places_ || wholeCategory || hit->name.contains(c.argument, Qt::CaseInsensitive)) return a;
+            if (nearest && fallback.place.isEmpty()) fallback = a;
+        }
+        if (!places_) return first;
+        Answer best;
+        double top = 0;
+        for (const auto& text : heard) {
+            const auto c = parse(text);
+            if (!namesPlace(c.kind)) continue;
+            if (const auto m = places_->find(c.argument, kCentre, cutoff_); m && m->similarity > top) { top = m->similarity; best = {app::voiceIntentId(c.kind), c.argument, m->name, true}; }
+        }
+        if (top > 0) return best;
+        if (!fallback.place.isEmpty()) return fallback;
+        if (first.intent.isEmpty()) for (const auto& text : heard)
+            if (const auto p = closestPhrase(*pinyin_, text, kCommands, .88)) {
+                const auto c = app::parseVoiceCommand(*p);
+                Answer a{app::voiceIntentId(c.kind), c.argument, {}, true};
+                if (namesPlace(c.kind)) if (const auto hit = app::findNearestPlace(map_, c.argument, kCentre)) a.place = hit->name;
+                return a;
+            }
+        return first;
+    }
+    QString simplified(const QString& s) { if (!pinyin_) pinyin_ = std::make_unique<Pinyin>(QStringLiteral(P1_TRIAL_DICT)); return pinyin_->simplified(s); }
+    double buildMs = 0;
+private:
+    // 把读音相同的句式换成正确的字：“重点设为…”→“终点设为…”，“到航道…”→“导航到…”，“从…触发”→“从…出发”。
+    app::VoiceCommand parse(const QString& text) const {
+        if (places_) {
+            static const QStringList patterns{"导航到{}", "终点设为{}", "起点设为{}", "目的地是{}", "我想去{}", "带我去{}", "从{}出发", "{}在哪"};
+            for (const auto& p : patterns) {
+                const QString before = p.section("{}", 0, 0), after = p.section("{}", 1);
+                if (text.size() < before.size() + after.size() + 2 || (text.startsWith(before) && text.endsWith(after))) continue;
+                if (pinyin_->key(text.left(before.size()), true) != pinyin_->key(before, true) || pinyin_->key(text.right(after.size()), true) != pinyin_->key(after, true)) continue;
+                return app::parseVoiceCommand(before + text.mid(before.size(), text.size() - before.size() - after.size()) + after);
+            }
+        }
+        auto c = app::parseVoiceCommand(text);
+        // 长句里只是带有“出发”，不算“开始导航”。
+        if (places_ && c.kind == VoiceCommandKind::StartNavigation && text.size() > 6) c = {};
+        return c;
+    }
+    static bool namesPlace(VoiceCommandKind k) {
+        return k == VoiceCommandKind::NavigateTo || k == VoiceCommandKind::SetDestination || k == VoiceCommandKind::SetStart || k == VoiceCommandKind::FindNearby || k == VoiceCommandKind::NavigateToNearby;
+    }
+    QString map_;
+    double cutoff_;
+    std::unique_ptr<Pinyin> pinyin_;
+    std::unique_ptr<PinyinPlaces> places_;
+};
+
+static int distance(const QString& a, const QString& b) {
+    QVector<int> row(b.size() + 1);
+    for (int j = 0; j <= b.size(); ++j) row[j] = j;
+    for (int i = 1; i <= a.size(); ++i) {
+        int diagonal = row[0];
+        row[0] = i;
+        for (int j = 1; j <= b.size(); ++j) { const int keep = row[j]; row[j] = std::min({row[j] + 1, row[j - 1] + 1, diagonal + (a[i - 1] != b[j - 1])}); diagonal = keep; }
+    }
+    return row[b.size()];
+}
+
+int main(int argc, char** argv) {
+    QCoreApplication app(argc, argv);
+    const auto arg = app.arguments();
+    QTextStream out(stdout);
+    if (arg.value(1) == "hints") {
+        data::detail::Db db(arg[2], true);
+        data::detail::Statement s(db, "SELECT name,lat,lon FROM pois WHERE name<>'' AND category<>'public_transport'");
+        QHash<QString, double> near;
+        static const QRegularExpression han("^[\\x{4e00}-\\x{9fff}]{2,10}$");
+        while (s.row()) {
+            const QString n = s.text(0);
+            if (!han.match(n).hasMatch()) continue;
+            const double d = data::poiDistanceMeters(kCentre.y(), kCentre.x(), s.real(1), s.real(2));
+            const auto it = near.find(n);
+            if (it == near.end() || d < *it) near[n] = d;
+        }
+        QVector<QPair<double, QString>> order;
+        for (auto it = near.cbegin(); it != near.cend(); ++it) order.append({it.value(), it.key()});
+        std::sort(order.begin(), order.end());
+        QFile f(arg[3]);
+        if (!f.open(QIODevice::WriteOnly)) return 1;
+        for (const auto& c : kCommands) f.write(("c " + c + "\n").toUtf8());
+        for (const auto& t : kTemplates) f.write(("t " + t + "\n").toUtf8());
+        const int n = std::min<int>(arg[4].toInt(), order.size());
+        for (int i = 0; i < n; ++i) f.write(("p " + order[i].second + "\n").toUtf8());
+        out << n << " 个地名，最远 " << order[n - 1].first / 1000 << " 公里\n";
+        return 0;
+    }
+    const bool details = arg.value(1) == "details";
+    const QString map = arg[2], dir = arg[3], split = arg[4];
+    const bool sound = arg[5] == "sound";
+    Resolver resolver(map, sound, arg[6].toDouble());
+    QSet<QString> hinted;
+    if (QFile h(dir + "/hints.txt"); h.open(QIODevice::ReadOnly)) for (const auto& l : QString::fromUtf8(h.readAll()).split('\n')) if (l.startsWith("p ")) hinted.insert(l.mid(2));
+    QHash<QString, Said> items;
+    { QFile f(dir + "/list.tsv"); if (!f.open(QIODevice::ReadOnly)) return 1; for (const auto& l : QString::fromUtf8(f.readAll()).split('\n', Qt::SkipEmptyParts)) { const auto p = l.split('\t'); items[p[0]] = {p[0], p[1], p[2], p[3], p[4], p[5]}; } }
+    struct Tally { int n = 0, right = 0, wrong = 0; };
+    QMap<QString, Tally> all;
+    int edits = 0, letters = 0;
+    QVector<double> took;
+    for (int a = 7; a < arg.size(); ++a) {
+        QFile f(arg[a]);
+        if (!f.open(QIODevice::ReadOnly)) return 1;
+        for (const auto& l : QString::fromUtf8(f.readAll()).split('\n', Qt::SkipEmptyParts)) {
+            const auto p = l.split('\t');
+            const auto& i = items[p[1]];
+            if (i.split != split) continue;
+            const QStringList heard = p.mid(4);
+            QElapsedTimer t; t.start();
+            const auto r = resolver.resolve(heard);
+            took += double(t.nsecsElapsed()) / 1e6;
+            edits += distance(i.text, heard.value(0)); letters += int(i.text.size());
+            // right：完全做对；wrong：会执行错误的操作（比听不懂更糟）。
+            bool right, wrong;
+            if (i.kind == "place") { right = !r.place.isEmpty() && resolver.simplified(r.place) == resolver.simplified(i.place) && r.intent == i.intent; wrong = !right && !r.intent.isEmpty() && (!r.place.isEmpty() || r.argument.isEmpty()); }
+            else if (i.kind == "absent") { wrong = !r.place.isEmpty() || (!r.intent.isEmpty() && r.argument.isEmpty()); right = !wrong; }
+            else if (i.kind == "other") { wrong = !r.place.isEmpty() || (!r.intent.isEmpty() && r.argument.isEmpty()); right = !wrong; }
+            else { right = r.intent == i.intent && (i.kind == "command" || app::placeCategoryFor(r.argument).has_value()); wrong = !right && !r.intent.isEmpty() && (r.argument.isEmpty() || !r.place.isEmpty()); }
+            QStringList groups{"各类 " + i.kind, "条件 " + p[0], "合计"};
+            if (i.kind == "place") groups += hinted.contains(i.place) ? "地名 在附近列表内" : "地名 不在列表内";
+            for (const auto& g : groups) { auto& tally = all[g]; ++tally.n; tally.right += right; tally.wrong += wrong; }
+            if (details) out << (right ? "对" : wrong ? "错" : "无") << '\t' << p[0] << '\t' << i.text << '\t' << heard.join(" / ") << '\t' << r.intent << ' ' << r.place << (r.bySound ? " (读音)" : "") << '\n';
+        }
+    }
+    std::sort(took.begin(), took.end());
+    out << QString("字错误率 %1%；查找耗时 中位 %2 P95 %3 ms；读音索引 %4 ms\n").arg(100.0 * edits / std::max(1, letters), 0, 'f', 1).arg(took[took.size() / 2], 0, 'f', 1).arg(took[int(took.size() * .95)], 0, 'f', 1).arg(resolver.buildMs, 0, 'f', 0);
+    for (auto it = all.cbegin(); it != all.cend(); ++it)
+        out << QString("  %1\t%2/%3 = %4%\t做错 %5 (%6%)\n").arg(it.key()).arg(it->right).arg(it->n).arg(100.0 * it->right / it->n, 0, 'f', 1).arg(it->wrong).arg(100.0 * it->wrong / it->n, 0, 'f', 1);
+    return 0;
+}

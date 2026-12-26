@@ -5,7 +5,6 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
-#include <QFileInfo>
 #include <QStandardPaths>
 #include <QStringList>
 
@@ -17,19 +16,11 @@ QString cleanAbsolutePath(const QString& path) {
     return QDir::cleanPath(QDir::fromNativeSeparators(path));
 }
 
-Qt::CaseSensitivity pathCaseSensitivity() {
-#ifdef Q_OS_WIN
-    return Qt::CaseInsensitive;
-#else
-    return Qt::CaseSensitive;
-#endif
-}
-
 void appendUnique(QStringList* list, const QString& path) {
     const QString cleaned = cleanAbsolutePath(path);
     if (cleaned.isEmpty()) return;
     for (const QString& existing : *list) {
-        if (existing.compare(cleaned, pathCaseSensitivity()) == 0) return;
+        if (existing.compare(cleaned, storage::pathCaseSensitivity()) == 0) return;
     }
     list->append(cleaned);
 }

@@ -12,24 +12,10 @@ QString number(qreal value) {
     return QString::number(value, 'g', 17);
 }
 
-QString pointText(const QPointF& point) {
-    return number(point.x()) + QLatin1Char(',') + number(point.y());
-}
-
 } // namespace
 
 const char* toString(MapSource source) {
     return source == MapSource::Mock ? "mock" : "real";
-}
-
-const char* toString(MarkerKind kind) {
-    switch (kind) {
-    case MarkerKind::Start: return "start";
-    case MarkerKind::End: return "end";
-    case MarkerKind::CurrentPosition: return "current";
-    case MarkerKind::PointOfInterest: return "poi";
-    }
-    return "?";
 }
 
 SceneValidation validateScene(const MapScene& scene, const QSize& outputSize) {

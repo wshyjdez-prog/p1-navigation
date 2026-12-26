@@ -13,7 +13,6 @@
 #include <QTcpSocket>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QJsonArray>
 #include <QFile>
 #include <QSignalSpy>
 #include <QTest>

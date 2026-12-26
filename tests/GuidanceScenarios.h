@@ -11,7 +11,6 @@
 
 #include <cmath>
 #include <initializer_list>
-#include <utility>
 
 namespace p1::test {
 

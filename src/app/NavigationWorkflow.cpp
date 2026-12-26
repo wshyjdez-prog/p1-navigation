@@ -576,7 +576,7 @@ void NavigationWorkflow::run(const QString& kind,std::function<WorkflowResult(st
         metrics_=QString("总耗时 %1 ms · 算法/子进程 %2 ms · %3 项\n%4（整个应用进程，非算法独占）")
             .arg(r.elapsedMs,0,'f',1).arg(r.algorithmMs,0,'f',1).arg(r.count).arg(rss());
         if(!r.ok && state_.network) status_ += "（保留上次成功结果）";
-        if(r.ok) { if(kind=="加载路网") { state_=r; pickMode_=0; data::OsmxStore::shared().publish(r.network->roads);
+        if(r.ok) { if(kind=="加载路网") { state_=r; pickMode_=0;
                 activeDataset_=pendingDataset_;map_=std::make_shared<LocalMapSource>(*activeDataset_,r.network,r.trafficSignals);++datasetRevision_;startPoint_.reset();endPoint_.reset();
             }
             else if(kind=="路线规划") publishRoute(r);
@@ -622,10 +622,18 @@ WorkflowResult loadRoads(const ImportResult& entry,const QVector<QPointF>& candi
                          const std::function<std::shared_ptr<const RoadNetwork>(std::shared_ptr<const data::OsmxDataset>)>& build) {
     WorkflowResult r; std::shared_ptr<const data::OsmxDataset> ds; QString note;
     if(entry.sourceFormat=="osmx") {
-        const auto parsed=data::OsmxParser().parse(QDir(entry.cachePath).filePath("data.osmx"),{},
-            {{},{},[c]{return c->load();}});
-        if(!parsed.ok()) { throw std::runtime_error(parsed.error.toString().toStdString()); }
-        ds=parsed.dataset;
+        // Importing or reopening has usually just parsed the same file.
+        auto& store=data::OsmxStore::shared();
+        const auto same=[&entry](const auto& d){return d&&!entry.sourceSha256.isEmpty()&&d->info().sourceSha256.compare(entry.sourceSha256,Qt::CaseInsensitive)==0;};
+        ds=store.find(entry.datasetId);
+        if(!same(ds)) {
+            data::OsmxParseOptions options;options.datasetId=entry.datasetId;options.importedAt=entry.importedAt;
+            const auto parsed=data::OsmxParser().parse(QDir(entry.cachePath).filePath("data.osmx"),options,
+                {{},{},[c]{return c->load();}});
+            if(!parsed.ok()) { throw std::runtime_error(parsed.error.toString().toStdString()); }
+            ds=parsed.dataset;
+            if(same(ds)) store.publish(ds);
+        }
     } else {
         const data::ImportedDataset set(entry.cachePath);
         for(const auto& p:candidates) {

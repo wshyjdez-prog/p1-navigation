@@ -174,9 +174,11 @@ public:
                 b->connectToHost(QHostAddress::LocalHost, target);
                 connect(a, &QTcpSocket::readyRead, b, [this, a, b] { if (b->state() == QAbstractSocket::ConnectedState) forward(a, b); });
                 a->setSocketOption(QAbstractSocket::LowDelayOption, 1);
+                a->setProperty("batch", batch_);
                 connect(b, &QTcpSocket::connected, a, [this, a, b] { b->setSocketOption(QAbstractSocket::LowDelayOption, 1); forward(a, b); });
                 connect(b, &QTcpSocket::readyRead, a, [this, a, b] {
                     const auto bytes = b->readAll();
+                    if (a->property("batch").toInt() != batch_) return;
                     a->write(bytes);
                     if (!cutAfter.isEmpty() && bytes.contains(cutAfter)) { cut_ = true; cutAfter.clear(); }  // 这份回答送达，之后的请求都失败
                 });
@@ -189,14 +191,20 @@ public:
     void cut() { cut_ = true; for (const auto& s : std::as_const(open_)) if (s) s->abort(); open_.clear(); }
     void restore() { cut_ = false; }
     bool isCut() const { return cut_; }
+    // 已有的连接不断开，但从此收不到任何数据；新的连接正常。例如换了网络，或路由器忘记了这些连接。
+    void stall() { ++batch_; }
     QByteArray sent;      // 客户端发出的全部字节
     QByteArray cutAfter;  // 服务端的回答中出现这段文字后立即断网
 private:
     void forward(QTcpSocket* from, QTcpSocket* to) {
         if (cut_) return from->abort();
-        const auto bytes = from->readAll(); sent += bytes; to->write(bytes);
+        const auto bytes = from->readAll();
+        if (from->property("batch").toInt() != batch_) return;
+        sent += bytes;
+        to->write(bytes);
     }
     bool cut_ = false;
+    int batch_ = 0;
     QVector<QPointer<QTcpSocket>> open_;
 };
 

@@ -1,8 +1,6 @@
 // 4 号第 3 次作业：导航状态机实现（转换表与策略依据见 NavigationStateMachine.h 文件头）。
 #include "navigation/NavigationStateMachine.h"
 
-#include <QDateTime>
-#include <QThread>
 
 #include <algorithm>
 #include <cmath>
@@ -298,7 +296,6 @@ void NavigationStateMachine::mapMatchReady(const MapMatchResult& result) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 void NavigationStateMachine::routeResultReady(const RoutePlanResult& result) {
-    lastCallbackOnControllerThread_ = (QThread::currentThread() == this->thread());
     if (silent_) return; // 契约 ③：stop() 后的残留结果静默丢弃
 
     switch (status()) {
@@ -368,7 +365,6 @@ void NavigationStateMachine::routeResultReady(const RoutePlanResult& result) {
 
 void NavigationStateMachine::routeFailed(std::uint64_t requestId, NavigationErrorCode code,
                                          const QString& message) {
-    lastCallbackOnControllerThread_ = (QThread::currentThread() == this->thread());
     if (silent_) return;
 
     switch (status()) {

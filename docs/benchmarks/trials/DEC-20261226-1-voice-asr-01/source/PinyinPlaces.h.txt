@@ -1,0 +1,44 @@
+#pragma once
+// A、B 共用：按读音找地名和固定指令。识别把字听错但读音相近时用。
+#include <QHash>
+#include <QPointF>
+#include <QString>
+#include <QStringList>
+
+#include <memory>
+#include <optional>
+
+namespace p1::voice::trial {
+struct SoundMatch { QString name; QPointF at; double similarity = 0, distanceM = 0; };
+
+class Pinyin {
+public:
+    explicit Pinyin(const QString& dictionaryRoot);
+    ~Pinyin();
+    // 不带声调的拼音，常混的读音（平翘舌、前后鼻音、n/l）写成同一个；非汉字忽略。
+    std::string key(const QString& text, bool merged) const;
+    QString simplified(const QString& text) const;
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+// 只在工作线程建立，之后只读，可多线程同时查询。
+class PinyinPlaces {
+public:
+    PinyinPlaces(const Pinyin& pinyin, const QString& cachePath);
+    // 读音最相近的地名；同样相近时取离 origin 最近的。低于 cutoff 时为空。
+    std::optional<SoundMatch> find(const QString& spoken, QPointF origin, double cutoff, double maxKm = 100) const;
+    // 名称与说法完全相同的地点，取最近的。正式查找只看最近的 20 个“名称包含”，会漏掉稍远的同名地点。
+    std::optional<SoundMatch> exact(const QString& spoken, QPointF origin, double maxKm = 100) const;
+    int size() const { return int(names_.size()); }
+private:
+    struct Name { QString text; std::string raw, merged; std::vector<QPointF> at; };
+    const Pinyin& pinyin_;
+    std::vector<Name> names_;
+    QHash<QString, int> byName_;
+};
+
+// 与一组短句中读音最相近的一句。
+std::optional<QString> closestPhrase(const Pinyin& pinyin, const QString& spoken, const QStringList& phrases, double cutoff);
+}  // namespace p1::voice::trial

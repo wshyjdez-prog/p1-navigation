@@ -7,6 +7,7 @@
 #include "app/ImportTypes.h"
 
 #include <QImage>
+#include <QPoint>
 #include <QRectF>
 #include <QVector>
 
@@ -25,6 +26,8 @@ inline constexpr int kMinTileZoom = 0, kMaxTileZoom = 18;
 inline constexpr double kTileWorldMetres = 40075016.68557849;
 // 瓦片在 Web Mercator 米坐标中的范围（top < bottom，与 mapProject() 一致）。
 QRectF tileRect(int z, int x, int y);
+// 包含 mapProject() 坐标 p 的瓦片（x, y）；超出范围时取最近的。
+QPoint tileAt(QPointF p, int z);
 
 class TileSource {
 public:

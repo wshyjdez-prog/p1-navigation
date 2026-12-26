@@ -1,0 +1,9 @@
+import java.nio.file.*; import java.util.*; import p1.nav.app.VoskEars; import org.vosk.*;
+public class Ears { public static void main(String[] a) throws Exception {
+  LibVosk.setLogLevel(LogLevel.WARNINGS); Model m=new Model(a[0]); VoskEars e=new VoskEars(m);
+  List<String> ph=new ArrayList<>(),pl=new ArrayList<>(); for(String l:Files.readAllLines(Path.of(a[1]))) if(l.startsWith("p ")) pl.add(l.substring(2)); for(String l:Files.readAllLines(Path.of(a[2]))) ph.add(l);
+  long t=System.nanoTime(); e.setVocabulary(ph,pl); System.err.println("词表 "+ph.size()+"+"+pl.size()+" "+(System.nanoTime()-t)/1000000+" ms");
+  int part=Integer.parseInt(a[4]),parts=Integer.parseInt(a[5]),i=0; for(String line:Files.readAllLines(Path.of(a[3]))) { if(i++%parts!=part) continue; String[] p=line.split("\t"); // 条件 编号 …
+    byte[] w=Files.readAllBytes(Path.of(a[6],p[0],p[1]+".wav")); int n=(w.length-44)/2; short[] s=new short[1600]; e.begin();
+    for(int at=0;at<n;at+=1600){int c=Math.min(1600,n-at); for(int k=0;k<c;k++) s[k]=(short)((w[44+2*(at+k)+1]<<8)|(w[44+2*(at+k)]&255)); if(e.hear(s,c)) break; e.getPartial();}
+    System.out.println(p[0]+"\t"+p[1]+"\t"+String.join(" / ",e.finish())); } e.close(); } }

@@ -20,7 +20,8 @@ public:
     RemoteMap(std::shared_ptr<ApiClient> client, protocol::DatasetOffer offer, QPointF center);
     app::WorkflowResult planRoute(const app::RoutePlanRequest& request, const Cancel& cancelled) const override;
     QVector<data::PoiHit> searchPlaces(const QString& text, QPointF origin, int limit, const Cancel& cancelled) const override;
-    protocol::VoiceReply understand(const QString& text, const app::VoiceSituation& situation, const Cancel& cancelled) const override;
+    QStringList placeNames(QPointF origin, int limit, const Cancel& cancelled) const override;
+    protocol::VoiceReply understand(const QStringList& heard, const app::VoiceSituation& situation, const Cancel& cancelled) const override;
     std::shared_ptr<ui::TileSource> openTiles(const QString& cacheRoot, double density) const override;
     std::shared_ptr<ui::BuildingSource> openBuildings(const QString& cacheRoot) const override;
     std::unique_ptr<app::NavigationRun> createNavigation(app::NavigationWorkflow* flow) const override;

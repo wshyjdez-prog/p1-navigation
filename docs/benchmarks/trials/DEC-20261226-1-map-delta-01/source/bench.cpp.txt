@@ -1,0 +1,43 @@
+// 试验程序：canonical IN OUT | make-row/make-bin OLD NEW DELTA | apply-row/apply-bin OLD DELTA OUT
+// 输出耗时、程序自身占用的内存峰值（不含可随时回收的文件映射）和总驻留峰值。
+#include "MapDelta.h"
+
+#include <QElapsedTimer>
+#include <QFile>
+
+#include <atomic>
+#include <cstdio>
+#include <stdexcept>
+#include <thread>
+
+using namespace p1::trial;
+
+static long statusKb(const char* key) {
+    QFile f(QStringLiteral("/proc/self/status"));
+    if (!f.open(QIODevice::ReadOnly)) return 0;
+    for (const QByteArray& line : f.readAll().split('\n'))
+        if (line.startsWith(key)) return line.mid(int(strlen(key)) + 1).simplified().split(' ').first().toLong();
+    return 0;
+}
+int main(int argc, char** argv) {
+    const QString mode = QString::fromLocal8Bit(argc > 1 ? argv[1] : "");
+    auto arg = [&](int i) { return QString::fromLocal8Bit(argv[i]); };
+    if (argc != (mode == "canonical" ? 4 : 5)) { std::fprintf(stderr, "用法见文件开头\n"); return 2; }
+    std::atomic_bool done{false};
+    long own = 0;
+    std::thread sampler([&] { while (!done) { own = std::max(own, statusKb("RssAnon")); std::this_thread::sleep_for(std::chrono::milliseconds(5)); } });
+    QElapsedTimer timer; timer.start();
+    int code = 0;
+    try {
+        if (mode == "canonical") row::writeCanonical(arg(2), arg(3));
+        else if (mode == "make-row") row::make(arg(2), arg(3), arg(4));
+        else if (mode == "make-bin") binary::make(arg(2), arg(3), arg(4));
+        else if (mode == "apply-row") row::apply(arg(2), arg(3), arg(4));
+        else if (mode == "apply-bin") binary::apply(arg(2), arg(3), arg(4));
+        else code = 2;
+    } catch (const std::exception& e) { std::printf("错误：%s\n", e.what()); code = 1; }
+    const auto ms = timer.elapsed();
+    done = true; sampler.join();
+    std::printf("%s %lld ms own=%ld KB total=%ld KB\n", argv[1], static_cast<long long>(ms), own, statusKb("VmHWM"));
+    return code;
+}

@@ -25,6 +25,9 @@ PackageUpdatePlan buildPackageUpdatePlan(const OfflinePackageInfo* installed,
                                          const OfflinePackageInfo& candidate,
                                          const PackageUpdateOptions& options);
 
+// remote 中可用于本地这份文件的差量；没有，或不比整份小时返回 nullptr。
+const p1::contracts::OfflineFileDelta* findDelta(const OfflineFileInfo& local, const OfflineFileInfo& remote);
+
 // 从来源流式接收一个包内文件到 destination，支持断点续传：
 //   - partialPath 已存在且长度不超过清单时，先复用其前缀（同时计算哈希），
 //     再从该偏移向 source 续传；长度或哈希不符则丢弃重传；
@@ -34,5 +37,20 @@ bool receivePackageFile(const PackageSourceReader& source, const QString& packag
                         const OfflineFileInfo& entry, const QString& partialPath,
                         const QString& destination, const StorageCallbacks& callbacks,
                         int progressFrom, int progressTo, StorageError* error);
+
+enum class DeltaResult {
+    Ready,     // destination 已就绪，内容已按 entry 的 SHA-256 核对
+    Unusable,  // 差量不存在、已损坏或与旧文件不匹配：改为整份接收
+    Failed     // 取消、断网、磁盘已满等，整份接收也无济于事；已收到的部分保留
+};
+// 正在合并的文件名后缀；中断后留下的这种文件不完整，不能当作已收到的内容。
+inline constexpr char kMergingSuffix[] = ".part";
+
+// 接收差量并与 basePath（旧文件）合并为 destination。partialPath 是差量自己的续传位置。
+DeltaResult receivePackageFileByDelta(const PackageSourceReader& source, const QString& packageId,
+                                      const OfflineFileInfo& entry, const p1::contracts::OfflineFileDelta& delta,
+                                      const QString& basePath, const QString& partialPath,
+                                      const QString& destination, const StorageCallbacks& callbacks,
+                                      int progressFrom, int progressTo, StorageError* error);
 
 } // namespace p1::storage

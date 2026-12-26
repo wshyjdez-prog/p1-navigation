@@ -50,6 +50,10 @@ public:
     bool clearDownloadCache(const QString& packageId,
                             p1::contracts::StorageError* error = nullptr) override;
 
+    // 收拾上次安装或更新中途退出留下的暂存、备份目录；LinuxStorageAdapter::open() 调用。
+    // 已下载的内容放回下载缓存，旧版缺位时恢复旧版。正被其他程序使用的包不处理。
+    void recoverInterruptedChanges();
+
     const p1::contracts::StoragePaths& paths() const { return paths_; }
     QString installedPackageDirectory(const QString& packageId) const;
     // 部分下载文件的缓存目录（<cacheRoot>/downloads/<id>）。
@@ -62,6 +66,9 @@ private:
                          const p1::contracts::StorageCallbacks& callbacks,
                          p1::contracts::StorageError* error, int progressFrom = 0,
                          int progressTo = 95) const;
+
+    QString lockFile(const QString& packageId) const;
+    void recoverPackage(const QString& packageId) const;
 
     p1::contracts::StoragePaths paths_;
     mutable std::mutex mutationMutex_;

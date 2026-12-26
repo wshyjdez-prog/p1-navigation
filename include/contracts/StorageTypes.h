@@ -79,12 +79,24 @@ struct StorageCallbacks {
 // | sha256    | QString | —   | 否   | 小写十六进制 64 字符，安装与校验使用   |
 // | role      | QString | —   | 是   | map/poi/metadata 等语义角色            |
 // | mediaType | QString | —   | 是   | application/json 等 MIME 提示          |
+// | deltas    | QVector | —   | 是   | 来源可提供的差量；已安装的包没有这一项 |
+
+// 由某个旧版文件得到该文件的差量（2026-12-26 增加）。path 相对来源的包根目录，
+// 不在 files 中列出；用 PackageSourceReader::readRange() 读取，与普通文件一样续传和校验。
+struct OfflineFileDelta {
+    QString baseSha256;  // 旧文件的 SHA-256；只能用于内容完全相同的旧文件
+    QString path;
+    qint64 bytes = 0;    // 差量自身的长度与 SHA-256
+    QString sha256;
+};
+
 struct OfflineFileInfo {
     QString path;
     qint64 bytes = 0;
     QString sha256;
     QString role;
     QString mediaType;
+    QVector<OfflineFileDelta> deltas;
 };
 
 // 离线包的来源：随应用安装的只读包、用户数据目录下的已安装包，
@@ -264,9 +276,10 @@ struct PackageUpdatePlan {
     qint64 addedBytes = 0;
     qint64 modifiedBytes = 0;
     qint64 unchangedBytes = 0;
+    qint64 deltaSavedBytes = 0;  // 修改的文件改用差量后少传的字节数
 
-    // 需要从来源传输的字节数（新增 + 修改）；unchangedBytes 为本地可复用部分。
-    qint64 transferBytes() const { return addedBytes + modifiedBytes; }
+    // 需要从来源传输的字节数（新增 + 修改 − 差量省下的）；unchangedBytes 为本地可复用部分。
+    qint64 transferBytes() const { return addedBytes + modifiedBytes - deltaSavedBytes; }
     // 面向界面的单行中文摘要，可直接显示或写日志。
     QString summary() const;
 };
@@ -277,6 +290,7 @@ struct PackageUpdateOptions {
     // 发布前重新逐文件校验长度与 SHA-256（默认 true）。
     bool verifyAfterUpdate = true;
     // 复用本地已安装包中内容未变化的文件，只传输变化文件（增量更新的核心）；
+    // 来源提供对应旧版的差量时，变化的文件也只传差量，差量不可用时自动改为整份传输。
     // 关闭后等价于整包重新传输。
     bool reuseUnchangedFiles = true;
     // 以下回调都在执行更新的线程调用，可为空。

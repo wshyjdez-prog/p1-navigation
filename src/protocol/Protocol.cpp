@@ -66,11 +66,6 @@ bool degrees(const QJsonObject& o, const char* key, double limit, double* out) {
 const char* toString(ErrorCode code) { return row(code).name; }
 int httpStatus(ErrorCode code) { return row(code).status; }
 bool retryable(ErrorCode code) { return row(code).retryable; }
-ErrorCode errorCodeFromString(const QString& name) {
-    for (const auto& r : kErrors) if (name == QLatin1String(r.name)) return r.code;
-    return ErrorCode::Internal;
-}
-
 QByteArray errorBody(ErrorCode code, const QString& message, const QString& requestId) {
     const QJsonObject error{{"code", QLatin1String(toString(code))},
                             {"message", message},
@@ -87,6 +82,8 @@ bool parseError(const QByteArray& body, QString* code, QString* message) {
     if (message) *message = error.value(QLatin1String("message")).toString();
     return true;
 }
+
+QString datasetDeltaPath(const QString& baseSha256) { return QStringLiteral("deltas/") + baseSha256; }
 
 QJsonObject datasetToJson(const contracts::OfflinePackageInfo& info) {
     const auto& file = info.files.first();
@@ -108,6 +105,10 @@ QJsonObject datasetToJson(const contracts::OfflinePackageInfo& info) {
         o["bounds"] = QJsonObject{{"minLatitude", info.minLat}, {"minLongitude", info.minLon},
                                   {"maxLatitude", info.maxLat}, {"maxLongitude", info.maxLon}};
     if (info.hasCenter) o["center"] = QJsonObject{{"latitude", info.centerLat}, {"longitude", info.centerLon}};
+    QJsonArray deltas;
+    for (const auto& delta : file.deltas)
+        deltas.append(QJsonObject{{"fromSha256", delta.baseSha256}, {"sizeBytes", double(delta.bytes)}, {"sha256", delta.sha256}});
+    if (!deltas.isEmpty()) o["deltas"] = deltas;
     const QDateTime created = QDateTime::fromString(info.createdAt, Qt::ISODateWithMs);
     if (created.isValid()) o["createdAtMs"] = double(created.toMSecsSinceEpoch());
     return o;
@@ -149,6 +150,14 @@ bool datasetFromJson(const QJsonObject& json, contracts::OfflinePackageInfo* inf
     file.bytes = r.totalBytes = *bytes;
     file.sha256 = json.value(QLatin1String("sha256")).toString();
     if (!safeSha.match(file.sha256).hasMatch()) return fail("sha256");
+    // 可选；不合法的差量忽略，仍可下载整份。
+    for (const auto& value : json.value(QLatin1String("deltas")).toArray()) {
+        const auto entry = value.toObject();
+        const QString from = entry.value(QLatin1String("fromSha256")).toString(), sha = entry.value(QLatin1String("sha256")).toString();
+        const auto size = count(entry.value(QLatin1String("sizeBytes")));
+        if (size && *size > 0 && safeSha.match(from).hasMatch() && safeSha.match(sha).hasMatch())
+            file.deltas.append({from, datasetDeltaPath(from), *size, sha});
+    }
     r.files.append(file);
 
     if (const auto bounds = json.value(QLatin1String("bounds")); bounds.isObject()) {

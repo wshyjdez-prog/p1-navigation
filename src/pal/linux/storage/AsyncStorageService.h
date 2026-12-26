@@ -36,7 +36,6 @@ public:
     void enqueue(std::function<void()> task);
     // 丢弃尚未开始的任务并等待当前任务结束；之后不再接受新任务（可重复调用）。
     void stop();
-    int pendingTasks() const;
 
 protected:
     void run() override;
@@ -71,7 +70,6 @@ public:
     // 取消是协作式的：正在执行的 IO 在下一次取消检查点（每个数据块）停止。
     bool cancel(qint64 taskId);
     bool isRunning(qint64 taskId) const;
-    int pendingTasks() const;
 
 signals:
     void taskStarted(qint64 taskId, const QString& kind);

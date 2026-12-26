@@ -24,8 +24,7 @@ double usualLimitKmh(RoadClass c) {
     case RoadClass::SecondaryLink: return 30;
     case RoadClass::Tertiary: case RoadClass::TertiaryLink: return 40;
     case RoadClass::Unclassified: case RoadClass::Residential: return 30;
-    case RoadClass::LivingStreet: return 20;
-    default: return 20;  // 内部道路、土路、轮渡等
+    default: return 20;  // 生活街道、内部道路、土路、轮渡等
     }
 }
 }  // namespace

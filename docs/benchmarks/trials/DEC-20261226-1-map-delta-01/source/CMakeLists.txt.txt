@@ -1,0 +1,15 @@
+# 离线地图差量更新试验（DEC-20261226-1-map-delta-01），独立构建，不进入正式程序：
+#   cmake -S trials/map-delta -B <构建目录> -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake_minimum_required(VERSION 3.24)
+project(p1_map_delta_trial LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+find_package(Qt6 REQUIRED COMPONENTS Core)
+find_package(SQLite3 REQUIRED)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(ZSTD REQUIRED IMPORTED_TARGET libzstd)
+add_executable(p1-map-delta-trial bench.cpp RowDelta.cpp BinaryDelta.cpp MapDelta.h)
+target_include_directories(p1-map-delta-trial PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../src")
+target_link_libraries(p1-map-delta-trial PRIVATE Qt6::Core SQLite::SQLite3 PkgConfig::ZSTD)
+target_compile_options(p1-map-delta-trial PRIVATE -Wall -Wextra -Wpedantic)

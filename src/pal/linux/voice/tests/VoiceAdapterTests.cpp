@@ -39,7 +39,7 @@ struct Event {
     int type;
     std::uint64_t id;
     int error;
-    std::string text;
+    std::string text, candidates;
 };
 
 struct Recorder {
@@ -55,7 +55,7 @@ struct Recorder {
         if (r->destroyed) r->afterDestroy++;
         if (r->hook) r->hook(e);
         std::lock_guard<std::mutex> lock(r->m);
-        r->events.push_back({e->type, e->request_id, e->error_code, e->text ? e->text : ""});
+        r->events.push_back({e->type, e->request_id, e->error_code, e->text ? e->text : "", e->candidates ? e->candidates : "(空指针)"});
         r->cv.notify_all();
     }
 
@@ -223,9 +223,48 @@ void testAsrBackend(const char* asr, const std::string& wav, const std::string& 
     if (r) {
         std::printf("  result: %s\n", r->text.c_str());
         CHECK(r->text.find(expectContains) != std::string::npos);
+        CHECK((r->candidates + "\n").rfind(r->text + "\n", 0) == 0);  // 第一个候选就是 text
     }
+    const Event* started = ad.rec.find(P1_VOICE_EVENT_LISTEN_STARTED, id);
+    CHECK(started && started->candidates.empty());
     CHECK(ad.rec.indexOf(P1_VOICE_EVENT_LISTEN_STARTED, id) >= 0);
     CHECK(ad.rec.indexOf(P1_VOICE_EVENT_LISTEN_STARTED, id) < ad.rec.indexOf(P1_VOICE_EVENT_LISTEN_RESULT, id));
+}
+
+// 词表里的话会出现在候选中；词表可以更换和取消；不认识的字不影响其他地名。
+void testVocabulary(const std::string& wav, const std::string& said) {
+    std::printf("[asr vocabulary]\n");
+    Adapter ad("none", "vosk", {}, wav);
+    if (!ad.a) { CHECK(false); return; }
+    const auto candidates = [&] {
+        std::uint64_t id = 0;
+        CHECK(p1_voice_listen(ad.a, 15000, &id) == P1_VOICE_OK);
+        CHECK(ad.rec.waitTerminal(id, 60s));
+        const Event* r = ad.rec.find(P1_VOICE_EVENT_LISTEN_RESULT, id);
+        CHECK(r != nullptr);
+        return "\n" + (r ? r->candidates : "") + "\n";
+    };
+    CHECK(p1_voice_set_vocabulary(ad.a, "开始导航\n导航到{}\n从{}出发", "黄鹤楼\n𠮷野家\n\n武汉大学") == P1_VOICE_OK);  // 初始化完成前就可以给
+    const auto with = candidates();
+    std::printf("  with vocabulary:%s", with.c_str());
+    CHECK(with.find("\n" + said + "\n") != std::string::npos);
+    CHECK(p1_voice_set_vocabulary(ad.a, "放大地图", "") == P1_VOICE_OK);
+    CHECK(candidates().size() > 2);
+    CHECK(p1_voice_set_vocabulary(ad.a, "", "") == P1_VOICE_OK);
+    CHECK(candidates().size() > 2);
+    CHECK(p1_voice_set_vocabulary(ad.a, nullptr, "") == P1_VOICE_ERR_INVALID_ARGUMENT);
+    CHECK(p1_voice_set_vocabulary(nullptr, "", "") == P1_VOICE_ERR_INVALID_ARGUMENT);
+}
+
+// 有词表时，静音里也不会凑出一句话。
+void testVocabularySilence() {
+    Adapter ad("none", "vosk", {}, silenceWav());
+    if (!ad.a) { CHECK(false); return; }
+    p1_voice_set_vocabulary(ad.a, "开始导航\n停止导航", "");
+    std::uint64_t id = 0;
+    p1_voice_listen(ad.a, 8000, &id);
+    CHECK(ad.rec.waitTerminal(id, 60s));
+    CHECK(ad.rec.find(P1_VOICE_EVENT_LISTEN_RESULT, id) == nullptr);
 }
 
 void testAsrSilence(const char* asr) {
@@ -407,6 +446,9 @@ int main() {
         testAsrBackend("vosk", cmd, "开始导航");
         testAsrSilence("vosk");
         testListenCancel("vosk", cmd);
+        const std::string place = synthToWav("piper", "导航到黄鹤楼", "place-piper.wav");
+        testVocabulary(place, "导航到黄鹤楼");
+        testVocabularySilence();
         for (int i = 0; i < 3; ++i) testListenBackToBack(cmd);
     }
     std::error_code ec;

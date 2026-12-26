@@ -3,7 +3,6 @@
 #include "OsmxTypes.h"
 
 #include <QHash>
-#include <QPair>
 #include <QStringList>
 #include <QVector>
 

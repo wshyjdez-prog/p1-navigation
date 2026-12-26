@@ -8,10 +8,8 @@
 #include "data/osmx/OsmxParser.h"
 
 #include <QCoreApplication>
-#include <QFileInfo>
 #include <QThread>
 
-#include <utility>
 
 namespace p1::app {
 

@@ -2,6 +2,7 @@
 #include "app/MainWindow.h"
 #include "app/ImportPage.h"
 #include "app/NavigationWorkflow.h"
+#include "app/OsmxImportAdapter.h"
 #include "app/RoutingProfile.h"
 #include "app/user/UserDataService.h"
 #include "ui/map/SimulatedDrive.h"
@@ -13,17 +14,17 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QOpenGLWidget>
-#include <QLabel>
 #include <QComboBox>
 #include "SmallOsm.h"
 #include "data/import/Sqlite.h"
 #include "data/import/OsmImportParser.h"
 #include "contracts/ImportedDataset.h"
+#include "data/osmx/OsmxStore.h"
 #include "algorithms/core/BoostAStar.h"
 #include "ui/common/Theme.h"
-#include "ui/map/MapRegionLoader.h"
 #include "ui/map/TilePyramid.h"
 #include <QtTest>
+#include <QDataStream>
 #include <QDirIterator>
 #include <QTemporaryDir>
 #include <QFile>
@@ -43,7 +44,6 @@
 #include <QAction>
 #include <QContextMenuEvent>
 #include <QMenu>
-#include <QPointer>
 using namespace p1;
 namespace {
 QByteArray fixture(){return R"(<osm version="0.6">
@@ -61,6 +61,15 @@ QPoint mapPixel(QWidget* canvas,const app::RoadNetwork& projection,QPointF point
     return {qRound((.5+(p.x()-center.x())/canvas->property("viewWidthMetres").toDouble())*canvas->width()),
             qRound((.5-(p.y()-center.y())/canvas->property("viewHeightMetres").toDouble())*canvas->height())};
 }
+}
+// OSMX v1: three nodes and one residential road.
+QByteArray osmxFixture(){
+    QByteArray bytes("OSMX");QDataStream out(&bytes,QIODevice::Append);out.setByteOrder(QDataStream::LittleEndian);
+    const auto text=[&](QStringView s){out<<quint32(s.size()*2);for(QChar c:s)out<<c.unicode();};
+    out<<quint32(1);text({});out<<quint8(1)<<30.5<<114.3<<30.502<<114.3<<quint64(3);
+    for(int i=0;i<3;++i)out<<quint64(1001+i)<<30.5+i*.001<<114.3<<quint32(0);
+    out<<quint64(1)<<quint64(2001)<<quint32(3)<<quint64(1001)<<quint64(1002)<<quint64(1003)<<quint32(1);text(u"highway");text(u"residential");
+    out<<quint64(0);return bytes;
 }
 class BusinessTests:public QObject{
     Q_OBJECT
@@ -870,6 +879,22 @@ private slots:
         QCOMPARE(cache.roadsLayered({{{30.4,113.9,30.8,114.8,true},{"motorway"}}})->wayCount(),quint32(1));
         QVERIFY_EXCEPTION_THROWN(cache.roadsLayered({{{30.4,113.9,30.8,114.8,true},{}}}),std::invalid_argument);
     }
+    // Opening an OSMX map uses what the import has just parsed; opening a standard OSM area
+    // leaves nothing in the shared store.
+    void osmxIsParsedOnce(){
+        auto& store=data::OsmxStore::shared();store.clear();
+        const auto file=dir_->filePath("roads.osmx");write(file,osmxFixture());
+        const auto entry=app::OsmxImportAdapter(dir_->filePath("osmx-cache")).parse(file,{},{},{});QVERIFY2(entry.ok,qPrintable(entry.error));
+        const auto parsed=store.active();QVERIFY(parsed);
+        app::NavigationWorkflow flow;QSignalSpy done(&flow,&app::NavigationWorkflow::completed);
+        const auto open=[&](const app::ImportResult& map,double lat,double lon){done.clear();flow.load(map,lat,lon,1);return QTest::qWaitFor([&]{return done.count()==1;},10000)&&done.last()[1].toBool();};
+        QVERIFY2(open(entry,30.501,114.3),qPrintable(flow.status()));QCOMPARE(flow.state().network->roads,parsed);
+        // After a restart the file is read once more, under the same ID.
+        store.clear();QVERIFY2(open(entry,30.501,114.3),qPrintable(flow.status()));
+        const auto again=flow.state().network->roads;QVERIFY(again!=parsed);QCOMPARE(store.find(entry.datasetId),again);
+        QVERIFY(open(entry,30.501,114.3));QCOMPARE(flow.state().network->roads,again);
+        store.clear();QVERIFY2(open(imported_,30.593,114.305),qPrintable(flow.status()));QVERIFY(!store.active());
+    }
     void panZoomKeepsVisibleMapBeforeWorkerReturns(){
         ui::Theme theme;theme.apply(*qApp);app::MainWindow window(theme,nullptr,dir_->filePath("cache"));window.show();window.setCurrentPage("map");
         auto* flow=window.findChild<app::NavigationWorkflow*>();QSignalSpy done(flow,&app::NavigationWorkflow::completed);
@@ -892,19 +917,6 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(canvas,"panned",Q_ARG(QPointF,QPointF(.05,0))));
         const auto moved=canvas->grab().toImage();QCOMPARE(published.count(),0);QVERIFY(moved!=restored);
         QVERIFY(roadVisible(moved,QPointF(point)-QPointF(canvas->width()*.05,0)));
-    }
-    void newestMapRegionWins(){
-        const auto initial=data::ImportedDataset(imported_.cachePath).roads({30.59,114.30,30.60,114.31,true});
-        ui::MapRegionLoader loader;loader.setDataset(imported_,initial);QSignalSpy changes(&loader,&ui::MapRegionLoader::changed);
-        loader.request({31.499,115.499,31.502,115.502,true});
-        loader.request({30.59,114.30,30.60,114.31,true});
-        QTRY_VERIFY_WITH_TIMEOUT(changes.count()>0,10000);QVERIFY(loader.roads()->wayIndex(10));QVERIFY(!loader.roads()->wayIndex(12));
-        QTest::qWait(150);QVERIFY(loader.roads()->wayIndex(10));
-        // Replacing a dataset invalidates old work even while its worker exits.
-        loader.request({31.499,115.499,31.502,115.502,true});loader.setDataset(imported_,initial);
-        QTest::qWait(150);QVERIFY(loader.roads()->wayIndex(10));QVERIFY(!loader.roads()->wayIndex(12));
-        const auto empty=data::ImportedDataset(imported_.cachePath).roads({32.,116.,32.01,116.01,true},{},true);
-        QCOMPARE(empty->wayCount(),quint32(0));
     }
     void trackPointsExportAndMatch(){
         ui::Theme theme;theme.apply(*qApp);app::MainWindow window(theme,nullptr,dir_->filePath("track-cache"));window.resize(1200,800);window.show();window.setCurrentPage("map");

@@ -1,17 +1,13 @@
 #include "app/voice/VoiceInterpreter.h"
 
-#include <QStringList>
+#include "app/voice/VoiceSound.h"
 
 namespace p1::app {
-using protocol::VoiceAction;
 using protocol::VoiceActionType;
 using protocol::VoiceCandidate;
 using protocol::VoiceReply;
 using protocol::VoiceSpeech;
 using Kind = VoiceCommandKind;
-
-namespace {
-constexpr double kMaxKm = 100, kSamePlaceM = 5;
 
 // “这里/当前位置/我的位置”指当前位置，而不是兴趣点。
 bool meansHere(const QString& place) {
@@ -19,6 +15,12 @@ bool meansHere(const QString& place) {
                                    QStringLiteral("我这里"), QStringLiteral("现在的位置"), QStringLiteral("我现在的位置")};
     return words.contains(place);
 }
+
+namespace {
+constexpr double kMaxKm = 100, kSamePlaceM = 5;
+
+bool nearestOnly(Kind kind) { return kind == Kind::FindNearby || kind == Kind::NavigateToNearby; }
+bool namesPlace(Kind kind) { return nearestOnly(kind) || mayNameFavorite(kind); }
 
 class Interpreter {
 public:
@@ -76,27 +78,108 @@ public:
         else say(done, urgent);
     }
 
-    void place(const QString& spoken, bool start, bool navigate, bool nearestOnly, const std::optional<VoiceCandidate>& favorite) {
+    // 参照位置：当前位置 → 起点 →（不是“最近的”时）地图中心。
+    std::optional<QPointF> origin(bool nearest) const { return s_.position ? s_.position : s_.start ? s_.start : nearest ? std::nullopt : s_.viewCenter; }
+    QString distance(const PlaceHit& hit) const {
+        const QString from = s_.position ? QStringLiteral("当前位置") : s_.start ? QStringLiteral("起点") : QStringLiteral("地图中心");
+        return QStringLiteral("，距%1%2").arg(from, spokenDistance(hit.distanceM));
+    }
+
+    // 见头文件的 interpretHeard()。找到的地点放在 found_，不确定时 sure_ 为 false。
+    VoiceCommand choose(const QStringList& heard) {
+        const auto first = chooseVoiceCommand(heard);
+        const auto searchable = [&](const VoiceCommand& c) {
+            return namesPlace(c.kind) && s_.mapOpen && places_.unavailable.isEmpty() && origin(nearestOnly(c.kind)) && !(mayNameFavorite(c.kind) && meansHere(c.argument.trimmed()));
+        };
+        if (!searchable(first)) return first;
+        QVector<VoiceCommand> commands{first};
+        for (const auto& text : heard)
+            if (auto c = parseVoiceCommand(repairHeard(text)); text != first.heard && searchable(c)) { c.heard = text; commands.append(c); }
+        // 与第一个候选说的是同一件事、地点读音也相同，就不必再问。
+        const auto agrees = [&](const VoiceCommand& c, const QString& place) { return first.heard == heard.first() && c.kind == first.kind && soundsSame(first.argument, place); };
+        const auto pick = [&](const VoiceCommand& c, const PlaceHit& hit) {
+            found_ = hit;
+            sure_ = c.heard == heard.first() || agrees(c, c.argument) || soundsSame(heard.first(), c.heard);
+            return c;
+        };
+        std::optional<std::pair<VoiceCommand, PlaceHit>> sameKind, similar;
+        double top = 0;
+        for (const auto& c : commands) {
+            const auto hit = places_.nearest(c.argument, *origin(nearestOnly(c.kind)));
+            if (hit && !hit->substitute) return pick(c, *hit);
+            if (hit && nearestOnly(c.kind) && !sameKind) sameKind = {c, *hit};
+        }
+        for (const auto& c : commands) {
+            double similarity = 0;
+            if (const auto hit = places_.similar(c.argument, *origin(nearestOnly(c.kind)), &similarity); hit && similarity > top) { similar = {c, *hit}; top = similarity; }
+        }
+        if (similar) {
+            pick(similar->first, similar->second);
+            sure_ = agrees(similar->first, similar->second.name);
+            return similar->first;
+        }
+        return sameKind ? pick(sameKind->first, sameKind->second) : first;
+    }
+
+    void place(const QString& spoken, bool start, bool navigate, bool nearest, const std::optional<VoiceCandidate>& favorite) {
         const QString place = spoken.trimmed();
         const auto use = [&](const VoiceCandidate& at, const QString& detail) { start ? setStart(at, detail) : setDestination(at, detail, navigate); };
         if (place.isEmpty()) return say(QStringLiteral("没有听清地点名称"), true);
-        if (!nearestOnly && meansHere(place)) {
+        if (!nearest && meansHere(place)) {
             if (s_.position) return use({QStringLiteral("我的位置"), QStringLiteral("当前位置"), *s_.position, {}}, {});
             if (start) return locate();
             return say(QStringLiteral("还没有你的位置，可以说“定位我的位置”"), true);
         }
-        if (!nearestOnly && favorite) return use(*favorite, QStringLiteral("（收藏）"));
-        if (!s_.mapOpen) return say(QStringLiteral("请先加载地图，再查找%1").arg(place), true);
-        if (!places_.unavailable.isEmpty()) return say(QStringLiteral("无法查找%1：%2").arg(place, places_.unavailable), true);
-        // 参照位置：当前位置 → 起点 →（不是“最近的”时）地图中心。
-        const auto origin = s_.position ? s_.position : s_.start ? s_.start : nearestOnly ? std::nullopt : s_.viewCenter;
-        const QString originLabel = s_.position ? QStringLiteral("当前位置") : s_.start ? QStringLiteral("起点") : QStringLiteral("地图中心");
-        if (!origin) return say(QStringLiteral("要查找最近的%1，请先设置起点，或说“定位我的位置”").arg(place), true);
-        const auto hit = places_.nearest(place, *origin);
-        if (!hit)
-            return say(nearestOnly ? QStringLiteral("附近 100 公里内没有找到%1").arg(place) : QStringLiteral("没有找到%1，可以换个说法，或先收藏这个地点").arg(place), true);
-        const QString name = nearestOnly && hit->name == hit->kindLabel ? QStringLiteral("最近的") + hit->name : hit->name;
-        use({name, hit->kindLabel, hit->geo, hit->distanceM}, QStringLiteral("，距%1%2").arg(originLabel, spokenDistance(hit->distanceM)));
+        if (!nearest && favorite) return use(*favorite, QStringLiteral("（收藏）"));
+        if (!canSearch(place)) return;
+        if (!origin(nearest)) return say(QStringLiteral("要查找最近的%1，请先设置起点，或说“定位我的位置”").arg(place), true);
+        if (!found_)
+            return say(nearest ? QStringLiteral("附近 100 公里内没有找到%1").arg(place) : QStringLiteral("没有找到%1，可以换个说法，或先收藏这个地点").arg(place), true);
+        const auto& hit = *found_;
+        const QString name = nearest && hit.name == hit.kindLabel ? QStringLiteral("最近的") + hit.name : hit.name;
+        use({name, hit.kindLabel, hit.geo, hit.distanceM}, distance(hit));
+        if (sure_ || reply.actions.isEmpty() || reply.needsConfirmation) return;
+        const QString asked = (start ? QStringLiteral("你是说把%1设为起点吗？") : navigate ? QStringLiteral("你是说导航到%1吗？") : QStringLiteral("你是说把%1设为目的地吗？")).arg(name);
+        confirm(asked, asked + distance(hit).mid(1), reply.speech->text);
+    }
+    // 不能查找地点时说明原因。
+    bool canSearch(const QString& place) {
+        if (!s_.mapOpen) say(QStringLiteral("请先加载地图，再查找%1").arg(place), true);
+        else if (!places_.unavailable.isEmpty()) say(QStringLiteral("无法查找%1：%2").arg(place, places_.unavailable), true);
+        else return true;
+        return false;
+    }
+
+    // “从武汉大学到黄鹤楼”
+    void routeBetween(const VoiceCommand& c, const std::optional<VoiceCandidate>& favorite) {
+        if (s_.navigating) return say(QStringLiteral("导航中不能修改起点，请先说“停止导航”"), true);
+        bool sure = true;
+        const auto find = [&](const QString& spoken, const std::optional<QPointF>& from) -> std::optional<VoiceCandidate> {
+            if (meansHere(spoken)) {
+                if (s_.position) return VoiceCandidate{QStringLiteral("我的位置"), QStringLiteral("当前位置"), *s_.position, {}};
+                say(QStringLiteral("还没有你的位置，可以说“定位我的位置”"), true);
+                return std::nullopt;
+            }
+            if (!canSearch(spoken)) return std::nullopt;
+            auto hit = from ? places_.nearest(spoken, *from) : std::nullopt;
+            if (from && (!hit || hit->substitute)) {
+                hit = places_.similar(spoken, *from, nullptr);
+                sure = sure && hit && soundsSame(spoken, hit->name);
+            }
+            if (!hit) say(QStringLiteral("没有找到%1，可以换个说法，或先收藏这个地点").arg(spoken), true);
+            return hit ? std::optional(VoiceCandidate{hit->name, hit->kindLabel, hit->geo, hit->distanceM}) : std::nullopt;
+        };
+        const auto start = find(c.argument, origin(false));
+        const auto end = !start ? std::nullopt : favorite ? favorite : find(c.destination, start->at);
+        if (!start || !end) return;
+        act(VoiceActionType::SetStart, *start);
+        act(VoiceActionType::SetDestination, *end);
+        act(VoiceActionType::PlanRoute);
+        const QString done = QStringLiteral("正在规划从%1到%2的路线，说“开始导航”即可出发").arg(start->name, end->name);
+        const QString asked = QStringLiteral("要规划从%1到%2的路线吗？").arg(start->name, end->name);
+        const bool replacing = s_.destination && data::poiDistanceMeters(s_.destination->y(), s_.destination->x(), end->at.y(), end->at.x()) >= kSamePlaceM;
+        if (sure && !replacing) say(done);
+        else confirm(asked, asked, done);
     }
 
     void locate() {
@@ -130,6 +213,7 @@ public:
         case Kind::SetStart: place(c.argument, true, false, false, favorite); break;
         case Kind::FindNearby: place(c.argument, false, false, true, {}); break;
         case Kind::NavigateToNearby: place(c.argument, false, true, true, {}); break;
+        case Kind::RouteBetween: routeBetween(c, favorite); break;
         case Kind::SetStartToMyLocation: locate(); break;
         case Kind::WhereAmI: whereAmI(); break;
         case Kind::StartNavigation:
@@ -198,26 +282,59 @@ public:
 private:
     const VoiceSituation& s_;
     const VoicePlaceLookup& places_;
+    std::optional<PlaceHit> found_;
+    bool sure_ = true;
 };
 
 }  // namespace
 
 VoicePlaceLookup placesIn(const QString& cachePath, const std::shared_ptr<std::atomic_bool>& cancelled) {
     return {{}, [cachePath, cancelled](const QString& spoken, QPointF origin) { return findNearestPlace(cachePath, spoken, origin, kMaxKm, cancelled); },
+            [cachePath, cancelled](const QString& spoken, QPointF origin, double* similarity) {
+                return spoken.trimmed().size() < 2 ? std::nullopt : PlaceNames::of(cachePath, cancelled)->similar(spoken, origin, kMaxKm, similarity);
+            },
             [cachePath, cancelled](QPointF origin) { return nearestNamedPlace(cachePath, origin, 1000, cancelled); }};
 }
 
 bool mayNameFavorite(VoiceCommandKind kind) { return kind == Kind::NavigateTo || kind == Kind::SetDestination || kind == Kind::SetStart; }
 
-VoiceReply interpretVoiceCommand(const VoiceCommand& command, const VoiceSituation& situation, const VoicePlaceLookup& places,
-                                 const std::optional<VoiceCandidate>& favorite) {
-    Interpreter run(situation, places);
+VoiceCommand chooseVoiceCommand(const QStringList& heard) {
+    VoiceCommand chosen;
+    if (heard.isEmpty()) return chosen;
+    const auto take = [&](const QString& text, const QString& meaning) {
+        if (chosen.kind == Kind::None) chosen = parseVoiceCommand(meaning);
+        else return;
+        chosen.heard = text;
+    };
+    if (!isNegated(heard.first())) {
+        for (const auto& text : heard) take(text, repairHeard(text));
+        if (chosen.kind == Kind::None) for (const auto& text : heard) if (const auto phrase = closestPhrase(text)) take(text, *phrase);
+    }
+    if (chosen.kind == Kind::None) chosen.heard = heard.first();
+    chosen.candidates = heard;
+    return chosen;
+}
+
+namespace {
+VoiceReply answer(Interpreter& run, const VoiceCommand& command, const std::optional<VoiceCandidate>& favorite) {
     run.reply.understood = command.kind != Kind::None;
     run.reply.intent = voiceIntentId(command.kind);
     run.reply.intentName = voiceCommandName(command.kind);
     run.reply.argument = command.argument;
     run.run(command, favorite);
     return run.reply;
+}
+}  // namespace
+
+VoiceReply interpretHeard(const QStringList& heard, const VoiceSituation& situation, const VoicePlaceLookup& places) {
+    Interpreter run(situation, places);
+    return answer(run, run.choose(heard), {});
+}
+
+VoiceReply interpretVoiceCommand(const VoiceCommand& command, const VoiceSituation& situation, const std::optional<VoiceCandidate>& favorite) {
+    const VoicePlaceLookup none;
+    Interpreter run(situation, none);
+    return answer(run, command, favorite);
 }
 
 }  // namespace p1::app

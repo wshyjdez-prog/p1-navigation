@@ -9,7 +9,6 @@
 
 #include <QPointF>
 #include <QString>
-#include <QStringList>
 #include <QVector>
 #include <QPair>
 
@@ -27,18 +26,19 @@ struct PlaceCategory {
 // 说法与某个类别词完全相同（或只多“的/一个”等虚词）时返回该类别；exact=false 表示说法只是包含类别词
 // （如“中石化加油站”），此时应先按名称找。
 std::optional<PlaceCategory> placeCategoryFor(const QString& spoken, bool* exact = nullptr);
-QStringList placeCategoryExamples();
 
 struct PlaceHit {
     QPointF geo;          // x=经度, y=纬度
     QString name;         // 兴趣点名称；无名称时为类别中文名（如“停车场”）
     QString kindLabel;    // 类别中文名或 OSM category/kind
     double distanceM = 0; // 到 origin 的大圆距离
+    bool substitute = false; // 没有说到的名称，给出的是最近的同类地点
 };
 
 // 离 origin 最近的匹配地点。说法就是类别词（“停车场”）→ 按类别标签由近及远扩大搜索框
 // （1/3/10/30/100 km），该类一个都没有时才按名称兜底；说法更具体（“中石化加油站”“黄鹤楼”）→
-// 先按名称（完全相同 > 前缀 > 包含，公交站台降级），找不到且含类别词时退回类别。maxKm 之内都没有时返回空。
+// 先按名称（完全相同 > 前缀 > 包含，公交站台降级），找不到且含类别词时退回类别（substitute 为 true）。
+// 只有一个字时不按名称找。maxKm 之内都没有时返回空。
 // 失败（缓存损坏等）抛 std::exception，由调用方转成提示。
 std::optional<PlaceHit> findNearestPlace(const QString& cachePath, const QString& spoken, QPointF origin,
                                          double maxKm = 100, const std::shared_ptr<std::atomic_bool>& cancel = {});

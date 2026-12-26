@@ -55,11 +55,6 @@ void StorageTaskQueue::stop() {
     wait();
 }
 
-int StorageTaskQueue::pendingTasks() const {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return static_cast<int>(tasks_.size());
-}
-
 void StorageTaskQueue::run() {
     for (;;) {
         std::function<void()> task;
@@ -241,10 +236,6 @@ bool AsyncStorageService::isRunning(qint64 taskId) const {
     const auto it = tasks_.find(taskId);
     if (it == tasks_.end() || !it->second) return false;
     return !it->second->finished.load();
-}
-
-int AsyncStorageService::pendingTasks() const {
-    return queue_.pendingTasks();
 }
 
 } // namespace p1::storage

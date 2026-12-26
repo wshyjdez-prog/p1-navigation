@@ -1,0 +1,66 @@
+#include "MapDelta.h"
+
+#include <QFile>
+
+#include <zstd.h>
+
+#include <memory>
+#include <stdexcept>
+
+namespace p1::trial::binary {
+namespace {
+
+struct Mapped {
+    QFile file;
+    uchar* data = nullptr;
+    qint64 size = 0;
+    explicit Mapped(const QString& path) : file(path) {
+        if (!file.open(QIODevice::ReadOnly)) throw std::runtime_error("无法打开文件");
+        size = file.size();
+        if (size > 0 && !(data = file.map(0, size))) throw std::runtime_error("无法映射文件");
+    }
+    Mapped(const QString& path, qint64 length) : file(path), size(length) {
+        if (!file.open(QIODevice::ReadWrite | QIODevice::Truncate) || !file.resize(length) || !(data = file.map(0, length)))
+            throw std::runtime_error("无法创建输出文件");
+    }
+};
+size_t check(size_t code) {
+    if (ZSTD_isError(code)) throw std::runtime_error(ZSTD_getErrorName(code));
+    return code;
+}
+int windowLog(qint64 bytes) {
+    int log = 10;
+    while (log < ZSTD_cParam_getBounds(ZSTD_c_windowLog).upperBound && (qint64(1) << log) < bytes) ++log;
+    return log;
+}
+
+}  // namespace
+
+void make(const QString& oldFile, const QString& newFile, const QString& delta) {
+    const Mapped before(oldFile), after(newFile);
+    std::unique_ptr<ZSTD_CCtx, decltype(&ZSTD_freeCCtx)> context(ZSTD_createCCtx(), ZSTD_freeCCtx);
+    check(ZSTD_CCtx_setParameter(context.get(), ZSTD_c_compressionLevel, 10));
+    check(ZSTD_CCtx_setParameter(context.get(), ZSTD_c_windowLog, windowLog(before.size + after.size)));
+    check(ZSTD_CCtx_setParameter(context.get(), ZSTD_c_enableLongDistanceMatching, 1));
+    check(ZSTD_CCtx_setParameter(context.get(), ZSTD_c_checksumFlag, 1));
+    check(ZSTD_CCtx_refPrefix(context.get(), before.data, size_t(before.size)));
+    QByteArray packed(qsizetype(ZSTD_compressBound(size_t(after.size))), Qt::Uninitialized);
+    packed.resize(qsizetype(check(ZSTD_compress2(context.get(), packed.data(), size_t(packed.size()), after.data, size_t(after.size)))));
+    QFile out(delta);
+    if (!out.open(QIODevice::WriteOnly) || out.write(packed) != packed.size() || !out.flush()) throw std::runtime_error("写入差量失败");
+}
+
+void apply(const QString& oldFile, const QString& delta, const QString& output, const Cancelled&) {
+    const Mapped before(oldFile), patch(delta);
+    const auto size = ZSTD_getFrameContentSize(patch.data, size_t(patch.size));
+    if (size == ZSTD_CONTENTSIZE_UNKNOWN || size == ZSTD_CONTENTSIZE_ERROR || size == 0 || size > (1ULL << 33)) throw std::runtime_error("差量文件无效");
+    std::unique_ptr<ZSTD_DCtx, decltype(&ZSTD_freeDCtx)> context(ZSTD_createDCtx(), ZSTD_freeDCtx);
+    check(ZSTD_DCtx_setParameter(context.get(), ZSTD_d_windowLogMax, ZSTD_dParam_getBounds(ZSTD_d_windowLogMax).upperBound));
+    check(ZSTD_DCtx_refPrefix(context.get(), before.data, size_t(before.size)));
+    // 直接解到映射的输出文件：不需要另外分配与地图一样大的窗口缓冲区。
+    Mapped after(output, qint64(size));
+    if (check(ZSTD_decompressDCtx(context.get(), after.data, size_t(size), patch.data, size_t(patch.size))) != size)
+        throw std::runtime_error("差量内容不完整");
+}
+
+}  // namespace p1::trial::binary

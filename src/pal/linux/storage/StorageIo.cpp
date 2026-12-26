@@ -6,6 +6,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QSaveFile>
+#include <QSet>
 #include <QUuid>
 
 #include <algorithm>
@@ -13,29 +14,8 @@
 namespace p1::storage {
 namespace {
 
-const QStringList& windowsReservedNames() {
-    static const QStringList names = {
-        QStringLiteral("CON"),  QStringLiteral("PRN"),  QStringLiteral("AUX"),
-        QStringLiteral("NUL"),  QStringLiteral("COM1"), QStringLiteral("COM2"),
-        QStringLiteral("COM3"), QStringLiteral("COM4"), QStringLiteral("COM5"),
-        QStringLiteral("COM6"), QStringLiteral("COM7"), QStringLiteral("COM8"),
-        QStringLiteral("COM9"), QStringLiteral("LPT1"), QStringLiteral("LPT2"),
-        QStringLiteral("LPT3"), QStringLiteral("LPT4"), QStringLiteral("LPT5"),
-        QStringLiteral("LPT6"), QStringLiteral("LPT7"), QStringLiteral("LPT8"),
-        QStringLiteral("LPT9")};
-    return names;
-}
-
 QString normalized(const QString& path) {
     return QDir::fromNativeSeparators(QDir::cleanPath(path));
-}
-
-Qt::CaseSensitivity pathCaseSensitivity() {
-#ifdef Q_OS_WIN
-    return Qt::CaseInsensitive;
-#else
-    return Qt::CaseSensitive;
-#endif
 }
 
 bool reportProgress(const StorageCallbacks& callbacks, int percent, const QString& stage) {
@@ -49,8 +29,25 @@ bool isCancelled(const StorageCallbacks& callbacks) {
 
 } // namespace
 
-QString sha256Hex(const QByteArray& data) {
-    return QString::fromLatin1(QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex());
+Qt::CaseSensitivity pathCaseSensitivity() {
+#ifdef Q_OS_WIN
+    return Qt::CaseInsensitive;
+#else
+    return Qt::CaseSensitive;
+#endif
+}
+
+bool isWindowsReservedName(const QString& segment) {
+    static const QSet<QString> names = {
+        QStringLiteral("CON"),  QStringLiteral("PRN"),  QStringLiteral("AUX"),
+        QStringLiteral("NUL"),  QStringLiteral("COM1"), QStringLiteral("COM2"),
+        QStringLiteral("COM3"), QStringLiteral("COM4"), QStringLiteral("COM5"),
+        QStringLiteral("COM6"), QStringLiteral("COM7"), QStringLiteral("COM8"),
+        QStringLiteral("COM9"), QStringLiteral("LPT1"), QStringLiteral("LPT2"),
+        QStringLiteral("LPT3"), QStringLiteral("LPT4"), QStringLiteral("LPT5"),
+        QStringLiteral("LPT6"), QStringLiteral("LPT7"), QStringLiteral("LPT8"),
+        QStringLiteral("LPT9")};
+    return names.contains(segment.section(QLatin1Char('.'), 0, 0).toUpper());
 }
 
 QString currentUtcIso8601() {
@@ -388,8 +385,7 @@ bool isSafeRelativePath(const QString& path, QString* reason) {
         if (segment.endsWith(QLatin1Char('.')) || segment.endsWith(QLatin1Char(' '))) {
             return reject(QStringLiteral("路径段不能以点或空格结尾"));
         }
-        const QString base = segment.section(QLatin1Char('.'), 0, 0).toUpper();
-        if (windowsReservedNames().contains(base)) {
+        if (isWindowsReservedName(segment)) {
             return reject(QStringLiteral("使用了 Windows 保留文件名"));
         }
     }

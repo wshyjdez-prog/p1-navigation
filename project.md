@@ -1,6 +1,6 @@
 # P1 Linux 导航应用：总体规划与实现状态
 
-最后更新：2026-12-24（Asia/Shanghai）。组员：1、2、3、4、5。
+最后更新：2026-12-26（Asia/Shanghai）。组员：1、2、3、4、5。
 
 当前第四次集成增量（2026-12-18，1 号）：版本 1.0.0。新增“收藏历史”“离线数据”页与设置页持久偏好（经 2 号 `UserStore`/`AsyncStorageService`），语音“导航到 + 收藏名”/重新规划/缩放/开关播报接入地图页真实导航，首帧后恢复上次地图、非首屏页面延迟创建，`BUILD_TESTING=OFF` 发布构建修复，安装附带 README/用户手册/API 文档。统一 Ubuntu 全量 CTest 37/37，安装态冒烟通过；启动对标 `NAVIT-20261218-1-startup-user-01`（窗口可见中位 158 ms，修改前 162 ms，Navit 51 ms）。见下方 2026-12-18 记录与 [1 号第 4 次作业说明](docs/assignment-4-member1-final.md)。
 
@@ -99,7 +99,7 @@ PDF 总任务中的“适配四大平台”未列出平台清单；本组明确�
 
 所有 UI 设计、实现与评审统一使用根目录 [design.md](design.md) v2.0（2026-12-24 按演示视频重写）：启动即地图，底部导航栏切换页面，左侧按“浏览、目的地、路线方案、行驶”分阶段显示面板；底图主要道路为黄色系，其他道路为白色。详细表单与监控位于算法页。1 号维护外壳、主题与本次集成；涉及 5 号地图交互/标记和 2 号区域读取，沿用公共只读契约、既有缓存渲染和区域查询方式，不新增外部地图接口。
 
-地图浏览当前源码：`src/ui/map/MapView.cpp`、`MapRegionLoader.*`；拖动/缩放后后台加载已导入标准 OSM 的当前区域，过滤过时请求，保持视角与端点；空区域有提示，OSMX 限文件覆盖范围。`NavigationWorkflow` 共享右键端点，端点超出当前规划区域时通过原数据契约重建区域路网；沿用既有范围/规模限制，不提供跨省全量路由或在线下载。浏览不取消算法任务，Qt 部件只在主线程操作。Windows/Qt 6.4.2 源码编译预检、合成 SQLite 区域测试 7/7 与地图部件隔离测试 6/6 通过；部件测试未调用路线算法或标准 OSM 解析器，不能替代统一 Ubuntu 桌面、完整路由回归及新场景 Navit 对标，模块保持“进行中”。按用户要求，本次不新增 AI、决策或性能报告记录。
+地图浏览当前源码：`src/ui/map/MapView.cpp`、`TilePyramid.*`；拖动/缩放后后台准备当前区域的瓦片，过滤过时请求，保持视角与端点；空区域有提示，OSMX 限文件覆盖范围。`NavigationWorkflow` 共享右键端点，端点超出当前规划区域时通过原数据契约重建区域路网；沿用既有范围/规模限制，不提供跨省全量路由或在线下载。浏览不取消算法任务，Qt 部件只在主线程操作。Windows/Qt 6.4.2 源码编译预检、合成 SQLite 区域测试 7/7 与地图部件隔离测试 6/6 通过；部件测试未调用路线算法或标准 OSM 解析器，不能替代统一 Ubuntu 桌面、完整路由回归及新场景 Navit 对标，模块保持“进行中”。按用户要求，本次不新增 AI、决策或性能报告记录。
 
 工程结构（应用、公共 UI、测试与根 CMake 已创建；`src/algorithms/` 已有 3 号 P0 私有模型、校验和独立测试；`include/contracts/` 已有 4 号位置源契约与导航状态契约；`src/navigation/` 已有位置源回放、导航契约测试与模块 CMake；`tests/fixtures/location/` 已有固定轨迹与五类模拟样例及逐帧期望值；`docs/navigation-contracts.md` 记录契约字段表与转换表。位置源部分已随 1 号 PR #3 进入 main，导航状态契约部分由 4 号本次以增量形式提交、待评审合并；各自的 Linux 虚拟机验证见第 7 节，合并后的完整版本仍建议统一复验；其他模块目录仍为规划位置）：
 
@@ -1281,3 +1281,91 @@ Navit 对标报告 ID、双方基线、主要差异、限制/未测或不适用�
 - 升级说明：旧地图须重新导入，才能使用“少红绿灯”。
 - 未测：在另一台干净的 Ubuntu 上实际安装或升级；安卓真机。
 - 日志 ID：不单独记录。
+
+### 2026-12-26：离线地图差量更新与中断恢复（1 号，跨模块改 2 号存储）
+
+- 负责人：1 号；模块主责 2 号，待评审。状态：**功能已完成**；Navit 联网取图对标受阻。已提交到 `wshyjdez-prog/p1-navigation` 的 main，未发布新安装包。
+- 来历：与 NavStore 对比后不替换，选方案 B；差量算法经试验选 B2（zstd 二进制差量）。确认原文：“方案 B，试验 B1 和 B2”“选 B2”。见 [Comparison.md](Comparison.md)、`DEC-20261226-1-map-delta-01`。
+- 能力：
+  - 更新地图时只下载与上一版的差量：湖北由 281.2 MB 降到 4.7 MB。差量不可用时自动下载整份。
+  - 更新或安装中途被强制结束后，下次启动清理残留目录，已下载的内容直接使用；新旧目录换名之间中断时恢复旧版。
+  - “离线地图”页显示实际要下载的大小。
+- 代码：`src/pal/linux/storage/FileDelta.*`、`PackageUpdate.*`、`OfflinePackageStore.*`；`src/server/DatasetPublisher.*`、`DatasetCatalog.*`、`MapServer.cpp`；`src/remote/HttpPackageSource.cpp`；`src/protocol/Protocol.*`。
+- 契约（只增加可选内容）：`OfflineFileInfo::deltas`、`PackageUpdatePlan::deltaSavedBytes`；服务端接口 `GET /datasets/{id}/deltas/{sha256}`。与 1.1.0 的客户端、服务端互通。
+- 新依赖：libzstd（构建需要 `libzstd-dev` 1.4.0 或更高，本机 1.5.5）。其他成员更新代码后要先安装。
+- 验证：全量 CTest 48/48；存储测试在 ASan/UBSan 下 41/41；真实湖北数据的互通、限速、强杀、磁盘写满、内存受限和桌面完整流程都通过，见 [数据](docs/benchmarks/trials/DEC-20261226-1-map-delta-01/results-final.txt)。
+- 限制：只提供由上一版更新的差量，隔了几版的用户下载整份。未测真实公网下载和重新制作的安装包。
+- X07：接口方案不变。NavStore 是否为 G7 的交付、任务书“调用 G7 组方案”如何满足，待向 G7 或老师确认。
+- 下一步：2 号评审；发布下一版安装包和服务端。Navit：`NAVIT-20261226-1-map-delta-01`（受阻/不适用）。
+- 日志 ID：`20261226-1-offline-storage-compare-01`。
+
+### 2026-12-26：语音识别与地名容错（1 号）
+
+- 负责人：1 号。状态：**功能已完成**，真人语音和安卓手机未测。已提交到 `wshyjdez-prog/p1-navigation` 的 main，未发布新安装包。
+- 方案：`DEC-20261226-1-voice-asr-01` 选定 A，确认原文：“现在选 A”。保留 Vosk，增加多候选和限定词表，地名按读音查找；B（sherpa-onnx）已删除。
+- 能力：
+  - 口述地名听错时，按读音在地图里找到正确的地点，不确定时先问“你是说……吗？”。桌面离线、在线和安卓做法相同。
+  - 新增“从武汉大学到黄鹤楼”，共 25 种指令。
+  - 修复：听错时退回最近的同类地点；稍远的同名地点找不到；“不要停止导航”会停止导航。
+- 结果（合成语音）：新生成的 960 段做对 97.4%，其中约三分之一会先问一句；直接做错 1 段。接入前的程序在另一批 728 段上为 43.5%，接入后同一批为 96.8%。见 [试验结果](docs/benchmarks/trials/DEC-20261226-1-voice-asr-01/results.txt)。
+- 代码：`src/pal/linux/voice/`、`src/app/voice/`（新增 `VoiceSound.*`）、`src/app/MainWindowVoice.cpp`、`src/protocol/`、`src/server/MapServer.cpp`；安卓 `VoskEars.kt`、`VoiceRules.kt`、`Navigator.kt`。
+- 契约：`p1_voice_set_vocabulary`、事件字段 `candidates`；`/voice/commands` 增加可选的 `alternatives`；新接口 `POST /datasets/{id}/pois/names`；规则文件升为版本 2。见 [接口文档](docs/server-api.md)。
+- 新依赖：`third_party/cpp-pinyin`（词典为 CC BY-SA 4.0，说明已写入安装包）、`third_party/rapidfuzz-cpp`，都已放进仓库，不需要下载；构建时需要 Python 3（统一环境自带）。
+- 验证：全量 CTest 48/48；三组语音测试在 ASan/UBSan 下通过；安卓 59/59（电脑上运行）；真实湖北、新加坡地图上在线与离线结果相同。
+- 影响：2、3、4、5 号的模块没有改动。
+- 下一步：1 号用真人录音复测（[清单](docs/benchmarks/trials/DEC-20261226-1-voice-asr-01/recording-list.md)），并在安卓手机上试用。
+- Navit：`NAVIT-20261226-1-voice-asr-01`（不适用）。日志 ID：`20261226-1-voice-asr-01`。
+
+### 2026-12-26：项目整体清理（1 号，跨模块涉及 2、3、4、5 号）
+
+- 负责人：1 号，用户授权检查整个项目。状态：**已完成**。界面、接口和算法选择都不变。已提交到 `wshyjdez-prog/p1-navigation` 的 main，未发布新安装包。
+- 删除的文件：
+  - `src/ui/map/MapDemoWidget.*`、`MapRegionLoader.*`：已被现在的地图页和瓦片取代，程序不再使用。
+  - `member-2-ai-log.md`、`member-2-project-status.md`：`ai_log.md` 与本文件的旧副本；`tools/verify-team-desktop.py`：只能用于旧虚拟机。三个都由组员 1 选定删除。
+  - 本机 `third_party/voice/corpus/`（201 MB 合成语音，不在 Git 中），由组员 1 选定删除。
+- 删除的代码：约 40 个没有任何程序或测试调用的函数和成员，83 处多余的头文件引用。
+- 合并的重复实现：存储模块的保留文件名与路径比较、两点距离、瓦片编号、地名搜索范围、FMM 命令行参数、OSMX 导入结果。`src/navigation/CMakeLists.txt` 改用公共函数登记测试，测试项不变。
+- 去掉的重复计算：
+  - 3D 导航每帧不再为统计标记数量重建整条路线，也不再重复计算已驶过的路段。这部分每帧耗时：2000 点路线由 42.5 µs 降到约 0.2 µs，20000 点由 430 µs 降到约 0.3 µs。这不是整帧耗时。
+  - 打开刚导入的 OSMX 地图不再重新解析：4 万节点由约 54 ms 降到 33 ms；连续导入并打开 5 张后，内存增量由约 82 MB 降到 64–71 MB。
+  - 打开标准 OSM 地图时，不再把路网另存在内存共享区（原来最多留 4 份）。
+  - 生成底图时，每个画面只查询一次道路数量，原来每次刷新都查。
+- 测量方法：同一程序分别链接清理前后的代码，Release 构建，合成数据，无界面；每帧部分取 2000 次的中位数，打开地图取 5 张的中位数，各重复 3 轮。
+- 验证：全量 CTest 52/52（已配置真实 FMM、常驻匹配程序与示例数据），新增用例 `osmxIsParsedOnce`；`BUILD_TESTING=OFF` 的发布配置可以构建和安装；安卓电脑端测试 59 项，57 通过、2 项因需要真实地图数据而跳过。
+- 保留未删，需要对应组员决定：
+  - 3 号：FMM 常驻进程代码（`ResidentFmmSession`、`Guard`、`Worker`），正常使用中不启动。
+  - 4 号：`NavigationSession`、`NavigationStateMachine`、`G6NavigationClient` 等，主程序没有使用，属于作业交付内容且有测试。
+  - 写进接口文档但目前没人调用的函数，如 `OsmxDataset::nodeHasTag`、`roadClassName`。
+- 影响：
+  - 2 号：`src/pal/linux/storage/`、`src/data/`。删除 `SqliteStatement` 的 BLOB 读写与 `reset()`、`UserDataStore::schemaVersion()`、`pendingTasks()` 等未用接口。
+  - 3 号：`FmmClient.cpp`、`Validation.h` 及测试的头文件引用。
+  - 4 号：删除 `NavigationStateMachine::setClockForTest()`、`GeoProjector::definition()` 等未用接口，`CMakeLists.txt` 改写。
+  - 5 号：删除上面两个地图文件；`MapPainting` 新增 `sceneMarkers()`。
+- 未测：真实 GPU 上的整帧耗时；安卓真机。
+- Navit：清理的是内部重复计算，没有新做对标；地图帧耗时对标仍受阻，见 `NAVIT-20261224-1-navigation-3d-01`。
+- 日志 ID：`20261226-1-project-cleanup-01`。
+
+### 2026-12-26：客户端与服务端通信测试和修复（1 号，影响 5 号）
+
+- 负责人：1 号。状态：**已完成**，安卓真机和公网 HTTPS 代理未测。接口路径和字段不变，新旧版本可以混用。已提交到 `wshyjdez-prog/p1-navigation` 的 main，未发布新安装包。
+- 修复的问题，数据为真实湖北、新加坡地图，本机实测：
+
+| 问题 | 修复前 | 修复后 |
+| --- | --- | --- |
+| 服务端最多 64 个连接，约 7 个客户端就占满，新客户端收到 503 | 70 个连接中 7 个被拒 | 上限 256；16 个客户端共 240 个连接全部正常 |
+| 发布地图时，服务端核对新文件，所有请求都停住（文件越大越久） | 每次约 1.4 秒 | 后台核对；取列表最慢 4 ms，搜索最慢 8 ms |
+| 换了网络后旧连接不通也不报错，桌面客户端逐个试完才恢复 | HTTP 27 秒；经 HTTP/2 代理 35 秒内没有恢复 | 第 2 次请求即恢复，约 4.6 秒 |
+| 同上，安卓客户端 | HTTP/1.1 33 秒；HTTP/2 60 秒内没有恢复 | 8.3 秒；19.7 秒 |
+| 同上，桌面端导航中的语音播报 | 25 秒内没有恢复 | 位置 9.2 秒，播报 11.6 秒 |
+| 网络慢时底图每 20 秒从头再来，永远取不全 | 400 kbps 时前 6 张全部失败 | 12 张 48 秒取全，没有失败 |
+| 安卓的访问令牌含中文或全角字符时，网络线程抛出异常，应用会退出 | 会抛出 | 提示重新填写 |
+
+- 另外修复：瓦片中不认识的几何类型没有检查就转成枚举；安装包没有声明 `libssl3t64` 和 `ca-certificates`，精简系统上可能连不上 HTTPS；把 https:// 用在没有启用 HTTPS 的端口时，错误说明只提证书。
+- 代码：`src/remote/ApiClient.*`、`src/server/`（`DatasetCatalog`、`OnlineMaps`、`HttpServer.h`、`MapServer.cpp`）、`src/protocol/VectorTile.cpp`、安卓 `ApiClient.kt`、`NavigationSession.kt`、`packaging/linux/build-deb.sh`。
+- 约定变化：瓦片改为连续 20 秒没有进展才放弃，不限总时长；下载刚更新、还没核对完的地图时返回 503 `MAP_PREPARING`。见 [接口文档](docs/server-api.md) 第 1.2–1.4 节。
+- 验证：全量 CTest 52/52（真实 FMM 与示例数据）；新增 10 项测试，其中桌面端与服务端的 5 项在旧行为下全部失败；安卓 64 项，62 通过、2 项因需要真实地图数据而跳过；服务端与在线测试在 ASan/UBSan 下通过；默认跳过的真实地图在线测试（窗口流程、路线、导航、语音、底图逐像素比较）通过。新客户端配 1.1.0 服务端、1.1.0 桌面客户端配新服务端都正常。
+- 压力与稳定性：约 7200 次随机和损坏的请求没有造成崩溃或 500；连续 4 分钟 674 次导航、550 次长途规划，内存稳定在约 1.3 GB。
+- 未测：安卓真机；真实公网 HTTPS 代理（nginx、Caddy）；IPv6（本机没有）；GPU 上的在线 3D 窗口；安卓地图控件在慢网络上的实际表现。
+- 已知限制：服务器更新地图后，桌面端要在“离线地图”页重新打开这张地图，安卓端会自动重新载入。
+- Navit：不适用。Navit 0.5.7 是单机程序，没有对应的服务端通信。
+- 日志 ID：`20261226-1-online-test-01`。

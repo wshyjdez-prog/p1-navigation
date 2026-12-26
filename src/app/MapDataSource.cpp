@@ -4,6 +4,7 @@
 #include "app/NavigationWorkflow.h"
 #include "app/RoutePlanning.h"
 #include "app/guidance/RouteGuidance.h"
+#include "app/voice/VoiceSound.h"
 #include "ui/map/BuildingIndex.h"
 #include "ui/map/LocalTiles.h"
 
@@ -43,10 +44,14 @@ QVector<data::PoiHit> LocalMapSource::searchPlaces(const QString& text, QPointF 
     return data::searchNearestPois(dataset_.cachePath, text, origin.y(), origin.x(), limit, nullptr, cancelled);
 }
 
-protocol::VoiceReply LocalMapSource::understand(const QString& text, const VoiceSituation& situation, const Cancel& cancelled) const {
+QStringList LocalMapSource::placeNames(QPointF origin, int limit, const Cancel& cancelled) const {
+    return PlaceNames::of(dataset_.cachePath, cancelled)->nearest(origin, limit);
+}
+
+protocol::VoiceReply LocalMapSource::understand(const QStringList& heard, const VoiceSituation& situation, const Cancel& cancelled) const {
     auto places = placesIn(dataset_.cachePath, cancelled);
     if (!info_.places) places.unavailable = info_.limitation;
-    return interpretVoiceCommand(parseVoiceCommand(text), situation, places);
+    return interpretHeard(heard, situation, places);
 }
 
 std::shared_ptr<ui::TileSource> LocalMapSource::openTiles(const QString& cacheRoot, double density) const {

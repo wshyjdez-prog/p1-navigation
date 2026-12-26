@@ -7,13 +7,9 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Handler
 import android.os.Looper
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import org.vosk.LibVosk
 import org.vosk.LogLevel
 import org.vosk.Model
-import org.vosk.Recognizer
 import p1.nav.core.SpeechInput
 import java.io.File
 import java.io.IOException
@@ -29,7 +25,22 @@ class VoskInput(private val context: Context) : SpeechInput {
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "voice") }
     private var current: Task? = null
-    private var model: Model? = null // 只在 worker 中使用
+    private var ears: VoskEars? = null // 只在 worker 中使用
+    private var vocabulary: Pair<List<String>, List<String>>? = null
+    private var vocabularyChanged = false
+
+    override fun setVocabulary(phrases: List<String>, places: List<String>) = worker.execute {
+        vocabulary = phrases to places
+        vocabularyChanged = true
+        useVocabulary()
+    }
+
+    private fun useVocabulary() {
+        val ears = ears ?: return // 第一次开始听时才载入模型
+        val (phrases, places) = vocabulary?.takeIf { vocabularyChanged } ?: return
+        vocabularyChanged = false
+        runCatching { ears.setVocabulary(phrases, places) } // 失败时照常识别，只是少一个候选
+    }
 
     override fun start(listener: SpeechInput.Listener) {
         cancel()
@@ -54,7 +65,7 @@ class VoskInput(private val context: Context) : SpeechInput {
     private fun run(task: Task) {
         if (task.cancelled) return
         val loaded = try {
-            model ?: loadModel(context).also { model = it }
+            ears ?: VoskEars(loadModel(context)).also { ears = it }
         } catch (e: IOException) {
             tell(task, last = true) { onFailed("无法载入语音识别模型，请检查手机的剩余空间") }
             return
@@ -62,11 +73,12 @@ class VoskInput(private val context: Context) : SpeechInput {
             tell(task, last = true) { onFailed("这台手机不支持本机语音识别") }
             return
         }
+        useVocabulary()
         listen(task, loaded)
     }
 
     @SuppressLint("MissingPermission") // 界面先取得麦克风权限；没有权限时 AudioRecord 初始化失败
-    private fun listen(task: Task, model: Model) {
+    private fun listen(task: Task, ears: VoskEars) {
         val size = maxOf(AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT), RATE / 2)
         val recorder = try {
             AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size)
@@ -79,19 +91,18 @@ class VoskInput(private val context: Context) : SpeechInput {
             return
         }
         try {
-            Recognizer(model, RATE.toFloat()).use { recognizer ->
-                recorder.startRecording()
-                tell(task) { onReady() }
-                val text = hear(task, recognizer) { buffer -> recorder.read(buffer, 0, buffer.size) }
-                if (text == null) tell(task, last = true) { onFailed("录音中断，请再试一次") } else tell(task, last = true) { onHeard(text) }
-            }
+            ears.begin()
+            recorder.startRecording()
+            tell(task) { onReady() }
+            val heard = hear(task, ears) { buffer -> recorder.read(buffer, 0, buffer.size) }
+            if (heard == null) tell(task, last = true) { onFailed("录音中断，请再试一次") } else tell(task, last = true) { onHeard(heard) }
         } finally {
             recorder.release()
         }
     }
 
-    /** 返回听到的一句话；没有听到时为空，录音出错时为 null。 */
-    private fun hear(task: Task, recognizer: Recognizer, read: (ShortArray) -> Int): String? {
+    /** 返回听到的一句话的各个候选；没有听到时为空，录音出错时为 null。 */
+    private fun hear(task: Task, ears: VoskEars, read: (ShortArray) -> Int): List<String>? {
         val buffer = ShortArray(RATE / 10)
         var heard = 0
         var partial = ""
@@ -99,8 +110,8 @@ class VoskInput(private val context: Context) : SpeechInput {
             val n = read(buffer)
             if (n <= 0) return null
             heard += n
-            if (recognizer.acceptWaveForm(buffer, n)) textOf(recognizer.result, "text").let { if (it.isNotEmpty()) return it }
-            val now = textOf(recognizer.partialResult, "partial")
+            if (ears.hear(buffer, n)) break
+            val now = ears.partial
             if (now.isNotEmpty() && now != partial) {
                 partial = now
                 tell(task) { onPartial(now) }
@@ -108,18 +119,14 @@ class VoskInput(private val context: Context) : SpeechInput {
             val limit = if (partial.isEmpty()) SILENCE_SECONDS else MAX_SECONDS
             if (task.finish || heard > limit * RATE) break
         }
-        return textOf(recognizer.finalResult, "text")
+        return ears.finish()
     }
 
     companion object {
-        const val RATE = 16_000
+        private const val RATE = VoskEars.RATE
         private const val SILENCE_SECONDS = 7
         private const val MAX_SECONDS = 15
         private const val ASSET = "vosk-model-cn"
-
-        /** 识别结果中的词以空格分隔，中文不需要。 */
-        fun textOf(result: String, field: String): String =
-            Json.parseToJsonElement(result).jsonObject[field]?.jsonPrimitive?.content.orEmpty().replace(" ", "")
 
         /** 模型随安装包提供，第一次使用时复制到应用的私有目录。 */
         fun loadModel(context: Context): Model {

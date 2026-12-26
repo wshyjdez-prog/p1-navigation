@@ -4,19 +4,21 @@
 #include <QByteArray>
 #include <QPointF>
 #include <QString>
+#include <QStringList>
 #include <QVector>
 
 #include <optional>
 
 namespace p1::protocol {
 
-inline constexpr int kMaxVoiceTextLength = 200;
+inline constexpr int kMaxVoiceTextLength = 200, kMaxVoiceAlternatives = 10;
 
 struct VoiceQuery {
     QString text, datasetId;
     QString sessionId;          // 正在在线导航时填写；空：没有导航
     bool driving = false;
     std::optional<QPointF> position, start, destination, viewCenter;
+    QStringList alternatives = {};  // 识别给出的其他候选，按可信程度排列
 };
 
 struct VoiceCandidate {

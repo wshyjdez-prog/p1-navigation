@@ -6,7 +6,6 @@
 
 #include <QByteArray>
 #include <QString>
-#include <QStringList>
 
 namespace p1::storage {
 
@@ -19,7 +18,6 @@ constexpr int kStorageMaxRelativePathBytes = 4096;
 constexpr int kStorageMaxPathSegmentBytes = 255;
 constexpr qint64 kStorageReadChunkBytes = 1024 * 1024;
 
-QString sha256Hex(const QByteArray& data);
 QString currentUtcIso8601();
 
 // 小写十六进制 SHA-256；失败返回空字符串并写 error。
@@ -52,6 +50,11 @@ bool removeTree(const QString& path, StorageError* error);
 // true 先把 target 改名为隐藏备份，再把 staging 改名为 target，失败则回滚。
 bool publishDirectory(const QString& staging, const QString& target, bool replaceExisting,
                       StorageError* error);
+
+// 本机文件系统比较路径时是否区分大小写。
+Qt::CaseSensitivity pathCaseSensitivity();
+// 文件名（忽略扩展名和大小写）是否为 Windows 保留名，如 CON、COM1。
+bool isWindowsReservedName(const QString& segment);
 
 // 相对路径规则：1..4096 字节、'/' 分隔、禁止绝对路径/反斜杠/盘符/控制字符/
 // 空段/"."/".."/Windows 保留名，段长 <=255。

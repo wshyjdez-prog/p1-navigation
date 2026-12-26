@@ -4,10 +4,8 @@
 
 #include "contracts/StorageTypes.h"
 
-#include <QByteArray>
 #include <QString>
 
-#include <cstdint>
 
 struct sqlite3;
 struct sqlite3_stmt;
@@ -38,17 +36,13 @@ public:
     bool bindInt64(int index, qint64 value, StorageError* error = nullptr);
     bool bindDouble(int index, double value, StorageError* error = nullptr);
     bool bindText(int index, const QString& value, StorageError* error = nullptr);
-    bool bindBlob(int index, const QByteArray& value, StorageError* error = nullptr);
 
     // 成功时 hasRow 表示 SQLITE_ROW 还是 SQLITE_DONE。
     bool step(bool* hasRow, StorageError* error = nullptr);
-    bool reset(StorageError* error = nullptr);
 
     qint64 columnInt64(int index) const;
     double columnDouble(int index) const;
     QString columnText(int index) const;
-    QByteArray columnBlob(int index) const;
-    bool columnIsNull(int index) const;
 
 private:
     sqlite3* database_ = nullptr;
@@ -98,7 +92,6 @@ public:
     int changes() const;
 
     sqlite3* handle() const { return database_; }
-    StorageError errorFor(int sqliteResult, const QString& context) const;
 
 private:
     sqlite3* database_ = nullptr;

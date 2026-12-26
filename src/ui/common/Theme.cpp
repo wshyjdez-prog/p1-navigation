@@ -150,6 +150,4 @@ void Theme::apply(QApplication& app) {
     for (const auto& pair : substitutions) qss.replace("@" + pair.first, pair.second);
     app.setStyleSheet(qss);
 }
-
-QIcon Theme::icon(const QString& name) const { return lineIcon(name, QColor(colors_.primary), QColor(colors_.disabled)); }
 }

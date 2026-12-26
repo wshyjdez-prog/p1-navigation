@@ -6,7 +6,6 @@
 
 #include <QCryptographicHash>
 #include <QDataStream>
-#include <QDeadlineTimer>
 #include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
@@ -33,7 +32,6 @@
 
 namespace p1::app::fmmcache {
 using Seal = algorithms::FmmResourceSeal;
-using Token = algorithms::Cancellation;
 inline constexpr qint64 MiB = 1024 * 1024;
 inline constexpr qint64 manifestAllowance = 16 * 1024;
 inline constexpr qint64 allocationAllowance = 64 * 1024;

@@ -12,6 +12,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QString>
+#include <QStringList>
 
 #include <cstdint>
 #include <optional>
@@ -33,8 +34,9 @@ public:
     // 应用层的一次性提示（受“关闭语音播报”控制）。
     void announce(const QString& text, bool urgent) { say(text, urgent); }
     // 处理一条识别文本（也供界面手动输入调试）。
-    VoiceCommand handleRecognized(const QString& text);
-    int announcementsSpoken() const { return spoken_; }
+    VoiceCommand handleRecognized(const QString& text) { return handleRecognized(QStringList{text}); }
+    // heard：识别给出的各个候选，按可信程度排列。
+    VoiceCommand handleRecognized(const QStringList& heard);
     // 正在等用户回答“要……吗？”：“确认”“取消”这类词经 answered() 发出，不当作指令。
     void awaitAnswer(bool waiting) { awaitingAnswer_ = waiting; }
     // 执行与语音“暂停/继续/停止导航”“还有多远”相同的操作（服务端返回这些动作时使用）。
@@ -59,7 +61,6 @@ private:
     std::optional<std::uint32_t> lastGuidanceIndex_;
     std::uint64_t lastNavigationId_ = 0;
     bool guidanceEnabled_ = true, awaitingAnswer_ = false;
-    int spoken_ = 0;
 };
 
 }  // namespace p1::app

@@ -31,12 +31,15 @@ interface SpeechInput {
         fun onReady()
         fun onPartial(text: String)
 
-        /** 一句话说完；没有听到声音时为空。之后不再有回调。 */
-        fun onHeard(text: String)
+        /** 一句话说完：识别出的各个候选，按可信程度排列；没有听到声音时为空。之后不再有回调。 */
+        fun onHeard(candidates: List<String>)
         fun onFailed(reason: String)
     }
 
     fun start(listener: Listener)
+
+    /** 可能说到的短句（{} 换成地名）和附近的地名，从下一句话起生效。 */
+    fun setVocabulary(phrases: List<String>, places: List<String>) = Unit
 
     /** 结束录音，仍会给出已经听到的内容。 */
     fun finish()

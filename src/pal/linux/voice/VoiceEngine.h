@@ -44,6 +44,9 @@ public:
     virtual std::vector<int> helperPids() const { return {}; }
 };
 
+// 可能说到的话：固定的短句和附近的地名。短句中的 {} 换成地名。
+struct Vocabulary { std::vector<std::string> phrases, places; };
+
 class AsrEngine {
 public:
     virtual ~AsrEngine() = default;
@@ -54,8 +57,10 @@ public:
     // 送入 16 kHz 单声道 int16；partial 非空表示有新的中间结果；endpoint 表示句末。
     virtual EngineStatus feed(const int16_t* pcm, std::size_t samples, std::string& partial,
                               bool& endpoint) = 0;
-    // 结束本句并取得最终文本。
-    virtual EngineStatus finish(std::string& text, float& confidence) = 0;
+    // 结束本句。candidates 为按可信程度排列、互不相同的文字；没有听到时为空。
+    virtual EngineStatus finish(std::vector<std::string>& candidates, float& confidence) = 0;
+    // 两句话之间调用，代替以前的词表。用不上的地名会跳过。
+    virtual EngineStatus setVocabulary(const Vocabulary&) { return {}; }
 };
 
 std::unique_ptr<TtsEngine> createTtsEngine(const std::string& backend);

@@ -17,7 +17,6 @@
 #include "navigation/StubRoutePlanner.h"
 
 #include <QCoreApplication>
-#include <QDateTime>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QTimer>

@@ -45,6 +45,9 @@ install -m 0644 "$repo/packaging/linux/p1-navigation.svg" "$root/usr/share/icons
   printf '\n\n===== FMM (Apache-2.0) =====\n'; cat "$fmm/LICENSE.TXT"
   printf '\n\n===== G4 路径规划 (MIT) =====\n'; cat "$repo/src/algorithms/external/xingdao/LICENSE"
   printf '\n\n===== earcut.hpp (ISC) =====\n'; cat "$repo/third_party/earcut/LICENSE"
+  printf '\n\n===== cpp-pinyin (Apache-2.0) =====\n'; cat "$repo/third_party/cpp-pinyin/LICENSE"
+  printf '\n\n===== cpp-pinyin 普通话词典 (CC BY-SA 4.0) =====\n'; cat "$repo/third_party/cpp-pinyin/data/dialects/mandarin/License.txt"
+  printf '\n\n===== rapidfuzz-cpp (MIT) =====\n'; cat "$repo/third_party/rapidfuzz-cpp/LICENSE"
 } > "$root/usr/share/doc/p1-navigation/copyright"
 
 # 依赖由实际链接的库得出。
@@ -52,6 +55,7 @@ mkdir -p "$root/debian"; printf 'Source: p1-navigation\nPackage: p1-navigation\n
 mapfile -t programs < <(find "$app" -type f \( -perm -u+x -o -name '*.so*' \) -exec sh -c 'head -c4 "$1" | grep -q ELF' _ {} \; -print)
 depends="$(cd "$root" && dpkg-shlibdeps -O --ignore-missing-info -l"$app/lib" "${programs[@]}" 2>/dev/null | sed 's/^shlibs:Depends=//')"
 rm -r "$root/debian"
+# Qt 在运行时才加载 OpenSSL，上面查不出来；缺少它或根证书，客户端就连不上 https:// 的地图服务器。
 [[ "$depends" == *libqt6widgets6* ]] || { echo "没有得出依赖：$depends" >&2; exit 1; }
 mkdir "$root/DEBIAN"
 cat > "$root/DEBIAN/control" <<C
@@ -60,7 +64,7 @@ Version: $version
 Architecture: amd64
 Maintainer: P1 Linux Team <noreply@users.noreply.github.com>
 Installed-Size: $(du -sk "$root" | cut -f1)
-Depends: $depends, qt6-qpa-plugins
+Depends: $depends, qt6-qpa-plugins, libssl3t64, ca-certificates
 Recommends: fonts-noto-cjk, geoclue-2.0, curl
 Section: utils
 Priority: optional

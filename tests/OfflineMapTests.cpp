@@ -11,6 +11,11 @@
 #include "ui/common/Theme.h"
 #include "ui/map/SimulatedDrive.h"
 
+#include <QLocale>
+#include <QJsonObject>
+#include <QJsonDocument>
+#include <QJsonArray>
+#include <QCryptographicHash>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -321,6 +326,16 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!w.page->busy(), 10000);
         w.offers->setCurrentRow(0);
         QVERIFY(w.enabled("offlineUpdate"));
+        // 打开地图和导航不改动文件，因此只需下载与上一版的差量，界面显示的是实际下载大小。
+        QFile served(dir_->filePath("data/city/manifest.json")), used(file);
+        QVERIFY(served.open(QIODevice::ReadOnly) && used.open(QIODevice::ReadOnly));
+        const auto map = QJsonDocument::fromJson(served.readAll()).object()["files"].toArray().at(0).toObject();
+        const auto delta = map["deltas"].toArray().at(0).toObject();
+        QCOMPARE(delta["from"].toString().toLatin1(), QCryptographicHash::hash(used.readAll(), QCryptographicHash::Sha256).toHex());
+        QVERIFY(delta["bytes"].toDouble() < map["bytes"].toDouble() / 2);
+        const QString size = QLocale(QLocale::Chinese).formattedDataSize(qint64(delta["bytes"].toDouble()), 1, QLocale::DataSizeTraditionalFormat);
+        QVERIFY2(w.offers->item(0)->text().contains(QStringLiteral("需下载 ") + size), qPrintable(w.offers->item(0)->text()));
+        if (const QString captures = qEnvironmentVariable("P1_CAPTURE_DIR"); !captures.isEmpty()) w.window.grab().save(captures + "/offline-update.png");
         QSignalSpy finished(w.page, &app::OfflinePage::taskCompleted);
         w.click("offlineUpdate");
         QTRY_VERIFY2_WITH_TIMEOUT(w.stage->text().contains(QStringLiteral("停止导航后")), qPrintable(w.stage->text()), 10000);

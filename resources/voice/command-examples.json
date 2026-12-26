@@ -1,5 +1,5 @@
 {
- "version": 1,
+ "version": 2,
  "examples": [
   {
    "name": "start",
@@ -377,6 +377,75 @@
    "name": "noise long",
    "text": "我们明天几点开会来着",
    "intent": null,
+   "argument": ""
+  },
+  {
+   "name": "negated stop",
+   "text": "不要停止导航",
+   "intent": null,
+   "argument": ""
+  },
+  {
+   "name": "negated zoom",
+   "text": "别放大地图",
+   "intent": null,
+   "argument": ""
+  },
+  {
+   "name": "negated replan",
+   "text": "请不要重新规划路线",
+   "intent": null,
+   "argument": ""
+  },
+  {
+   "name": "name starting like a negation",
+   "text": "别克中心在哪",
+   "intent": "findNearby",
+   "argument": "别克中心"
+  },
+  {
+   "name": "between places",
+   "text": "从武汉大学到黄鹤楼",
+   "intent": "routeBetween",
+   "argument": "武汉大学",
+   "destination": "黄鹤楼"
+  },
+  {
+   "name": "between with depart",
+   "text": "从公司出发到机场",
+   "intent": "routeBetween",
+   "argument": "公司",
+   "destination": "机场"
+  },
+  {
+   "name": "between from here",
+   "text": "从这里去武汉站怎么走",
+   "intent": "routeBetween",
+   "argument": "这里",
+   "destination": "武汉站"
+  },
+  {
+   "name": "chat with from",
+   "text": "他从来没有去过北京",
+   "intent": null,
+   "argument": ""
+  },
+  {
+   "name": "chat beginning with from",
+   "text": "从来没有去过北京",
+   "intent": null,
+   "argument": ""
+  },
+  {
+   "name": "long chat with depart",
+   "text": "我们等会儿再出发吧时间还早",
+   "intent": null,
+   "argument": ""
+  },
+  {
+   "name": "short depart",
+   "text": "现在出发",
+   "intent": "startNavigation",
    "argument": ""
   }
  ]

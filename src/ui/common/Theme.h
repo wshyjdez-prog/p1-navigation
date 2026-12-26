@@ -2,8 +2,6 @@
 
 #include "ui/common/MapColors.h"
 
-#include <QColor>
-#include <QIcon>
 #include <QObject>
 
 class QApplication;
@@ -33,7 +31,6 @@ public:
     const Colors& colors() const { return colors_; }
     void apply(QApplication& app);
     void setDark(bool dark);
-    QIcon icon(const QString& name) const;
 signals:
     void changed();
 private:

@@ -136,7 +136,7 @@ ctest --test-dir "$OUT/build" --output-on-failure --no-tests=error \
 
 已收到本次根回归 LastTest.log，ui-contracts 失败；以上命令仅供一号处理后复验，不要求本轮重跑已通过的算法测试。完整根构建与 ctest 汇总日志可在后续复验时留存。
 
-AI 阶段与审核报告统一在仓库外：参见 [阶段报告](../../../navigation-仓库审查资料/STAGE_REPORT_2026-11-01.md)、[FMM 准备审核](../../../navigation-仓库审查资料/member3_fmm_preparation_review.md)。本轮源代码准备命令见仓库外的 [FMM 执行说明](../../../navigation-仓库审查资料/FMM_CPP_PREPARE_2026-11-01.md)。不新增仓库内阶段报告。
+AI 阶段与审核报告统一在仓库外：文件名为 `STAGE_REPORT_2026-11-01.md`（阶段报告）、`member3_fmm_preparation_review.md`（FMM 准备审核）和 `FMM_CPP_PREPARE_2026-11-01.md`（本轮源代码准备命令），均不在本仓库中。不新增仓库内阶段报告。
 
 ## 交接及个人汇报素材
 

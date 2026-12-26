@@ -2,7 +2,6 @@
 #include "FeatureRules.h"
 #include "PoiDedup.h"
 #include <QSet>
-#include <QElapsedTimer>
 #include <algorithm>
 #include <cmath>
 
@@ -26,12 +25,7 @@ QVector<PoiHit> finish(detail::Db& db, std::vector<Candidate> found, int limit) 
 }
 }
 
-double poiDistanceMeters(double lat1, double lon1, double lat2, double lon2) {
-    constexpr double r = 6371008.8, rad = 3.14159265358979323846 / 180;
-    const double dLat = (lat2 - lat1) * rad, dLon = (lon2 - lon1) * rad;
-    const double a = std::sin(dLat / 2) * std::sin(dLat / 2) + std::cos(lat1 * rad) * std::cos(lat2 * rad) * std::sin(dLon / 2) * std::sin(dLon / 2);
-    return 2 * r * std::asin(std::min(1.0, std::sqrt(a)));
-}
+double poiDistanceMeters(double lat1, double lon1, double lat2, double lon2) { return osmxDistanceMeters(lat1, lon1, lat2, lon2); }
 QVector<PoiHit> searchNearestPois(const QString& path, const QString& rawText, double lat, double lon,
     int limit, PoiSearchStats* out, const std::shared_ptr<std::atomic_bool>& cancel) {
     const auto text = rawText.trimmed();

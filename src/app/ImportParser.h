@@ -6,7 +6,6 @@
 #include <QStringList>
 
 #include <functional>
-#include <memory>
 
 namespace p1::app {
 

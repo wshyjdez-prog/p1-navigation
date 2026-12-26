@@ -88,11 +88,12 @@ private slots:
         QSet<QString> intents;
         QVector<double> delays;
         auto all = examples();
-        all += {{"导航到测试停车场3", "navigateTo"}, {"终点设为测试加油站4", "setDestination"}, {"从测试停车场5出发", "setStart"}, {"测试停车场7在哪", "findNearby"}};
+        all += {{"导航到测试停车场3", "navigateTo"}, {"终点设为测试加油站4", "setDestination"}, {"从测试停车场5出发", "setStart"}, {"测试停车场7在哪", "findNearby"},
+                {"从测试停车场1到测试加油站4", "routeBetween"}, {"从这里去测试停车场9", "routeBetween"}, {"从测试亭车场1到测试加油占4", "routeBetween"}};
         for (const auto& [name, s] : situations) for (const auto& e : std::as_const(all)) {
-            const auto a = protocol::voiceReplyBody(local->understand(e.text, s, noCancel()));
+            const auto a = protocol::voiceReplyBody(local->understand({e.text}, s, noCancel()));
             QElapsedTimer t; t.start();
-            const auto reply = online->understand(e.text, s, noCancel());
+            const auto reply = online->understand({e.text}, s, noCancel());
             delays += t.nsecsElapsed() / 1e6;
             const auto b = protocol::voiceReplyBody(reply);
             QVERIFY2(a == b, qPrintable(QStringLiteral("%1，“%2”\n离线 %3\n在线 %4").arg(name, e.text, QString::fromUtf8(a), QString::fromUtf8(b))));
@@ -104,7 +105,7 @@ private slots:
             ++compared; confirmed += reply.needsConfirmation; withPlaces += !reply.candidates.isEmpty();
             if (!reply.intent.isEmpty()) intents.insert(reply.intent);
         }
-        QCOMPARE(intents.size(), 24);
+        QCOMPARE(intents.size(), 25);
         QVERIFY2(confirmed >= 20 && withPlaces >= 50, qPrintable(QStringLiteral("%1 %2").arg(confirmed).arg(withPlaces)));
         std::sort(delays.begin(), delays.end());
         qInfo() << compared << "次对比全部相同，覆盖" << intents.size() << "种指令，其中需要确认" << confirmed << "次；在线耗时中位" << delays[delays.size() / 2] << "P95" << delays[int(delays.size() * .95)] << "ms";
@@ -141,10 +142,10 @@ private slots:
             s.position = near(); s.start = s.position;
             if (round % 2) s.destination = near();
             QElapsedTimer t; t.start();
-            const auto a = local.understand(text, s, noCancel());
+            const auto a = local.understand({text}, s, noCancel());
             locals += t.nsecsElapsed() / 1e6;
             t.restart();
-            const auto b = online->understand(text, s, noCancel());
+            const auto b = online->understand({text}, s, noCancel());
             onlines += t.nsecsElapsed() / 1e6;
             QCOMPARE(protocol::voiceReplyBody(b), protocol::voiceReplyBody(a));
             found += !b.candidates.isEmpty();
@@ -162,13 +163,13 @@ private slots:
         const auto local = openLocal(importCity(cityOsm(20)));
         app::VoiceSituation s;
         s.start = cross(1, 1);
-        const auto ask = [&](const char* text) { return local->understand(QString::fromUtf8(text), s, noCancel()); };
+        const auto ask = [&](const char* text) { return local->understand({QString::fromUtf8(text)}, s, noCancel()); };
         auto r = ask("导航到测试加油站0");
         QVERIFY(!r.needsConfirmation && r.actions.size() == 2 && r.actions[0].type == VoiceActionType::SetDestination && r.actions[1].type == VoiceActionType::StartNavigation);
         s.destination = r.candidates[0].at;
         QVERIFY(!ask("导航到测试加油站0").needsConfirmation);  // 还是同一个地方
         r = ask("导航到最近的停车场");
-        QVERIFY(r.needsConfirmation && r.speech->text.contains(QStringLiteral("要把目的地改为这里吗")));
+        QVERIFY2(r.needsConfirmation && r.speech->text.contains(QStringLiteral("要把目的地改为这里吗")), protocol::voiceReplyBody(r));
         QCOMPARE(r.confirmationPrompt, QStringLiteral("要把目的地改为%1吗？").arg(r.candidates[0].name));
         QVERIFY(ask("终点设为测试停车场3").needsConfirmation);
         QVERIFY(ask("清除路线").needsConfirmation);
@@ -187,9 +188,71 @@ private slots:
         QCOMPARE(r.candidates[r.actions[1].candidateIndex].at, *s.position);
         // 收藏只在本机查；“最近的”不查收藏。
         const protocol::VoiceCandidate company{QStringLiteral("公司"), QStringLiteral("收藏"), cross(5, 5), {}};
-        r = app::interpretVoiceCommand(app::parseVoiceCommand(QStringLiteral("导航到公司")), s, {}, company);
+        r = app::interpretVoiceCommand(app::parseVoiceCommand(QStringLiteral("导航到公司")), s, company);
         QCOMPARE(r.candidates[0].at, company.at);
         QVERIFY(app::mayNameFavorite(app::VoiceCommandKind::SetStart) && !app::mayNameFavorite(app::VoiceCommandKind::NavigateToNearby));
+    }
+
+    // 听错了怎么办：候选、读音、先问再做；在线与离线相同。
+    void understandsMisheard() {
+        const QString file = importCity(cityOsm(40));
+        QVERIFY(publish(file) && start());
+        const auto local = openLocal(file);
+        const auto online = openRemote();
+        QVERIFY(online);
+        app::VoiceSituation s;
+        s.position = cross(1, 1);
+        const auto ask = [&](const QStringList& heard) {
+            const auto a = local->understand(heard, s, noCancel()), b = online->understand(heard, s, noCancel());
+            if (protocol::voiceReplyBody(a) != protocol::voiceReplyBody(b)) qWarning() << heard << protocol::voiceReplyBody(a) << protocol::voiceReplyBody(b);
+            return protocol::voiceReplyBody(a) == protocol::voiceReplyBody(b) ? a : VoiceReply{};
+        };
+        // 第一个候选就说对了：直接做。
+        auto r = ask({"导航到测试停车场3", "导航到测试停车场5"});
+        QVERIFY2(!r.needsConfirmation && r.candidates.value(0).name == QStringLiteral("测试停车场3"), protocol::voiceReplyBody(r));
+        // 读音相同、字不同：直接做。
+        r = ask({"导航到侧试停车厂3"});
+        QVERIFY2(!r.needsConfirmation && r.candidates.value(0).name.startsWith(QStringLiteral("测试停车场")), protocol::voiceReplyBody(r));
+        // 只是读音接近，或来自后面的候选：先问，同意后才做。
+        for (const auto& heard : {QStringList{"导航到测试停车站"}, QStringList{"导航到车市", "导航到测试停车场3"}, QStringList{"嗯嗯", "导航到测试停车场3"}}) {
+            r = ask(heard);
+            QVERIFY2(r.needsConfirmation && !r.actions.isEmpty() && r.confirmationPrompt.startsWith(QStringLiteral("你是说导航到测试停车场")) && r.speechOnConfirm, qPrintable(heard.join('/')));
+        }
+        r = ask({"起点设为车市", "起点设为测试加油站4"});
+        QCOMPARE(r.confirmationPrompt, QStringLiteral("你是说把测试加油站4设为起点吗？"));
+        // 听错的地名不再退回“最近的同类地点”；说“最近的”时才可以。
+        QVERIFY(ask({"导航到先进停车场"}).actions.isEmpty());
+        QCOMPARE(ask({"导航到最近的先进停车场"}).candidates.value(0).kindLabel, QStringLiteral("停车场"));
+        // 前面的候选说的是地点时，后面的“停止导航”不算。
+        QVERIFY(ask({"导航到不存在的地方", "停止导航"}).actions.isEmpty());
+        QVERIFY(!ask({"不要停止导航", "停止导航"}).understood);
+        // 两地之间
+        r = ask({"从测试停车场1到测试加油站4"});
+        QVERIFY(!r.needsConfirmation && r.actions.size() == 3 && r.candidates.size() == 2);
+        QVERIFY(r.actions[0].type == VoiceActionType::SetStart && r.actions[1].type == VoiceActionType::SetDestination && r.actions[2].type == VoiceActionType::PlanRoute);
+        QCOMPARE(ask({"从这里去测试停车场9"}).candidates.value(0).at, *s.position);
+        s.destination = cross(9, 9);
+        QVERIFY(ask({"从测试停车场1到测试加油站4"}).needsConfirmation);
+        s.navigating = true;
+        s.navigationHandle = navigate(cross(1, 0), cross(1, 20));
+        QVERIFY(ask({"从测试停车场1到测试加油站4"}).actions.isEmpty());
+    }
+
+    // 附近的地点名称：两种地图相同，由近到远；参数检查。
+    void placeNames() {
+        const QString file = importCity(cityOsm(40));
+        QVERIFY(publish(file) && start());
+        const auto online = openRemote();
+        QVERIFY(online);
+        const auto names = online->placeNames(cross(3, 3), 3000, noCancel());
+        QCOMPARE(names, openLocal(file)->placeNames(cross(3, 3), 3000, noCancel()));
+        QCOMPARE(QSet<QString>(names.begin(), names.end()).size(), names.size());
+        for (const QByteArray bad : {"", "{}", R"({"origin":{"latitude":30,"longitude":114}})", R"({"origin":{"latitude":30,"longitude":114},"limit":0})", R"({"origin":{"latitude":30,"longitude":114},"limit":3001})",
+                 R"({"origin":{"latitude":30,"longitude":114},"limit":1.5})", R"({"origin":{"latitude":95,"longitude":114},"limit":5})"})
+            QVERIFY2(send(port_, "POST", "/datasets/city/pois/names", bad).code() == "INVALID_REQUEST", bad);
+        QCOMPARE(send(port_, "POST", "/datasets/nowhere/pois/names", protocol::placeNamesQueryBody(cross(1, 1), 5)).code(), QStringLiteral("DATASET_NOT_FOUND"));
+        QCOMPARE(send(port_, "GET", "/datasets/city/pois/names").status, 405);
+        QVERIFY(!logText().contains("30.59"));
     }
 
     // 参数检查、会话状态、令牌、日志，以及不接受音频。
@@ -205,7 +268,8 @@ private slots:
         };
         QCOMPARE(send(port_, "GET", "/voice/commands").status, 405);
         for (const QByteArray bad : {"", "[]", "{}", R"({"text":"放大"})", R"({"text":"","datasetId":"city"})", R"({"text":5,"datasetId":"city"})", R"({"text":"放大","datasetId":"city","mode":"fly"})",
-                 R"({"text":"放大","datasetId":"city","position":{"latitude":95,"longitude":1}})", R"({"text":"放大","datasetId":"city","position":[1,2]})", R"({"text":"放大","datasetId":"city","sessionId":7})"})
+                 R"({"text":"放大","datasetId":"city","position":{"latitude":95,"longitude":1}})", R"({"text":"放大","datasetId":"city","position":[1,2]})", R"({"text":"放大","datasetId":"city","sessionId":7})",
+                 R"({"text":"放大","datasetId":"city","alternatives":"缩小"})", R"({"text":"放大","datasetId":"city","alternatives":[""]})", R"({"text":"放大","datasetId":"city","alternatives":["1","2","3","4","5","6","7","8","9","10","11"]})"})
             QVERIFY2(post(bad).code() == "INVALID_REQUEST", bad);
         QCOMPARE(post(protocol::voiceQueryBody({QString(201, QChar(0x597d)), "city", {}, false, {}, {}, {}, {}})).code(), QStringLiteral("INVALID_REQUEST"));
         QCOMPARE(post(protocol::voiceQueryBody({QString(200, QChar(0x597d)), "city", {}, false, {}, {}, {}, {}})).status, 200);
@@ -506,7 +570,7 @@ private slots:
             QVERIFY(error.error == QJsonParseError::NoError);
             QVERIFY(length < 2000);
             ++posts;
-            if (head.contains("/voice/commands")) { ++commands; QCOMPARE(json["text"].toString(), first); QCOMPARE(json.keys(), (QStringList{"datasetId", "destination", "mode", "position", "sessionId", "start", "text", "viewCenter"})); }
+            if (head.contains("/voice/commands")) { ++commands; QCOMPARE(json["text"].toString(), first); QCOMPARE(json.keys(), (QStringList{"alternatives", "datasetId", "destination", "mode", "position", "sessionId", "start", "text", "viewCenter"})); }
         }
         QCOMPARE(commands, 1);  // “确认”在本机处理，不上传
         for (const char* mark : {"RIFF", "WAVE", "audio/", "OggS"}) QVERIFY(!relay.sent.contains(mark));

@@ -33,16 +33,14 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
-#include <QProcess>
 #include <QPushButton>
 #include <QRandomGenerator>
-#include <QRegularExpression>
 #include <QTcpSocket>
-#include <QTemporaryDir>
+#include <QThreadPool>
+#include <QTimer>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QtTest>
 
-#include <mutex>
 #include <thread>
 
 using namespace p1;
@@ -77,7 +75,7 @@ QByteArray tallCity(int n) {
 }
 bool sameMesh(const renderer::BuildingMesh& a, const renderer::BuildingMesh& b) {
     return a.buildings == b.buildings && a.indices == b.indices && a.vertices.size() == b.vertices.size()
-        && std::memcmp(a.vertices.data(), b.vertices.data(), a.vertices.size() * sizeof(renderer::MeshVertex)) == 0;
+        && (a.vertices.empty() || std::memcmp(a.vertices.data(), b.vertices.data(), a.vertices.size() * sizeof(renderer::MeshVertex)) == 0);
 }
 // 一块范围内在线与本地的 3D 建筑（逐字节）和地名；返回第一处不同。
 QString compare3d(const app::MapDataSource& local, const app::MapDataSource& online, const QString& cache, QPointF centre, int radius, int* buildings, int* names) {
@@ -551,6 +549,79 @@ private slots:
             stopper.join();
             QVERIFY2(problem.isEmpty(), qPrintable(QStringLiteral("%1 ms：%2").arg(delay).arg(problem)));
         }
+    }
+
+    // 旧连接不通也不报错时：一次请求超时后就换新连接；等待事件的长轮询不再空等，其他请求不受影响。
+    void stalledConnectionsAreReplaced() {
+        QVERIFY(publish(importCity(cityOsm(10))));
+        QVERIFY(start());
+        Relay relay(port_);
+        const auto api = remote::ApiClient::create(QStringLiteral("http://127.0.0.1:%1").arg(relay.serverPort()), {}, nullptr);
+        const auto ask = [&](const QString& path, int timeoutMs, bool background = false, bool longPoll = false) {
+            remote::ApiClient::Call call;
+            call.path = path;
+            call.timeoutMs = timeoutMs;
+            call.background = background;
+            call.longPoll = longPoll;
+            QElapsedTimer t;
+            t.start();
+            try { api->request(call, nullptr); return -1LL; } catch (const remote::RemoteError&) { return t.elapsed(); }
+        };
+        QCOMPARE(offThread([&] {
+            QThreadPool pool;  // 一次建立 6 个连接
+            pool.setMaxThreadCount(6);
+            std::atomic_int failed{0};
+            for (int i = 0; i < 30; ++i) pool.start([&] { failed += ask(QStringLiteral("/datasets"), 5000) >= 0; });
+            pool.waitForDone();
+            return failed.load();
+        }), 0);
+        relay.stall();
+        auto poll = QtConcurrent::run([&] { return ask(QStringLiteral("/health"), 20000, false, true); });
+        auto other = QtConcurrent::run([&] { return ask(QStringLiteral("/health"), 4000); });
+        const auto finish = qScopeGuard([&] { poll.waitForFinished(); other.waitForFinished(); });  // 中途失败也不能让它用到已释放的对象
+        QTest::qWait(200);
+        QVERIFY(offThread([&] { return ask(QStringLiteral("/datasets"), 1000); }) >= 1000);
+        QCOMPARE(offThread([&] { return ask(QStringLiteral("/datasets"), 1000); }), -1);  // 不会再取到其他旧连接
+        QTRY_VERIFY_WITH_TIMEOUT(poll.isFinished(), 1000);
+        QVERIFY(poll.result() < 3000);
+        QVERIFY(!other.isFinished());  // 仍按自己的时限等待
+        QVERIFY(offThread([&] { return other.result(); }) >= 4000);
+        // 瓦片超时也会换连接，但不打断还在下载的其他瓦片。
+        relay.stall();
+        QVERIFY(offThread([&] { return ask(QStringLiteral("/tiles/city/0/0/0.png"), 1000, true); }) >= 1000);
+        QCOMPARE(offThread([&] { return ask(QStringLiteral("/tiles/city/0/0/0.png"), 1000, true); }), -1);
+    }
+
+    // 网络慢时瓦片只要还在收数据就继续等，否则每次都从头再来，永远取不全；其他请求仍有总时限。
+    void slowTilesAreNotAbandoned() {
+        QTcpServer slow;
+        QVERIFY(slow.listen(QHostAddress::LocalHost));
+        connect(&slow, &QTcpServer::newConnection, &slow, [&] {
+            auto* socket = slow.nextPendingConnection();
+            connect(socket, &QTcpSocket::readyRead, socket, [socket] {
+                if (!socket->readAll().contains("\r\n\r\n")) return;
+                socket->write("HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n");
+                auto* timer = new QTimer(socket);
+                connect(timer, &QTimer::timeout, socket, [socket, timer, left = 10]() mutable { socket->write("x"); if (--left == 0) timer->stop(); });
+                timer->start(150);
+            });
+        });
+        const auto api = remote::ApiClient::create(QStringLiteral("127.0.0.1:%1").arg(slow.serverPort()), {}, nullptr);
+        remote::ApiClient::Call call;
+        call.path = QStringLiteral("/tiles/city/0/0/0.png");
+        call.timeoutMs = 600;  // 收完要 1.5 秒
+        const auto load = [&] { try { return api->request(call, nullptr).size(); } catch (const remote::RemoteError& e) { return e.kind == contracts::StorageErrorCode::Timeout ? -1LL : -2LL; } };
+        QCOMPARE(offThread(load), -1);
+        call.background = true;
+        QCOMPARE(offThread(load), 10);
+        QCOMPARE(offThread([&] {  // 比连接数多的瓦片要排队，排队时也不放弃
+            QThreadPool pool;
+            pool.setMaxThreadCount(12);
+            std::atomic_int whole{0};
+            for (int i = 0; i < 12; ++i) pool.start([&] { whole += load() == 10; });
+            pool.waitForDone();
+            return whole.load();
+        }), 12);
     }
 
     void limitsPreparationAndUpdates() {

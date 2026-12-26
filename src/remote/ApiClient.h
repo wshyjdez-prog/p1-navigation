@@ -14,9 +14,9 @@
 #include <memory>
 #include <stdexcept>
 
-class QNetworkAccessManager;
-
 namespace p1::remote {
+
+class Connections;
 
 // what() 是可直接显示的中文说明，不含令牌。
 class RemoteError final : public std::runtime_error {
@@ -42,9 +42,10 @@ public:
         QString path;                 // 相对 /api/v1，例如 "/routes"
         QUrlQuery query;
         QByteArray jsonBody;          // 非空时用 POST
-        int timeoutMs = 8000;         // 整个请求的时限
+        int timeoutMs = 8000;         // 整个请求的时限；background 为真时，是连续没有进展的时限
         qint64 maxBytes = 4 * 1024 * 1024;
-        bool background = false;      // 瓦片等可以让路的请求
+        bool background = false;      // 瓦片等可以让路的请求；网络慢时只要还在收数据就不放弃
+        bool longPoll = false;        // 等待新事件，失败后调用者会重试；同一组连接不通时立即失败，不空等
     };
     // 返回成功（2xx）的正文；其他情况抛出 RemoteError。
     QByteArray request(const Call& call, const Cancel& cancelled) const;
@@ -66,7 +67,7 @@ private:
     QUrl base_;  // 以 /api/v1 结尾
     QByteArray token_;
     QThread thread_;
-    QNetworkAccessManager* network_ = nullptr;  // 属于 thread_
+    Connections* connections_ = nullptr;  // 属于 thread_
 };
 
 }  // namespace p1::remote

@@ -81,6 +81,9 @@ typedef struct P1VoiceEvent {
     const char* text;          /* UTF-8，回调期间有效，可能为 "" 但不为 NULL */
     int64_t timestamp_ms;      /* Unix 毫秒 */
     int64_t monotonic_us;      /* CLOCK_MONOTONIC 微秒，用于计算时延 */
+    /* 1.2.0 增加，struct_size 不小于本字段末尾时才有。LISTEN_RESULT：全部候选，按可信程度
+     * 排列、以换行分隔，第一个与 text 相同；其他事件为 ""。所有权同 text。 */
+    const char* candidates;
 } P1VoiceEvent;
 
 typedef void (*P1VoiceCallback)(const P1VoiceEvent* event, void* user_data);
@@ -121,6 +124,11 @@ P1_VOICE_API int32_t p1_voice_speak(P1VoiceAdapter* adapter, const char* text_ut
 /* 开始识别一句话：检测到句末、调用 stop_listening、超时或输入结束时给出结果。 */
 P1_VOICE_API int32_t p1_voice_listen(P1VoiceAdapter* adapter, uint32_t timeout_ms,
                                      uint64_t* out_request_id);
+/* 告诉识别器可能说到的话（1.2.0 增加）：phrases 为短句，其中的 {} 换成地名；places 为附近的地名。
+ * 都是 UTF-8、以换行分隔，调用返回前被复制；代替以前的词表，从下一次 listen 起生效。
+ * 都为空时取消词表。只影响候选，不限制能识别的内容；不发出事件。 */
+P1_VOICE_API int32_t p1_voice_set_vocabulary(P1VoiceAdapter* adapter, const char* phrases_utf8,
+                                             const char* places_utf8);
 /* 结束采集并尽快给出当前识别结果（按住说话松开时调用）。 */
 P1_VOICE_API int32_t p1_voice_stop_listening(P1VoiceAdapter* adapter);
 /* 取消指定请求；request_id = 0 取消全部播报与识别。 */

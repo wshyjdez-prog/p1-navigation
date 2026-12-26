@@ -6,9 +6,7 @@
 #include <QHash>
 #include <QPointF>
 
-#include <functional>
 #include <mutex>
-#include <optional>
 
 namespace p1::data::detail { struct Db; }
 

@@ -1402,13 +1402,13 @@ private:
                 if(group.contains(shown)) {c.routeColour=colour;c.routeLabel=label(choice);} else c.others.append({choice.result.route,colour,label(choice)});
             }
         }
-canvas_->setProperty("startIsMyLocation",c.startIsMine);
+        canvas_->setProperty("startIsMyLocation",c.startIsMine);
         for(const auto& hit:pois_)c.pois.append({QPointF(hit.poi.longitude,hit.poi.latitude),hit.poi.name});
         c.selectedPoi=selectedPoi_;c.track=flow_->trackPoints();
-        if(c.navigation&&c.navigation->currentPosition&&c.navigation->remainingDistanceM){
+        if(followTimer_.isActive()&&pose_){c.vehicle=pose_;c.driven=pose_->onRoute;}
+        if(!c.driven&&c.navigation&&c.navigation->currentPosition&&c.navigation->remainingDistanceM){
             const auto& at=c.navigation->currentPosition->coordinate;
             c.driven=splitRoute(state.route,{at.longitudeDeg,at.latitudeDeg},*c.navigation->remainingDistanceM);}
-        if(followTimer_.isActive()&&pose_){c.vehicle=pose_;if(pose_->onRoute)c.driven=pose_->onRoute;}
         const auto& fixes=drive_->recentFixes();
         for(int i=0;i<fixes.size();++i){const auto& fix=fixes[i];
             c.gps.append({QPointF(fix.longitudeDeg,fix.latitudeDeg),fix.horizontalAccuracyM,
@@ -1423,7 +1423,7 @@ canvas_->setProperty("startIsMyLocation",c.startIsMine);
         };
         if(canvas_->gpuActive()) {
             // Painted by the OpenGL layer whenever the view or the content changes.
-            std::optional<QPointF> marker;const auto markers=buildScene(c,camera,marker).markers.size();
+            std::optional<QPointF> marker;const auto markers=sceneMarkers(c,camera,marker).size();
             canvas_->setProperty("mapPitch",camera.pitch);canvas_->setProperty("mapBearing",camera.bearing);
             if(!camera.flat()&&map_) {
                 auto ground=std::make_shared<renderer::GroundScene>();ground->image=pyramidBase;ground->view=pyramidView;ground->land=c.colors.land;
@@ -1513,11 +1513,6 @@ canvas_->setProperty("startIsMyLocation",c.startIsMine);
     IconButton* locate_=nullptr;app::CurrentLocation* locator_=nullptr;std::optional<UserFix> mine_;
     std::optional<QPointF> myStart_;  // start point set by 定位到我的位置 (drawn as the blue position icon)
 };
-}
-QWidget* createMapPage(Theme& theme,QWidget* parent) {
-    auto* flow=new app::NavigationWorkflow(parent);auto* page=new MapPage(theme,flow,{},parent);
-    if(!parent) flow->setParent(page);
-    return page;
 }
 QWidget* createMapPage(Theme& theme,app::NavigationWorkflow* flow,const QString& cache,QWidget* parent) {
     return new MapPage(theme,flow,cache,parent);

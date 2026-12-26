@@ -7,6 +7,7 @@
 // 信号随 QObject 销毁被 Qt 丢弃。不得在本对象的槽里同步销毁本对象（用 deleteLater）。
 #include <QObject>
 #include <QString>
+#include <QStringList>
 
 #include <cstdint>
 
@@ -49,6 +50,8 @@ public:
     std::uint64_t speak(const QString& text, bool interrupt = false);
     std::uint64_t listen(int timeoutMs = 8000);
     void stopListening();
+    // 可能说到的短句（{} 换成地名）和附近的地名，从下一次 listen 起生效；没有启动时先记下。
+    void setVocabulary(const QStringList& phrases, const QStringList& places);
     void cancel(std::uint64_t requestId = 0);
 
     static QString compiledBackends();
@@ -63,7 +66,8 @@ signals:
     void speakCancelled(std::uint64_t id);
     void listenStarted(std::uint64_t id);
     void listenPartial(std::uint64_t id, const QString& text);
-    void listenResult(std::uint64_t id, const QString& text, float confidence);
+    // candidates：全部候选，第一个就是 text。
+    void listenResult(std::uint64_t id, const QString& text, float confidence, const QStringList& candidates);
     void listenCancelled(std::uint64_t id);
     void errorOccurred(std::uint64_t id, int code, const QString& message);
     void listeningChanged(bool listening);
@@ -71,11 +75,12 @@ signals:
 private:
     struct CallbackContext;
     static void onEvent(const P1VoiceEvent* event, void* user);
-    void deliver(int type, std::uint64_t id, int code, const QString& text, float confidence);
+    void deliver(int type, std::uint64_t id, int code, const QString& text, float confidence, const QStringList& candidates);
 
     P1VoiceAdapter* adapter_ = nullptr;
     CallbackContext* context_ = nullptr;
     VoiceOptions options_;
+    QByteArray phrases_, places_;
     bool ttsReady_ = false;
     bool asrReady_ = false;
     std::uint64_t listenId_ = 0;

@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""DEC-20261226-1-voice-asr-01：生成测试语料的文本清单，并用本机 Piper 合成语音。
+
+用法：corpus.py <地图数据.sqlite> <Piper 资源目录> <输出目录>
+输出 list.tsv：编号、集合(dev/test)、类别、预期指令、预期地点、文本；以及 raw/<变体>/<编号>.wav（22.05 kHz）。
+地名只取武汉市中心 30 公里内、在 60 公里内不重名的纯汉字名称；随机种子固定。
+"""
+import json, math, os, random, re, sqlite3, subprocess, sys
+
+DB, RES, OUT = sys.argv[1:4]
+LAT, LON = 30.593, 114.305
+rng = random.Random(77001)
+db = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+km = lambda a, b: math.hypot((a - LAT) * 111.2, (b - LON) * 95.7)
+rows = [(km(a, b), c, n) for a, b, c, n in db.execute("SELECT lat,lon,category,name FROM pois WHERE name<>''")]
+count = {}
+for d, _, n in rows:
+    if d < 60: count[n] = count.get(n, 0) + 1
+famous = [n for n in "黄鹤楼 光谷广场 楚河汉街 归元寺 武汉大学 江汉路 古德寺 晴川阁 湖北省博物馆 武汉天地 天河机场 中山公园 解放公园 琴台大剧院".split()
+          if any(n == r[2] for r in rows)]
+pool = sorted({n for d, c, n in rows if d < 30 and c != "public_transport" and count.get(n) == 1
+               and re.fullmatch("[\u4e00-\u9fff]{3,8}", n)} - set(famous) - {l.split("\t")[4] for l in open("corpus/list.tsv",encoding="utf-8")})
+picked = rng.sample(pool, 150)
+templates = ["导航到{}", "我想去{}", "终点设为{}", "{}在哪", "从{}出发"]
+intents = ["navigateTo", "navigateTo", "setDestination", "findNearby", "setStart"]
+absent = "长城 西湖 故宫 外滩 大雁塔 小雁塔 都江堰 青城山 华山 泰山 黄山 三亚湾 天涯海角 日月潭 迪士尼乐园 环球影城 水立方 鸟巢 橘子洲 岳麓书院 中山陵 秦淮河 平遥古城 千岛湖 普陀山".split()
+absent = [a for a in absent if not any(a in r[2] for r in rows)][:20]
+commands = [("startNavigation", "开始导航"), ("startNavigation", "出发"), ("stopNavigation", "停止导航"), ("stopNavigation", "结束导航"), ("stopNavigation", "取消导航"),
+    ("pauseNavigation", "暂停导航"), ("pauseNavigation", "暂停一下"), ("resumeNavigation", "继续导航"), ("reroute", "重新规划路线"), ("reroute", "换一条路"),
+    ("askRemaining", "还有多远"), ("askRemaining", "现在几点到达"), ("askRemaining", "还要多久"), ("zoomIn", "放大地图"), ("zoomOut", "缩小地图"), ("zoomIn", "放大一点"),
+    ("voiceGuidanceOff", "关闭语音播报"), ("voiceGuidanceOff", "静音"), ("voiceGuidanceOn", "打开语音播报"), ("setStartToMyLocation", "定位我的位置"),
+    ("setStartToMyLocation", "从这里出发"), ("whereAmI", "我在哪"), ("whereAmI", "我现在在哪里"), ("saveFavorite", "收藏当前位置"), ("clearRoute", "清除路线"),
+    ("clearRoute", "清空起终点"), ("routeOverview", "路线总览"), ("routeOverview", "查看全程"), ("drivingMode", "切换到行车模式"), ("generalMode", "一般模式"),
+    ("darkTheme", "夜间模式"), ("lightTheme", "切换浅色主题"), ("darkTheme", "深色模式"), ("lightTheme", "白天模式")]
+nearby = [("findNearby", "停车场", "最近的停车场"), ("findNearby", "加油站", "帮我找一下附近的加油站"), ("findNearby", "医院", "离我最近的医院在哪里"),
+    ("findNearby", "厕所", "附近有没有厕所"), ("navigateToNearby", "加油站", "导航到最近的加油站"), ("navigateToNearby", "医院", "去附近的医院"),
+    ("navigateToNearby", "地铁站", "去最近的地铁站"), ("findNearby", "药店", "附近有药店吗"), ("findNearby", "充电站", "最近的充电站"),
+    ("navigateToNearby", "超市", "带我去最近的超市"), ("findNearby", "银行", "附近的银行"), ("navigateToNearby", "咖啡店", "导航到附近的咖啡店")]
+other = ["你昨天几点睡的", "我把钥匙忘在办公室了", "这个菜有点咸", "妈妈让你给她回电话", "明天要不要一起跑步", "电影八点钟开始", "我们等会儿再出发吧时间还早", "他从来没有去过北京", "别忘了带身份证", "前面好像堵车了", "这件衣服多少钱", "我想喝杯水", "你听见我说话了吗", "周末天气怎么样", "把音乐关小一点", "今天真是太累了", "我还没想好", "这个问题比较复杂", "他现在不在家", "你先别着急", "帮我拿一下手机", "不要停止导航", "不用重新规划路线", "别放大地图"]
+
+items = []
+def add(split, kind, intent, place, text): items.append((f"{len(items):04d}", split, kind, intent, place, text))
+for i, n in enumerate(picked): add("test", "place", intents[i % 5], n, templates[i % 5].format(n))
+for i, (k, t) in enumerate(commands): add("test", "command", k, "", t)
+for i, (k, a, t) in enumerate(nearby): add("test", "nearby", k, a, t)
+for i, a in enumerate(absent): add("test", "absent", intents[i % 5], a, templates[i % 5].format(a))
+for i, t in enumerate(other): add("test", "other", "", "", t)
+os.makedirs(OUT, exist_ok=True)
+with open(f"{OUT}/list.tsv", "w", encoding="utf-8") as f:
+    for it in items: f.write("\t".join(it) + "\n")
+
+# 变体：正常 / 升调 / 降调。升降调靠改变采样率实现，先按同样比例改变语速，处理后时长不变。
+variants = {"normal": (1.0, 0.667, 0.8), "high": (1.15, 0.8, 0.9), "low": (0.87, 0.8, 0.9)}
+jobs = []
+for name, (length, noise, width) in variants.items():
+    d = os.path.abspath(f"{OUT}/raw/{name}")
+    os.makedirs(d, exist_ok=True)
+    p = subprocess.Popen([f"{RES}/piper/piper", "-q", "-m", f"{RES}/piper-voice/zh_CN-huayan-medium.onnx", "--espeak_data", f"{RES}/piper/espeak-ng-data",
+                          "--length_scale", str(length), "--noise_scale", str(noise), "--noise_w", str(width), "--sentence_silence", "0.3", "--json-input"],
+                         stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True)
+    p.stdin.write("".join(json.dumps({"text": it[5], "output_file": f"{d}/{it[0]}.wav"}, ensure_ascii=False) + "\n" for it in items))
+    p.stdin.close()
+    jobs.append(p)
+assert all(p.wait() == 0 for p in jobs)
+print(len(items), "句 ×", len(variants), "变体；", {k: sum(i[2] == k for i in items) for k in ("place", "command", "nearby", "absent", "other")})

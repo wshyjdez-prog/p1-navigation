@@ -2,8 +2,6 @@
 #ifdef Q_OS_LINUX
 #include "fmm/ResidentFmmSession.h"
 #endif
-#include <QFileInfo>
-#include <QTemporaryDir>
 #include <QFutureWatcher>
 #include <QPointer>
 #include <QThread>

@@ -25,7 +25,19 @@ class VoiceRulesTest {
             fun field(name: String) = e.jsonObject[name]!!.jsonPrimitive.contentOrNull.orEmpty()
             val c = rules.parse(field("text"))
             assertEquals(field("text"), field("intent") to field("argument"), c.intent.orEmpty() to c.argument)
+            assertEquals(field("text"), e.jsonObject["destination"]?.jsonPrimitive?.contentOrNull.orEmpty(), c.destination)
         }
+    }
+
+    @Test fun choosesCandidates() {
+        val c = rules.choose(listOf("展厅导航", "暂停导航"))
+        assertEquals("pauseNavigation" to "暂停导航", c.intent to c.heard)
+        assertEquals(2, c.candidates.size)
+        assertEquals("zoomIn", rules.choose(listOf("放大地图", "停止导航")).intent)
+        assertNull(rules.choose(listOf("不要停止导航", "停止导航")).intent)
+        assertEquals("今天天气不错", rules.choose(listOf("今天天气不错", "今天天气不")).heard)
+        assertNull(rules.choose(emptyList()).intent)
+        assertTrue(rules.phrases.size > 30 && rules.phrases.any { "{}" in it })
     }
 
     @Test fun answers() {
@@ -73,6 +85,15 @@ class FavoritesTest {
         assertEquals(listOf("setDestination", "navigationAction"), change.actions.map { it.type })
         assertTrue(favoriteReply(rules.parse("起点设为公司"), office, true, null, null, null).actions.isEmpty())
         assertEquals(listOf("setDestination"), favoriteReply(go, office, false, null, null, null).actions.map { it.type })
+        val from = VoiceCandidate("家", "收藏", home.at.latitude, home.at.longitude)
+        val to = VoiceCandidate("公司", "收藏", office.at.latitude, office.at.longitude)
+        val between = betweenReply(from, to, false, null)
+        assertEquals(listOf("setStart", "setDestination", "planRoute"), between.actions.map { it.type })
+        assertFalse(between.needsConfirmation)
+        assertEquals("要规划从家到公司的路线吗？", betweenReply(from, to, false, home.at).confirmationPrompt)
+        assertTrue(betweenReply(from, to, true, null).actions.isEmpty())
+        val renamed = VoiceReply(true, "routeBetween", listOf(from.copy(name = "我的位置")), confirmationPrompt = "要规划从我的位置到公司的路线吗？", speech = Speech("从我的位置")).renameHere("家")
+        assertEquals("家" to "要规划从家到公司的路线吗？", renamed.candidates[0].name to renamed.confirmationPrompt)
     }
 }
 

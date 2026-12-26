@@ -64,6 +64,7 @@ class NavigationSession(
     private var lastTimestampMs = 0L
     private var routeRevision = 0
     private var spoken = 0L
+    private var after = 0L // 已经取到的事件
     private var over = false
 
     init { this.scope.launch { positionLoop() } }
@@ -173,7 +174,7 @@ class NavigationSession(
         routeRevision = created.routeRevision
         apply(created)
         val session = created.sessionId
-        scope.launch { eventLoop(session) }
+        var events = scope.launch { eventLoop(session) }
         var failures = 0
         while (true) {
             if (pending.isEmpty() && actions.isEmpty()) withTimeoutOrNull(IDLE_REFRESH_MS) { wake.receive() }
@@ -200,12 +201,16 @@ class NavigationSession(
                 apply(state)
             } catch (e: ApiException) {
                 if (!recover(e, failures++)) return
+                // 网络不通时，正在等待事件的连接多半也不通，不必等它超时，否则会漏掉这段时间的播报。
+                if (e.code == null) {
+                    events.cancel()
+                    events = scope.launch { eventLoop(session) }
+                }
             }
         }
     }
 
     private suspend fun eventLoop(session: String) {
-        var after = 0L
         var failures = 0
         while (true) {
             try {

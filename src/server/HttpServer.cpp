@@ -9,7 +9,6 @@
 #include <boost/beast/http.hpp>
 
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -385,6 +384,5 @@ void HttpServer::stop() {
 }
 
 std::uint16_t HttpServer::port() const { return impl_->boundPort; }
-int HttpServer::connections() const { return impl_->connections; }
 
 }  // namespace p1::server

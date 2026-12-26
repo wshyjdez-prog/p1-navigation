@@ -3,7 +3,6 @@
 #include "TestSupport.h"
 #include "progress/RouteDeparture.h"
 #include <iostream>
-#include <stdexcept>
 
 using namespace p1::algorithms;
 using model::MetricPoint;

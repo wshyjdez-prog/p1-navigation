@@ -178,7 +178,7 @@ class AppPartsTest {
     }
 
     @Test fun voskResult() {
-        assertEquals("导航到最近的加油站", VoskInput.textOf("{\n  \"text\" : \"导航 到 最近 的 加油站\"\n}", "text"))
-        assertEquals("", VoskInput.textOf("{\"partial\" : \"\"}", "partial"))
+        assertEquals("导航到最近的加油站", VoskEars.textOf("{\n  \"text\" : \"导航 到 最近 的 加油站\"\n}", "text"))
+        assertEquals("", VoskEars.textOf("{\"partial\" : \"\"}", "partial"))
     }
 }

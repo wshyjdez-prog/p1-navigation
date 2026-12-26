@@ -37,10 +37,16 @@ internal val json = Json {
 
 /** p1-map-server 的接口。所有请求都不阻塞调用者；取消协程就取消请求。 */
 class ApiClient(val address: ServerAddress, private val token: String?, base: OkHttpClient = OkHttpClient()) {
+    init {
+        // 其他字符不能写进请求头，会让网络线程抛出异常，应用随之退出。
+        require(token.isNullOrEmpty() || token.all { it in '!'..'~' }) { "访问令牌里有空格、中文或全角字符，请重新填写" }
+    }
+
     /** 令牌只发给 [address]，也不跟随跳转。 */
     internal val http: OkHttpClient = base.newBuilder()
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(65, TimeUnit.SECONDS) // 总时限由每个请求的 callTimeout 决定
+        .pingInterval(10, TimeUnit.SECONDS) // 只用于 HTTP/2：唯一的连接不通时及时发现并换新的
         .followRedirects(false)
         .addInterceptor(Interceptor { chain ->
             val request = chain.request()
@@ -50,8 +56,11 @@ class ApiClient(val address: ServerAddress, private val token: String?, base: Ok
         .dispatcher(Dispatcher().apply { maxRequestsPerHost = 16 })
         .build()
 
-    /** 地图控件取瓦片用。排队与其他请求分开：一次要很多张图时，定位和规划不用等它们。 */
-    val tiles: OkHttpClient = http.newBuilder().dispatcher(Dispatcher().apply { maxRequestsPerHost = 12 }).callTimeout(20, TimeUnit.SECONDS).build()
+    /**
+     * 地图控件取瓦片用。排队与其他请求分开：一次要很多张图时，定位和规划不用等它们。
+     * 不限总时间，只限连续 20 秒没有数据：网络慢时一次取十几张图，都要很久才能收完。
+     */
+    val tiles: OkHttpClient = http.newBuilder().dispatcher(Dispatcher().apply { maxRequestsPerHost = 12 }).readTimeout(20, TimeUnit.SECONDS).build()
 
     suspend fun health(): Health {
         val health = get(Health.serializer(), "health", timeoutMs = QUICK_MS)
@@ -73,6 +82,10 @@ class ApiClient(val address: ServerAddress, private val token: String?, base: Ok
 
     suspend fun searchPois(datasetId: String, query: String?, category: String?, origin: GeoPoint, limit: Int = 30): PoiPage =
         post(PoiPage.serializer(), "datasets/$datasetId/pois/search", json.encodeToString(PoiQuery(query, category, origin, limit)), 15_000)
+
+    /** 附近的地点名称，由近到远，用作语音识别的词表。 */
+    suspend fun placeNames(datasetId: String, origin: GeoPoint, limit: Int = 3000): List<String> =
+        post(PlaceNames.serializer(), "datasets/$datasetId/pois/names", json.encodeToString(PlaceNamesQuery(origin, limit)), 15_000).names
 
     suspend fun route(query: RouteQuery): Route = post(Route.serializer(), "routes", json.encodeToString(query), ROUTE_MS)
 
@@ -128,6 +141,8 @@ class ApiClient(val address: ServerAddress, private val token: String?, base: Ok
         waiting.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
+                // 换了网络后，闲置的旧连接可能既不通也不报错；不清掉就会被逐个取用，每次都等到超时。
+                if (!waiting.isCancelled) http.connectionPool.evictAll()
                 if (waiting.isActive) waiting.resumeWithException(unreachable(e))
             }
 

@@ -1,5 +1,6 @@
 #include "PackageUpdate.h"
 
+#include "FileDelta.h"
 #include "StorageIo.h"
 
 #include <QCryptographicHash>
@@ -46,8 +47,8 @@ protected:
         }
         qint64 hashed = 0;
         while (hashed < maxSize) {
-            const int step = static_cast<int>(std::min<qint64>(maxSize - hashed, 1 << 20));
-            hash_->addData(data + hashed, step);
+            const qint64 step = std::min<qint64>(maxSize - hashed, 1 << 20);
+            hash_->addData(QByteArrayView(data + hashed, step));
             hashed += step;
         }
         return written;
@@ -59,6 +60,16 @@ private:
 };
 
 } // namespace
+
+const contracts::OfflineFileDelta* findDelta(const OfflineFileInfo& local, const OfflineFileInfo& remote) {
+    for (const auto& delta : remote.deltas) {
+        if (delta.bytes > 0 && delta.bytes < remote.bytes &&
+            delta.baseSha256.compare(local.sha256, Qt::CaseInsensitive) == 0) {
+            return &delta;
+        }
+    }
+    return nullptr;
+}
 
 PackageUpdatePlan buildPackageUpdatePlan(const OfflinePackageInfo* installed,
                                         const OfflinePackageInfo& candidate,
@@ -98,6 +109,8 @@ PackageUpdatePlan buildPackageUpdatePlan(const OfflinePackageInfo* installed,
             change.sha256 = remote.sha256;
             ++plan.modifiedCount;
             plan.modifiedBytes += remote.bytes;
+            if (const auto* delta = options.reuseUnchangedFiles ? findDelta(*local, remote) : nullptr)
+                plan.deltaSavedBytes += remote.bytes - delta->bytes;
         } else {
             ++plan.unchangedCount;
             plan.unchangedBytes += remote.bytes;
@@ -290,6 +303,57 @@ bool receivePackageFile(const PackageSourceReader& source, const QString& packag
     }
     QFile::remove(partialPath);
     return true;
+}
+
+DeltaResult receivePackageFileByDelta(const PackageSourceReader& source, const QString& packageId,
+                                      const OfflineFileInfo& entry, const contracts::OfflineFileDelta& delta,
+                                      const QString& basePath, const QString& partialPath,
+                                      const QString& destination, const StorageCallbacks& callbacks,
+                                      int progressFrom, int progressTo, StorageError* error) {
+    OfflineFileInfo packed;
+    packed.path = delta.path;
+    packed.bytes = delta.bytes;
+    packed.sha256 = delta.sha256;
+    // 收完后改名，与没收完的区分；上次停在合并之前时直接用。
+    const QString ready = partialPath + QStringLiteral(".ready");
+    if (!QFile::exists(partialPath)) QFile::rename(ready, partialPath);
+    const int middle = progressFrom + (progressTo - progressFrom) * 4 / 5;
+    StorageError problem;
+    const auto finish = [&](DeltaResult result) {
+        if (error) *error = problem;
+        return result;
+    };
+    if (!receivePackageFile(source, packageId, packed, partialPath, ready, callbacks, progressFrom, middle, &problem)) {
+        // 差量不存在或内容不对时，整份文件通常仍然可用；网络断开、取消等情况则不必再试。
+        const bool unusable = problem.code == StorageErrorCode::NotFound || problem.code == StorageErrorCode::CorruptData ||
+                              problem.code == StorageErrorCode::InvalidArgument;
+        return finish(unusable ? DeltaResult::Unusable : DeltaResult::Failed);
+    }
+    if (callbacks.progress) callbacks.progress(middle, QStringLiteral("合并更新"));
+    // 合并完成并核对后才改成正式文件名；中途退出留下的 .part 不会被当成已收完的内容。
+    const QString merged = destination + QLatin1String(kMergingSuffix);
+    if (!ensureDirectory(QFileInfo(destination).absolutePath(), &problem)) return finish(DeltaResult::Failed);
+    if (applyFileDelta(basePath, ready, merged, entry.bytes, &problem)) {
+        const QString actual = sha256File(merged, nullptr, callbacks, middle, progressTo, &problem);
+        if (problem.code == StorageErrorCode::Cancelled) {
+            QFile::remove(merged);
+            return finish(DeltaResult::Failed);  // 差量保留，下次继续
+        }
+        if (actual.compare(entry.sha256, Qt::CaseInsensitive) == 0) {
+            QFile::remove(destination);
+            if (QFile::rename(merged, destination)) {
+                QFile::remove(ready);
+                return finish(DeltaResult::Ready);
+            }
+            problem = makeStorageError(StorageErrorCode::IoError, QStringLiteral("无法改名合并后的文件"), destination);
+        } else if (problem.isOk()) {
+            problem = makeStorageError(StorageErrorCode::CorruptData, QStringLiteral("合并后的内容与清单不一致"), entry.path);
+        }
+    }
+    QFile::remove(merged);
+    if (problem.code == StorageErrorCode::NoSpace) return finish(DeltaResult::Failed);
+    QFile::remove(ready);
+    return finish(DeltaResult::Unusable);
 }
 
 } // namespace p1::storage

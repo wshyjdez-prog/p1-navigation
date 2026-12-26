@@ -34,10 +34,10 @@ constexpr int pixels=kTilePixels;
 constexpr int kStyleVersion=11;
 constexpr qint64 diskLimit=2LL*1024*1024*1024;
 void check(const TileSource::Cancel& c){if(c->load())throw std::runtime_error("已取消");}
-QPoint tileAt(QPointF p,int z){double n=std::ldexp(1.,z);return {std::clamp(int(std::floor((p.x()/world+.5)*n)),0,int(n)-1),std::clamp(int(std::floor((.5-p.y()/world)*n)),0,int(n)-1)};}
 }
 
 int tileStyleVersion(){return kStyleVersion;}
+QPoint tileAt(QPointF p,int z){double n=std::ldexp(1.,z);return {std::clamp(int(std::floor((p.x()/world+.5)*n)),0,int(n)-1),std::clamp(int(std::floor((.5-p.y()/world)*n)),0,int(n)-1)};}
 QRectF tileRect(int z,int x,int y){double step=world/std::ldexp(1.,z);return {-world/2+x*step,world/2-(y+1)*step,step,step};}
 
 QString tileCacheDirectory(const app::ImportResult& entry,const QString& root) {

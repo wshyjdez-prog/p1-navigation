@@ -37,7 +37,6 @@ public:
 
     // 设置回放轨迹。运行中(Starting/Active/NoFix)拒绝替换并返回 false。
     bool setTrack(FixedTrack track);
-    bool hasTrack() const { return track_.has_value(); }
     std::size_t frameCount() const { return track_ ? track_->frames.size() : 0; }
 
     // LocationSource
@@ -49,7 +48,6 @@ public:
 
     // 1 倍速时相邻两帧的墙钟间隔(毫秒)，范围 [10, 60000]；越界返回 false 且不修改。
     bool setStepIntervalMs(int ms);
-    int stepIntervalMs() const { return stepIntervalMs_; }
     // 倍速，范围 [0.1, 32]；越界/非有限值返回 false 且不修改。运行中立即生效。
     bool setSpeed(double factor);
     double speed() const { return speed_; }

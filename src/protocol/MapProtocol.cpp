@@ -52,6 +52,29 @@ QByteArray poiQueryBody(const PoiQuery& q) {
                     {"origin", q.origin ? QJsonValue(point(*q.origin)) : QJsonValue()}, {"limit", q.limit}});
 }
 
+QByteArray placeNamesQueryBody(QPointF origin, int limit) { return compact({{"origin", point(origin)}, {"limit", limit}}); }
+
+bool parsePlaceNamesQuery(const QByteArray& body, QPointF* origin, int* limit, QString* problem) {
+    QJsonObject o;
+    if (!readObject(body, &o, problem)) return false;
+    if (!readPoint(o.value(QLatin1String("origin")), origin)) return wrong(problem, "origin");
+    *limit = o.value(QLatin1String("limit")).toInt(-1);  // 不是整数时为 -1
+    return (*limit >= 1 && *limit <= kMaxPlaceNames) || wrong(problem, "limit");
+}
+
+QByteArray placeNamesBody(const QStringList& names) { return compact({{"names", QJsonArray::fromStringList(names)}}); }
+
+bool parsePlaceNames(const QByteArray& body, QStringList* names, QString* problem) {
+    QJsonObject o;
+    if (!readObject(body, &o, problem)) return false;
+    if (!o.value(QLatin1String("names")).isArray()) return wrong(problem, "names");
+    for (const auto& value : o.value(QLatin1String("names")).toArray()) {
+        const QString name = value.toString();
+        if (!name.isEmpty() && name.size() <= 100 && !name.contains(QLatin1Char('\n')) && names->size() < kMaxPlaceNames) names->append(name);
+    }
+    return true;
+}
+
 bool parsePoiQuery(const QByteArray& body, PoiQuery* q, QString* problem) {
     QJsonObject o;
     if (!readObject(body, &o, problem)) return false;

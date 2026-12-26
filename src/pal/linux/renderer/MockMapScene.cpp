@@ -2,9 +2,7 @@
 
 #include <QLinearGradient>
 #include <QPainter>
-#include <QPainterPath>
 
-#include <array>
 
 namespace p1::renderer {
 namespace {
@@ -84,7 +82,9 @@ MapScene makeMockMapScene() {
         7.0,
         10,
         scene.dataVersion,
-        MapSource::Mock
+        MapSource::Mock,
+        {},
+        false
     });
 
     scene.markers = {

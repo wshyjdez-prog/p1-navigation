@@ -2,7 +2,6 @@
 // PulseAudio（PipeWire 兼容层）播放/采集与 WAV 读写。
 // Linux 桌面上的麦克风授权表现为能否连接音频服务并打开录音流：
 // Flatpak 未授予 --socket=pulseaudio、Snap 未连接 audio-record 时连接/打开会失败。
-#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <string>

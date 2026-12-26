@@ -52,7 +52,6 @@ public:
     void setSystemSource(contracts::LocationSource* source);
     // Defaults: ipapi.co, then ipinfo.io (HTTPS, no key). P1_IP_LOCATION_URL replaces them.
     void setIpProviders(QVector<IpLocationProvider> providers) { providers_ = std::move(providers); }
-    const QVector<IpLocationProvider>& ipProviders() const { return providers_; }
     void setTimeouts(int systemMs, int ipMs) { systemTimeoutMs_ = systemMs; ipTimeoutMs_ = ipMs; }
 
     void locate();

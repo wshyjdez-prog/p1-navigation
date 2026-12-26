@@ -1,0 +1,292 @@
+// B1 按行差量：比较两版地图的每张表，只保存变化的行；没变的行记成“从旧表连续复制”。
+//
+// 兴趣点、面的编号是导入时的自增序号，插入一行后面全部移位。所以比较时不看编号，
+// 复制时整体平移，否则几乎每一行都会被当成变化（NavStore 的瓦片差量就有这个问题）。
+//
+// 新文件总是由 Writer 按同一顺序写出，因此客户端得到的文件与发布的逐字节相同。
+#include "MapDelta.h"
+
+#include "data/import/Sqlite.h"
+
+#include <QCryptographicHash>
+#include <QFile>
+#include <QHash>
+#include <QStringList>
+#include <QVector>
+
+#include <zstd.h>
+
+#include <cstring>
+#include <memory>
+
+namespace p1::trial::row {
+namespace {
+
+using data::detail::Db;
+using data::detail::Statement;
+
+constexpr char kMagic[] = "P1RD1";
+constexpr quint64 kMaxExpanded = 1ULL << 30;
+
+struct Table { QString name; QByteArray sql; int columns = 0; bool keyed = false; };  // keyed：第一列是整数主键
+struct Schema { qint64 pageSize = 4096, userVersion = 0, applicationId = 0; QVector<Table> tables; QVector<QByteArray> indexes; };
+
+qint64 pragma(Db& db, const char* name) {
+    Statement s(db, (QByteArray("PRAGMA ") + name).constData());
+    return s.row() ? s.integer(0) : 0;
+}
+QByteArray quoted(const QString& name) { return '"' + name.toUtf8().replace('"', "\"\"") + '"'; }
+
+Table describe(Db& db, const QString& name, const QByteArray& sql) {
+    Table table{name, sql, 0, false};
+    Statement columns(db, ("PRAGMA table_info(" + quoted(name) + ")").constData());
+    int keys = 0;
+    while (columns.row()) {
+        const bool key = columns.integer(5) != 0;
+        keys += key;
+        if (table.columns++ == 0) table.keyed = key && columns.text(2).compare(QLatin1String("INTEGER"), Qt::CaseInsensitive) == 0;
+    }
+    table.keyed = table.keyed && keys == 1 && !sql.toUpper().contains("WITHOUT ROWID");
+    if (table.columns == 0) throw std::runtime_error("表结构无效");
+    return table;
+}
+Schema readSchema(Db& db) {
+    Schema schema{pragma(db, "page_size"), pragma(db, "user_version"), pragma(db, "application_id"), {}, {}};
+    Statement s(db, "SELECT type,name,sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY rowid");
+    while (s.row()) {
+        if (s.text(0) == QLatin1String("table")) schema.tables.append(describe(db, s.text(1), s.text(2).toUtf8()));
+        else if (s.text(0) == QLatin1String("index")) schema.indexes.append(s.text(2).toUtf8());
+        else throw std::runtime_error("地图文件含有不支持的结构");
+    }
+    return schema;
+}
+QByteArray selectAll(const Table& t, bool fromId = false) {
+    return "SELECT * FROM " + quoted(t.name) + (t.keyed ? (fromId ? QByteArray(" WHERE rowid>=? ORDER BY rowid") : QByteArray(" ORDER BY rowid")) : QByteArray());
+}
+
+class Encoder {
+public:
+    QByteArray bytes;
+    void number(quint64 v) { while (v >= 128) { bytes.append(char(v | 128)); v >>= 7; } bytes.append(char(v)); }
+    void signedNumber(qint64 v) { number((quint64(v) << 1) ^ quint64(v >> 63)); }
+    void data(const void* p, int n) { number(quint64(n)); bytes.append(static_cast<const char*>(p), n); }
+    void data(const QByteArray& b) { data(b.constData(), int(b.size())); }
+    void column(sqlite3_stmt* s, int i) {
+        const int type = sqlite3_column_type(s, i);
+        bytes.append(char(type));
+        if (type == SQLITE_INTEGER) signedNumber(sqlite3_column_int64(s, i));
+        else if (type == SQLITE_FLOAT) { const double v = sqlite3_column_double(s, i); bytes.append(reinterpret_cast<const char*>(&v), 8); }
+        else if (type != SQLITE_NULL) { const void* p = sqlite3_column_blob(s, i); data(p, sqlite3_column_bytes(s, i)); }
+    }
+};
+class Decoder {
+public:
+    explicit Decoder(const QByteArray& b) : at_(b.constData()), end_(at_ + b.size()) {}
+    quint64 number() {
+        quint64 v = 0;
+        for (int shift = 0; shift < 64; shift += 7) { const auto c = quint8(*take(1)); v |= quint64(c & 127) << shift; if (c < 128) return v; }
+        throw std::runtime_error("差量文件已损坏");
+    }
+    qint64 signedNumber() { const quint64 v = number(); return qint64(v >> 1) ^ -qint64(v & 1); }
+    QByteArray data() { const quint64 n = number(); if (n > quint64(end_ - at_)) throw std::runtime_error("差量文件已损坏"); return QByteArray::fromRawData(take(n), qsizetype(n)); }
+    const char* take(quint64 n) { if (n > quint64(end_ - at_)) throw std::runtime_error("差量文件已损坏"); const char* p = at_; at_ += n; return p; }
+    void bind(sqlite3_stmt* s, int i) {
+        switch (*take(1)) {
+        case SQLITE_INTEGER: sqlite3_bind_int64(s, i, signedNumber()); break;
+        case SQLITE_FLOAT: { double v; std::memcpy(&v, take(8), 8); sqlite3_bind_double(s, i, v); break; }
+        case SQLITE_TEXT: { const auto b = data(); sqlite3_bind_text(s, i, b.constData(), int(b.size()), SQLITE_STATIC); break; }
+        case SQLITE_BLOB: { const auto b = data(); sqlite3_bind_blob(s, i, b.isEmpty() ? "" : b.constData(), int(b.size()), SQLITE_STATIC); break; }
+        case SQLITE_NULL: sqlite3_bind_null(s, i); break;
+        default: throw std::runtime_error("差量文件已损坏");
+        }
+    }
+    bool atEnd() const { return at_ == end_; }
+private:
+    const char* at_;
+    const char* end_;
+};
+
+// 唯一的写出顺序：建表、按顺序插入、建索引。两条路径（发布、应用差量）都用它。
+class Writer {
+public:
+    Writer(const QString& path, const Schema& schema) : path_(path), schema_(schema) {
+        if (QFile::exists(path)) throw std::runtime_error("输出文件已存在");
+        db_ = std::make_unique<Db>(path);
+        db_->exec(("PRAGMA page_size=" + QByteArray::number(schema.pageSize) + "; PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;"
+                   "PRAGMA locking_mode=EXCLUSIVE; PRAGMA cache_size=-16384; BEGIN;").constData());
+        for (const auto& t : schema.tables) create(t.sql, "CREATE TABLE ");
+    }
+    void beginTable(const Table& t) {
+        QByteArray marks("?");
+        for (int i = 1; i < t.columns; ++i) marks += ",?";
+        insert_ = std::make_unique<Statement>(*db_, ("INSERT INTO " + quoted(t.name) + " VALUES(" + marks + ")").constData());
+    }
+    sqlite3_stmt* row() { return insert_->value; }
+    void insert() { insert_->insert(); }
+    void finish() {
+        insert_.reset();
+        for (const auto& sql : schema_.indexes) create(sql, "CREATE INDEX ");
+        db_->exec(("PRAGMA user_version=" + QByteArray::number(schema_.userVersion) + "; PRAGMA application_id=" +
+                   QByteArray::number(schema_.applicationId) + "; COMMIT;").constData());
+        db_.reset();
+        // 文件头里的写入次数和 SQLite 版本号只作说明用，写成固定值。
+        static constexpr char counter[] = {0, 0, 0, 1}, version[] = {0, 0, 0, 1, 0, 0x2e, 0x76, char(0x89)};
+        QFile file(path_);
+        if (!file.open(QIODevice::ReadWrite) || !file.seek(24) || file.write(counter, 4) != 4 || !file.seek(92) || file.write(version, 8) != 8 || !file.flush())
+            throw std::runtime_error("写入地图文件失败");
+    }
+private:
+    void create(const QByteArray& sql, const char* prefix) {
+        if (!sql.startsWith(prefix)) throw std::runtime_error("差量文件含有不支持的结构");
+        Statement s(*db_, sql.constData());  // 只编译第一条语句
+        s.insert();
+    }
+    QString path_;
+    Schema schema_;
+    std::unique_ptr<Db> db_;
+    std::unique_ptr<Statement> insert_;
+};
+
+struct OldRow { qint64 id; QByteArray hash; };
+QByteArray rowHash(sqlite3_stmt* s, int columns, Encoder& scratch) {
+    scratch.bytes.resize(0);
+    for (int i = 1; i < columns; ++i) scratch.column(s, i);
+    return QCryptographicHash::hash(scratch.bytes, QCryptographicHash::Md5);
+}
+enum Op : char { End = 0, Copy = 1, Put = 2 };
+
+void encodeTable(Db* before, Db& after, const Table& t, Encoder& out) {
+    Encoder scratch;
+    QVector<OldRow> old;
+    QMultiHash<QByteArray, int> byContent;
+    if (before && t.keyed) {
+        Statement s(*before, selectAll(t).constData());
+        while (s.row()) { old.append({s.integer(0), rowHash(s.value, t.columns, scratch)}); byContent.insert(old.last().hash, int(old.size()) - 1); }
+    }
+    int cursor = 0, runStart = 0, runLength = 0;
+    qint64 shift = 0, previousOld = 0, previousId = 0;
+    auto flush = [&] {
+        if (!runLength) return;
+        out.bytes.append(Copy); out.signedNumber(old[runStart].id - previousOld); out.number(quint64(runLength)); out.signedNumber(shift);
+        previousOld = old[runStart + runLength - 1].id; runLength = 0;
+    };
+    Statement s(after, selectAll(t).constData());
+    while (s.row()) {
+        if (t.keyed && !old.isEmpty()) {
+            const qint64 id = s.integer(0);
+            const QByteArray hash = rowHash(s.value, t.columns, scratch);
+            if (runLength && cursor < old.size() && old[cursor].hash == hash && id - old[cursor].id == shift) { ++cursor; ++runLength; previousId = id; continue; }
+            int found = -1;  // 离当前位置最近的后一行；没有就取任意一行
+            for (auto it = byContent.constFind(hash); it != byContent.cend() && it.key() == hash; ++it)
+                if (found < 0 || (it.value() >= cursor && (found < cursor || it.value() < found))) found = it.value();
+            if (found >= 0) { flush(); runStart = found; runLength = 1; shift = id - old[found].id; cursor = found + 1; previousId = id; continue; }
+        }
+        flush();
+        out.bytes.append(Put);
+        if (t.keyed) { out.signedNumber(s.integer(0) - previousId); previousId = s.integer(0); }
+        for (int i = t.keyed ? 1 : 0; i < t.columns; ++i) out.column(s.value, i);
+    }
+    flush();
+    out.bytes.append(End);
+}
+
+}  // namespace
+
+void writeCanonical(const QString& mapFile, const QString& output) {
+    Db source(mapFile, true);
+    const Schema schema = readSchema(source);
+    Writer writer(output, schema);
+    for (const auto& t : schema.tables) {
+        writer.beginTable(t);
+        Statement s(source, selectAll(t).constData());
+        while (s.row()) {
+            for (int i = 0; i < t.columns; ++i) sqlite3_bind_value(writer.row(), i + 1, sqlite3_column_value(s.value, i));
+            writer.insert();
+        }
+    }
+    writer.finish();
+}
+
+void make(const QString& oldFile, const QString& newFile, const QString& delta) {
+    Db before(oldFile, true), after(newFile, true);
+    const Schema schema = readSchema(after), previous = readSchema(before);
+    Encoder out;
+    out.bytes.append(kMagic, 5);
+    out.number(quint64(schema.pageSize)); out.signedNumber(schema.userVersion); out.signedNumber(schema.applicationId);
+    out.number(quint64(schema.tables.size()));
+    for (const auto& t : schema.tables) { out.data(t.name.toUtf8()); out.data(t.sql); }
+    out.number(quint64(schema.indexes.size()));
+    for (const auto& sql : schema.indexes) out.data(sql);
+    for (const auto& t : schema.tables) {
+        bool same = false;
+        for (const auto& p : previous.tables) same = same || (p.name == t.name && p.sql == t.sql);
+        encodeTable(same ? &before : nullptr, after, t, out);
+    }
+    QByteArray packed(qsizetype(ZSTD_compressBound(size_t(out.bytes.size()))), Qt::Uninitialized);
+    const size_t size = ZSTD_compress(packed.data(), size_t(packed.size()), out.bytes.constData(), size_t(out.bytes.size()), 19);
+    if (ZSTD_isError(size)) throw std::runtime_error(ZSTD_getErrorName(size));
+    QFile file(delta);
+    if (!file.open(QIODevice::WriteOnly) || file.write(packed.constData(), qint64(size)) != qint64(size) || !file.flush()) throw std::runtime_error("写入差量失败");
+}
+
+void apply(const QString& oldFile, const QString& delta, const QString& output, const Cancelled& cancelled) {
+    QFile file(delta);
+    if (!file.open(QIODevice::ReadOnly)) throw std::runtime_error("无法读取差量文件");
+    const QByteArray packed = file.readAll();
+    const auto size = ZSTD_getFrameContentSize(packed.constData(), size_t(packed.size()));
+    if (size == ZSTD_CONTENTSIZE_UNKNOWN || size == ZSTD_CONTENTSIZE_ERROR || size > kMaxExpanded) throw std::runtime_error("差量文件无效");
+    QByteArray raw(qsizetype(size), Qt::Uninitialized);
+    if (ZSTD_decompress(raw.data(), size_t(raw.size()), packed.constData(), size_t(packed.size())) != size) throw std::runtime_error("差量文件已损坏");
+    Decoder in(raw);
+    if (std::memcmp(in.take(5), kMagic, 5) != 0) throw std::runtime_error("差量文件无效");
+    Db before(oldFile, true);
+    Schema schema;
+    schema.pageSize = qint64(in.number()); schema.userVersion = in.signedNumber(); schema.applicationId = in.signedNumber();
+    QVector<QPair<QString, QByteArray>> tables;
+    for (quint64 n = in.number(); n > 0; --n) { const QString name = QString::fromUtf8(in.data()); const QByteArray sql = in.data(); tables.append({name, QByteArray(sql.constData(), sql.size())}); }
+    for (quint64 n = in.number(); n > 0; --n) { const QByteArray sql = in.data(); schema.indexes.append(QByteArray(sql.constData(), sql.size())); }
+    {
+        Db shape(QStringLiteral(":memory:"));  // 由建表语句得到列数和主键
+        for (const auto& [name, sql] : std::as_const(tables)) {
+            if (!sql.startsWith("CREATE TABLE ")) throw std::runtime_error("差量文件含有不支持的结构");
+            { Statement create(shape, sql.constData()); create.insert(); }
+            schema.tables.append(describe(shape, name, sql));
+        }
+    }
+    Writer writer(output, schema);
+    quint64 rows = 0;
+    auto tick = [&] { if ((++rows & 4095) == 0 && cancelled && cancelled()) throw std::runtime_error("已取消"); };
+    for (const auto& t : std::as_const(schema.tables)) {
+        writer.beginTable(t);
+        std::unique_ptr<Statement> source;
+        qint64 previousOld = 0, previousId = 0;
+        for (;;) {
+            const char op = *in.take(1);
+            if (op == End) break;
+            if (op == Put) {
+                if (t.keyed) { previousId += in.signedNumber(); sqlite3_bind_int64(writer.row(), 1, previousId); }
+                for (int i = t.keyed ? 1 : 0; i < t.columns; ++i) in.bind(writer.row(), i + 1);
+                writer.insert(); tick();
+            } else if (op == Copy && t.keyed) {
+                const qint64 start = previousOld + in.signedNumber();
+                const quint64 count = in.number();
+                const qint64 shift = in.signedNumber();
+                if (!source) source = std::make_unique<Statement>(before, selectAll(t, true).constData());
+                sqlite3_reset(source->value);
+                source->integer(1, start);
+                for (quint64 i = 0; i < count; ++i) {
+                    if (!source->row()) throw std::runtime_error("旧地图与差量不匹配");
+                    previousOld = source->integer(0);
+                    previousId = previousOld + shift;
+                    sqlite3_bind_int64(writer.row(), 1, previousId);
+                    for (int c = 1; c < t.columns; ++c) sqlite3_bind_value(writer.row(), c + 1, sqlite3_column_value(source->value, c));
+                    writer.insert(); tick();
+                }
+            } else throw std::runtime_error("差量文件已损坏");
+        }
+    }
+    if (!in.atEnd()) throw std::runtime_error("差量文件已损坏");
+    writer.finish();
+}
+
+}  // namespace p1::trial::row

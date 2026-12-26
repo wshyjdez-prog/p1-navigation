@@ -43,7 +43,7 @@ std::optional<VoiceSpeech> speechFromJson(const QJsonValue& value) {
 }  // namespace
 
 QByteArray voiceQueryBody(const VoiceQuery& q) {
-    return compact({{"text", q.text}, {"datasetId", q.datasetId}, {"sessionId", q.sessionId.isEmpty() ? QJsonValue() : q.sessionId},
+    return compact({{"text", q.text}, {"alternatives", QJsonArray::fromStringList(q.alternatives)}, {"datasetId", q.datasetId}, {"sessionId", q.sessionId.isEmpty() ? QJsonValue() : q.sessionId},
                     {"mode", modeName(q.driving)}, {"position", optionalPoint(q.position)}, {"start", optionalPoint(q.start)},
                     {"destination", optionalPoint(q.destination)}, {"viewCenter", optionalPoint(q.viewCenter)}});
 }
@@ -57,6 +57,14 @@ bool parseVoiceQuery(const QByteArray& body, VoiceQuery* q, QString* problem) {
     if (q->text.trimmed().isEmpty() || q->text.size() > kMaxVoiceTextLength) {
         if (problem) *problem = QStringLiteral("text 必须是 1 到 %1 个字符").arg(kMaxVoiceTextLength);
         return false;
+    }
+    if (const auto more = o.value(QLatin1String("alternatives")); !absent(more)) {
+        if (!more.isArray() || more.toArray().size() > kMaxVoiceAlternatives) return wrong(problem, "alternatives");
+        for (const auto& value : more.toArray()) {
+            const QString text = value.toString();
+            if (text.trimmed().isEmpty() || text.size() > kMaxVoiceTextLength) return wrong(problem, "alternatives");
+            q->alternatives.append(text);
+        }
     }
     q->datasetId = o.value(QLatin1String("datasetId")).toString();
     if (q->datasetId.isEmpty()) return wrong(problem, "datasetId");

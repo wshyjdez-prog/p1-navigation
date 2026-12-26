@@ -13,7 +13,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.vosk.Recognizer
 import p1.nav.core.VoiceRules
 
 /** 只有在手机上才能确认的部分。运行：gradle :app:connectedDebugAndroidTest */
@@ -49,17 +48,19 @@ class OnPhoneTest {
         val files = runCatching { own.open("wavs/list.txt").use { it.readBytes().decodeToString() }.lines() }.getOrDefault(emptyList())
         assumeTrue("没有提供录音文件", files.isNotEmpty())
         val model = VoskInput.loadModel(context)
+        val ears = VoskEars(model).apply { setVocabulary(rules.phrases, listOf("黄鹤楼", "武汉大学")) }
         val wrong = mutableListOf<String>()
         for (file in files) {
             val (number, wanted) = file.split(' ', limit = 2)
             val pcm = own.open("wavs/$number.wav").use { it.readBytes() }.drop(44).toByteArray()
-            val heard = Recognizer(model, VoskInput.RATE.toFloat()).use {
-                it.acceptWaveForm(pcm, pcm.size)
-                VoskInput.textOf(it.finalResult, "text")
-            }
+            val sound = ShortArray(pcm.size / 2) { ((pcm[it * 2 + 1].toInt() shl 8) or (pcm[it * 2].toInt() and 0xff)).toShort() }
+            ears.begin()
+            ears.hear(sound, sound.size)
+            val heard = rules.choose(ears.finish()).heard
             val same = rules.answer(wanted)?.let { it == rules.answer(heard) } ?: (rules.parse(heard).run { intent to argument } == rules.parse(wanted).run { intent to argument })
             if (!same) wrong += "$wanted → $heard"
         }
+        ears.close()
         model.close()
         // 结果写入测试输出，便于记录。
         InstrumentationRegistry.getInstrumentation().sendStatus(0, android.os.Bundle().apply { putString("p1", "识别 ${files.size} 句，指令不同 ${wrong.size} 句：$wrong") })

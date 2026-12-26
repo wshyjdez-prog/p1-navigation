@@ -1,0 +1,106 @@
+#include "PinyinPlaces.h"
+#include "data/import/PoiSearch.h"
+#include "data/import/Sqlite.h"
+
+#include <cpp-pinyin2/core/Engine.h>
+#include <cpp-pinyin2/ext/Registry.h>
+#include <rapidfuzz/fuzz.hpp>
+
+#include <filesystem>
+
+namespace p1::voice::trial {
+namespace v2 = cpp_pinyin::v2;
+
+struct Pinyin::Impl {
+    v2::Registry registry;
+    std::optional<v2::Engine> engine;
+};
+Pinyin::Pinyin(const QString& root) : impl_(std::make_unique<Impl>()) {
+    auto opened = v2::Engine::open(impl_->registry, std::filesystem::path(root.toStdString()), "mandarin");
+    if (!opened) throw std::runtime_error("拼音词典：" + opened.error().detail);
+    impl_->engine.emplace(std::move(opened).value());
+}
+Pinyin::~Pinyin() = default;
+
+std::string Pinyin::key(const QString& text, bool merged) const {
+    v2::EngineConfig config;
+    config.style = v2::MandarinStyle::NORMAL;
+    config.onError = v2::ErrorHandling::Drop;
+    config.includeCandidates = false;
+    const auto result = impl_->engine->query(text.toStdString(), config);
+    std::string out;
+    if (!result) return out;
+    for (const auto& s : result.value()) {
+        std::string p = s.rendered;
+        if (merged && p.size() > 1) {
+            if (p[1] == 'h' && (p[0] == 'z' || p[0] == 'c' || p[0] == 's')) p.erase(1, 1);
+            if (p[0] == 'n') p[0] = 'l';
+            if (p.size() > 2 && p.back() == 'g') { const char v = p[p.size() - 3]; if (v == 'a' || v == 'e' || v == 'i') p.pop_back(); }
+        }
+        out += p;
+    }
+    return out;
+}
+
+QString Pinyin::simplified(const QString& text) const {
+    QString out;  // 库函数每次只转换第一个字
+    for (const char32_t c : text.toUcs4()) {
+        const QString one = QString::fromUcs4(&c, 1);
+        const auto r = impl_->engine->toSimplified(one.toStdString());
+        out += r ? QString::fromStdString(r.value()) : one;
+    }
+    return out;
+}
+
+PinyinPlaces::PinyinPlaces(const Pinyin& pinyin, const QString& cachePath) : pinyin_(pinyin) {
+    data::detail::Db db(cachePath, true);
+    data::detail::Statement s(db, "SELECT name,lat,lon FROM pois WHERE name<>''");
+    while (s.row()) {
+        const QString name = s.text(0);
+        auto it = byName_.find(name);
+        if (it == byName_.end()) {
+            it = byName_.insert(name, int(names_.size()));
+            names_.push_back({name, pinyin.key(name, false), pinyin.key(name, true), {}});
+        }
+        names_[size_t(*it)].at.push_back({s.real(2), s.real(1)});
+    }
+}
+
+std::optional<SoundMatch> PinyinPlaces::exact(const QString& spoken, QPointF origin, double maxKm) const {
+    const auto it = byName_.find(spoken);
+    std::optional<SoundMatch> best;
+    if (it != byName_.end()) for (const auto& at : names_[size_t(*it)].at)
+        if (const double d = data::poiDistanceMeters(origin.y(), origin.x(), at.y(), at.x()); d <= maxKm * 1000 && (!best || d < best->distanceM)) best = SoundMatch{spoken, at, 1, d};
+    return best;
+}
+
+std::optional<SoundMatch> PinyinPlaces::find(const QString& spoken, QPointF origin, double cutoff, double maxKm) const {
+    const auto raw = pinyin_.key(spoken, false), merged = pinyin_.key(spoken, true);
+    if (raw.empty()) return std::nullopt;
+    const rapidfuzz::fuzz::CachedRatio<char> byRaw(raw), byMerged(merged);
+    std::optional<SoundMatch> best;
+    for (const auto& n : names_) {
+        if (n.raw.empty()) continue;
+        const double loose = byMerged.similarity(n.merged, cutoff * 100);
+        if (loose <= 0) continue;
+        const double similarity = (loose + byRaw.similarity(n.raw)) / 200;
+        if (similarity < cutoff || (best && similarity < best->similarity)) continue;
+        for (const auto& at : n.at) {
+            const double d = data::poiDistanceMeters(origin.y(), origin.x(), at.y(), at.x());
+            if (d <= maxKm * 1000 && (!best || similarity > best->similarity || d < best->distanceM)) best = SoundMatch{n.text, at, similarity, d};
+        }
+    }
+    return best;
+}
+
+std::optional<QString> closestPhrase(const Pinyin& pinyin, const QString& spoken, const QStringList& phrases, double cutoff) {
+    const auto merged = pinyin.key(spoken, true);
+    if (merged.empty()) return std::nullopt;
+    const rapidfuzz::fuzz::CachedRatio<char> match(merged);
+    std::optional<QString> best;
+    double top = cutoff * 100;
+    for (const auto& p : phrases)
+        if (const double s = match.similarity(pinyin.key(p, true)); s >= top) { top = s; best = p; }
+    return best;
+}
+}  // namespace p1::voice::trial

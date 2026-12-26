@@ -107,6 +107,8 @@ class Navigator(
     private var connecting: Job? = null
     private var planning: Job? = null
     private var understanding: Job? = null
+    private var phrasesGiven = false
+    private var vocabulary: Pair<String, GeoPoint>? = null // 词表里的地名来自哪张地图、哪个位置附近
     private var questionTimer: Job? = null
     private var simulation: Job? = null
     private var locateTimer: Job? = null
@@ -652,7 +654,29 @@ class Navigator(
                 understanding?.cancel()
                 speaker.stop() // 不要把自己的播报听进去
                 _state.update { it.copy(voice = Voice.Preparing) }
+                refreshVocabulary()
                 speech.start(speechListener)
+            }
+        }
+    }
+
+    /** 识别的词表：固定短句和附近的地名。地图或位置变了才重新取；取不到也能识别，下次再取。 */
+    private fun refreshVocabulary() {
+        if (!phrasesGiven) { // 旧版服务端没有地名接口，也要能用固定短句
+            phrasesGiven = true
+            speech.setVocabulary(rules.phrases, emptyList())
+        }
+        val client = api ?: return
+        val dataset = now.dataset ?: return
+        val origin = position() ?: now.start?.at ?: viewCenter ?: return
+        val map = "${dataset.id}/${dataset.tiles.revision}"
+        if (vocabulary?.let { (known, at) -> known == map && distanceMeters(at, origin) < NAMES_MOVED_M } == true) return
+        vocabulary = map to origin
+        scope.launch {
+            try {
+                speech.setVocabulary(rules.phrases, client.placeNames(dataset.id, origin))
+            } catch (e: ApiException) {
+                vocabulary = null
             }
         }
     }
@@ -674,9 +698,9 @@ class Navigator(
     private val speechListener = object : SpeechInput.Listener {
         override fun onReady() = _state.update { it.copy(voice = Voice.Listening()) }
         override fun onPartial(text: String) = _state.update { if (it.voice is Voice.Listening) it.copy(voice = Voice.Listening(text)) else it }
-        override fun onHeard(text: String) {
+        override fun onHeard(candidates: List<String>) {
             doneListening()
-            if (text.isBlank()) notify("没有听到声音，请再试一次") else heard(text)
+            if (candidates.all { it.isBlank() }) notify("没有听到声音，请再试一次") else heard(candidates)
         }
 
         override fun onFailed(reason: String) {
@@ -685,16 +709,21 @@ class Navigator(
         }
     }
 
-    /** 处理识别出的一句话。固定指令在本机执行，断网也可用；其余把文字发给服务器理解。 */
-    fun heard(text: String) {
-        val said = text.trim()
-        if (question != null) rules.answer(said)?.let { return answer(it) }
-        val command = rules.parse(said)
+    /** 处理识别出的一句话的各个候选。固定指令在本机执行，断网也可用；其余把文字发给服务器理解。 */
+    fun heard(candidates: List<String>) {
+        if (question != null) { // 同意只看最可信的候选，拒绝看全部
+            if (rules.answer(candidates.first()) == true) return answer(true)
+            if (candidates.any { rules.answer(it) == false }) return answer(false)
+        }
+        val command = rules.choose(candidates.map { it.trim() })
+        val said = command.heard
         if (command.intent == null && question != null) return notify("没有听懂“$said”，请说“确认”或“取消”", true)
         closeQuestion() // 说了别的指令：之前的问题作废
         heard = said
         understanding?.cancel()
-        if (rules.runsOnClient(command.intent)) runOnClient(command.intent!!, command.argument) else understand(command)
+        // 最可信的候选没有听懂时，先请服务器按读音判断；联系不上再照后面的候选做。
+        val clear = command.heard == command.candidates.first() || api == null || now.dataset == null
+        if (clear && rules.runsOnClient(command.intent)) runOnClient(command.intent!!, command.argument) else understand(command)
     }
 
     private fun runOnClient(intent: String, argument: String) {
@@ -752,8 +781,26 @@ class Navigator(
     private fun understand(command: VoiceCommand) {
         val basis = basis()
         val driving = now.drive != null
-        if (mayNameFavorite(command)) settings.favorites.named(command.argument)?.let {
+        fun saved(name: String) = if (meansHere(name)) null else settings.favorites.named(name)
+        if (mayNameFavorite(command)) saved(command.argument)?.let {
             return receive(favoriteReply(command, it, driving, now.start?.at, now.destination?.at, position()), basis)
+        }
+        var here = position()
+        var hereMeans: String? = null
+        var said = command.candidates.filterNot { text -> text != command.heard && rules.parse(text).let { mayNameFavorite(it) && saved(it.argument) != null } }
+        if (command.intent == "routeBetween") {
+            // 两端都知道时直接回答；只知道一端时把它当作“这里”，只请服务器查另一端。收藏名不发送。
+            val from = saved(command.argument)
+            val to = saved(command.destination)
+            fun Favorite.candidate() = VoiceCandidate(name, "收藏", at.latitude, at.longitude)
+            val start = from?.candidate() ?: here?.takeIf { meansHere(command.argument) }?.let { VoiceCandidate("我的位置", "当前位置", it.latitude, it.longitude) }
+            if (start != null && to != null) return receive(betweenReply(start, to.candidate(), driving, now.destination?.at), basis)
+            if (to != null && meansHere(command.argument)) return refuse("还没有你的位置，可以说“定位我的位置”")
+            said = listOf(if (from != null) "从这里到${command.destination}" else if (to != null) "从${command.argument}到这里" else command.heard)
+            (from ?: to)?.let {
+                here = it.at
+                hereMeans = it.name
+            }
         }
         val client = api
         val dataset = now.dataset
@@ -762,16 +809,16 @@ class Navigator(
         understanding = scope.launch {
             val query = VoiceQuery(
                 // 文字指令只区分行车与一般。
-                command.heard.take(MAX_TEXT), dataset.id, session?.id, if (mode() == RouteModes.GENERAL) RouteModes.GENERAL else RouteModes.SHORTEST, position(),
-                now.start?.at, now.destination?.at, viewCenter,
+                said.first().take(MAX_TEXT), dataset.id, session?.id, if (mode() == RouteModes.GENERAL) RouteModes.GENERAL else RouteModes.SHORTEST, here,
+                now.start?.at, now.destination?.at, viewCenter, said.drop(1).filter { it.isNotBlank() && it.length <= MAX_TEXT }.take(MAX_ALTERNATIVES),
             )
             try {
                 val answer = client.understand(query)
                 _state.update { it.copy(voice = Voice.Idle) }
-                receive(answer, basis)
+                receive(hereMeans?.let { answer.renameHere(it) } ?: answer, basis)
             } catch (e: ApiException) {
                 _state.update { it.copy(voice = Voice.Idle) }
-                refuse("无法处理这条指令：${e.message}")
+                if (rules.runsOnClient(command.intent)) runOnClient(command.intent!!, command.argument) else refuse("无法处理这条指令：${e.message}")
             } catch (e: CancellationException) {
                 _state.update { if (it.voice is Voice.Thinking) it.copy(voice = Voice.Idle) else it }
                 throw e
@@ -862,5 +909,7 @@ class Navigator(
         const val LOCATE_MS = 30_000L
         const val QUESTION_MS = 30_000L
         const val MAX_TEXT = 200
+        const val MAX_ALTERNATIVES = 10
+        const val NAMES_MOVED_M = 3000.0 // 离开这么远才换一批地名
     }
 }

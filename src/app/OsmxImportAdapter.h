@@ -1,9 +1,13 @@
 #pragma once
 
 #include "app/ImportParser.h"
+#include "data/osmx/OsmxParser.h"
 #include "data/osmx/OsmxStore.h"
 
 namespace p1::app {
+
+// Fills hash, time, bounds, warnings and counts of a successfully parsed dataset.
+void describeDataset(const data::OsmxParseResult& parsed, ImportResult* result);
 
 // ImportParser adapter for the unified OSMX road-network format. It parses on
 // the worker thread, writes the local cache (data.osmx + manifest.json) and
@@ -12,8 +16,6 @@ namespace p1::app {
 class OsmxImportAdapter final : public ImportParser {
 public:
     explicit OsmxImportAdapter(QString cacheDirectory = {}, data::OsmxStore* store = nullptr);
-
-    static QString inputFormat(const QString& path);
 
     QString name() const override { return QStringLiteral("OSMX 统一路网"); }
     QStringList extensions() const override { return {QStringLiteral("osmx")}; }

@@ -46,10 +46,8 @@ public:
     enum class Tone { Panel, Chrome };
     IconButton(const QString& icon, const QString& name, Tone tone, QWidget* parent = nullptr);
     void setIconName(const QString& icon) { iconName_ = icon; update(); }
-    QString iconName() const { return iconName_; }
     void setAccented(bool on) { accented_ = on; update(); }  // 用强调色绘制
     void setFilled(bool on) { filled_ = on; update(); }      // 品牌色实底（聆听中、已选中）
-    void setInk(const QColor& ink) { ink_ = ink; update(); }  // 覆盖默认颜色
     void setIconPixels(int size) { pixels_ = size; updateGeometry(); update(); }
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override { return sizeHint(); }
@@ -60,7 +58,6 @@ protected:
 private:
     QString iconName_;
     Tone tone_;
-    QColor ink_;
     int pixels_ = 22;
     bool accented_ = false, filled_ = false;
 };

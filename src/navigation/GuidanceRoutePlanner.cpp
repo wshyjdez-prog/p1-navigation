@@ -3,7 +3,6 @@
 
 #include "navigation/SphericalGeometry.h"
 
-#include <cmath>
 
 namespace p1::navigation {
 

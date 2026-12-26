@@ -96,7 +96,11 @@ void OnlineMaps::refresh() {
         }
     }
     for (auto it = maps_.cbegin(); it != maps_.cend(); ++it)
-        if (next.value(it.key()) != it.value()) { it.value()->obsolete_ = true; *it.value()->closed_ = true; }
+        if (next.value(it.key()) != it.value()) {
+            it.value()->obsolete_ = true;
+            *it.value()->closed_ = true;
+            retired_.push_back(it.value());
+        }
     maps_ = next;
     wake_.notify_all();
 }
@@ -119,11 +123,16 @@ std::shared_ptr<OnlineMap> OnlineMaps::find(const QString& id) {
 void OnlineMaps::work() {
     for (;;) {
         std::shared_ptr<OnlineMap> map;
+        std::vector<std::shared_ptr<OnlineMap>> retired;
         bool buildings = false;
         {
             std::unique_lock<std::mutex> lock(mutex_);
-            wake_.wait(lock, [this] { return stopping_ || !queue_.empty() || !buildingQueue_.empty(); });
+            wake_.wait(lock, [this] { return stopping_ || !queue_.empty() || !buildingQueue_.empty() || !retired_.empty(); });
             if (stopping_) return;
+            if (queue_.empty() && buildingQueue_.empty()) {
+                retired.swap(retired_);
+                continue;  // 在锁外释放
+            }
             buildings = queue_.empty();
             auto& queue = buildings ? buildingQueue_ : queue_;
             map = queue.front();

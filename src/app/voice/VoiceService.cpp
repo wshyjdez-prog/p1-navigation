@@ -46,6 +46,7 @@ bool VoiceService::start(const VoiceOptions& o) {
         return false;
     }
     context_ = ctx;
+    if (!phrases_.isEmpty()) p1_voice_set_vocabulary(adapter_, phrases_.constData(), places_.constData());
     return true;
 }
 
@@ -83,6 +84,12 @@ void VoiceService::stopListening() {
     if (adapter_) p1_voice_stop_listening(adapter_);
 }
 
+void VoiceService::setVocabulary(const QStringList& phrases, const QStringList& places) {
+    phrases_ = phrases.join(QLatin1Char('\n')).toUtf8();
+    places_ = places.join(QLatin1Char('\n')).toUtf8();
+    if (adapter_) p1_voice_set_vocabulary(adapter_, phrases_.constData(), places_.constData());
+}
+
 void VoiceService::cancel(std::uint64_t id) {
     if (adapter_) p1_voice_cancel(adapter_, id);
 }
@@ -105,15 +112,16 @@ void VoiceService::onEvent(const P1VoiceEvent* e, void* user) {
     const int code = e->error_code;
     const QString text = QString::fromUtf8(e->text ? e->text : "");
     const float confidence = e->confidence;
+    const QStringList candidates = QString::fromUtf8(e->candidates).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
     const std::uint64_t gen = ctx->generation;
     VoiceService* self = ctx->service;  // stop() 在销毁前完成，回调期间 self 一定有效
     // 以 self 为上下文对象：若投递前 self 已销毁，Qt 丢弃该调用；generation 丢弃旧实例的残留事件。
-    QMetaObject::invokeMethod(self, [self, gen, type, id, code, text, confidence] {
-        if (self->generation_ == gen) self->deliver(type, id, code, text, confidence);
+    QMetaObject::invokeMethod(self, [self, gen, type, id, code, text, confidence, candidates] {
+        if (self->generation_ == gen) self->deliver(type, id, code, text, confidence, candidates);
     }, Qt::QueuedConnection);
 }
 
-void VoiceService::deliver(int type, std::uint64_t id, int code, const QString& text, float confidence) {
+void VoiceService::deliver(int type, std::uint64_t id, int code, const QString& text, float confidence, const QStringList& candidates) {
     const auto endListen = [&] {
         if (id != 0 && id == listenId_) { listenId_ = 0; emit listeningChanged(false); }
     };
@@ -132,7 +140,7 @@ void VoiceService::deliver(int type, std::uint64_t id, int code, const QString& 
     case P1_VOICE_EVENT_SPEAK_CANCELLED: emit speakCancelled(id); break;
     case P1_VOICE_EVENT_LISTEN_STARTED: emit listenStarted(id); break;
     case P1_VOICE_EVENT_LISTEN_PARTIAL: emit listenPartial(id, text); break;
-    case P1_VOICE_EVENT_LISTEN_RESULT: endListen(); emit listenResult(id, text, confidence); break;
+    case P1_VOICE_EVENT_LISTEN_RESULT: endListen(); emit listenResult(id, text, confidence, candidates); break;
     case P1_VOICE_EVENT_LISTEN_CANCELLED: endListen(); emit listenCancelled(id); break;
     case P1_VOICE_EVENT_ERROR: endListen(); emit errorOccurred(id, code, text.isEmpty() ? errorText(code) : text); break;
     default: break;

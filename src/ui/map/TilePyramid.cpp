@@ -10,9 +10,7 @@
 #include <QStandardPaths>
 #include <QTimer>
 #include <QLineF>
-#include <QElapsedTimer>
 #include <QSet>
-#include <QThread>
 #include <QThreadPool>
 #include <cmath>
 #include <algorithm>
@@ -28,7 +26,6 @@ constexpr double world=kTileWorldMetres;
 constexpr int pixels=kTilePixels, minimumZoom=kMinTileZoom,maximumZoom=kMaxTileZoom;
 constexpr int kOverscanPixels=TilePyramid::kOverscan;constexpr qint64 kProgressiveMs=100;
 void check(const std::shared_ptr<std::atomic_bool>& c){if(c->load())throw std::runtime_error("已取消");}
-QPoint tileAt(QPointF p,int z){double n=std::ldexp(1.,z);return {std::clamp(int(std::floor((p.x()/world+.5)*n)),0,int(n)-1),std::clamp(int(std::floor((.5-p.y()/world)*n)),0,int(n)-1)};}
 }
 QPointF mapProject(QPointF g){const double lat=std::clamp(g.y(),-85.05112878,85.05112878);return {g.x()/360.*world,std::log(std::tan(std::acos(-1.)/4+lat*std::acos(-1.)/360))*world/(2*std::acos(-1.))};}
 QPointF mapUnproject(QPointF p){return {p.x()/world*360,(2*std::atan(std::exp(p.y()/world*2*std::acos(-1.)))-std::acos(-1.)/2)*180/std::acos(-1.)};}
@@ -59,13 +56,12 @@ public:
         const QRectF view=requested.adjusted(-kOverscanPixels*sx,-kOverscanPixels*sy,kOverscanPixels*sx,kOverscanPixels*sy);
         const QSize size=requestedSize+QSize(2*kOverscanPixels,2*kOverscanPixels);
         a=tileAt({view.left(),view.bottom()},z);c=tileAt({view.right(),view.top()},z);
-        QVector<QPoint> missing;
+        QVector<QPoint> missing;const int roads=tiles->roadCount(requested); // the same for every update of this frame
         auto compose=[&](bool complete=false){
             QImage out=reprojectMapFrame(keeps()?lastFrame:QImage(),lastView,view,size,mapColors(dark).land);
             const QRectF retained=keeps()&&!lastFrame.isNull()?mapFrameTargetRect(lastView,view,size):QRectF();
-            QPainter p(&out);p.setRenderHint(QPainter::SmoothPixmapTransform);PyramidStats stats;stats.zoom=z;stats.complete=complete;missing.clear();
+            QPainter p(&out);p.setRenderHint(QPainter::SmoothPixmapTransform);PyramidStats stats;stats.zoom=z;stats.roads=roads;stats.complete=complete;missing.clear();
             const QRectF visible((requested.left()-view.left())/view.width()*size.width(),(view.bottom()-requested.bottom())/view.height()*size.height(),requestedSize.width(),requestedSize.height());
-            stats.roads=tiles->roadCount(requested);
             for(int y=a.y();y<=c.y();++y)for(int x=a.x();x<=c.x();++x){check(token);auto image=tiles->cached({z,x,y,dark,names});const bool hit=!image.isNull();bool parentImage=false;QRectF source;
                 if(!hit)missing.append({x,y});
                 if(image.isNull())for(int parent=z-1;parent>=minimumZoom;--parent){int factor=1<<(z-parent);image=tiles->cached({parent,x/factor,y/factor,dark,names});if(!image.isNull()){source=QRectF((x%factor)*double(image.width())/factor,(y%factor)*double(image.width())/factor,double(image.width())/factor,double(image.width())/factor);parentImage=true;++stats.parents;break;}}
@@ -88,7 +84,7 @@ public:
         // Centre-first: the visible middle fills before the margins.
         const QPointF centre=requested.center();
         auto byDistance=[&](QVector<QPoint>& tiles,int level){std::sort(tiles.begin(),tiles.end(),[&](QPoint l,QPoint r){return QLineF(tileRect(level,l.x(),l.y()).center(),centre).length()<QLineF(tileRect(level,r.x(),r.y()).center(),centre).length();});};
-                auto generateAll=[&](QVector<QPoint> wanted,int level){byDistance(wanted,level);
+        auto generateAll=[&](QVector<QPoint> wanted,int level){byDistance(wanted,level);
             // Workers take the tiles in order; this thread keeps publishing what is ready.
             std::exception_ptr failure;std::mutex failureLock;std::atomic_bool stop{false};
             for(auto t:wanted)tilePool.start([&,t]{

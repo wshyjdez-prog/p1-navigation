@@ -25,7 +25,7 @@ struct HttpServerOptions {
     std::uint16_t port = 8090;          // 0 = 由系统分配（测试用）
     int networkThreads = 2;
     std::vector<HttpLane> lanes = {HttpLane{}};
-    int maxConnections = 64;
+    int maxConnections = 256;           // 每个客户端会保持 7 到 15 个连接
     std::uint32_t maxHeaderBytes = 8 * 1024;
     std::uint64_t maxBodyBytes = 64 * 1024;
     int idleTimeoutMs = 30000;          // 连接在这段时间内没有任何进展就关闭
@@ -101,7 +101,6 @@ public:
     // 关闭监听和所有连接，等待工作线程结束；可重复调用。
     void stop();
     std::uint16_t port() const;
-    int connections() const;
     struct Impl;  // 仅供 HttpServer.cpp 使用
 private:
     std::unique_ptr<Impl> impl_;

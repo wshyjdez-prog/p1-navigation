@@ -100,12 +100,27 @@ QVector<data::PoiHit> RemoteMap::searchPlaces(const QString& text, QPointF origi
     return hits;
 }
 
-protocol::VoiceReply RemoteMap::understand(const QString& text, const app::VoiceSituation& s, const Cancel& cancelled) const {
+QStringList RemoteMap::placeNames(QPointF origin, int limit, const Cancel& cancelled) const {
+    ApiClient::Call call;
+    call.path = QStringLiteral("/datasets/%1/pois/names").arg(offer_.package.id);
+    call.jsonBody = protocol::placeNamesQueryBody(origin, limit);
+    call.timeoutMs = kSearchTimeoutMs;
+    QStringList names;
+    QString problem;
+    if (!protocol::parsePlaceNames(client_->request(call, cancelled), &names, &problem))
+        throw std::runtime_error(("服务器返回的地名无法识别：" + problem).toStdString());
+    return names;
+}
+
+protocol::VoiceReply RemoteMap::understand(const QStringList& heard, const app::VoiceSituation& s, const Cancel& cancelled) const {
     if (s.navigating && s.navigationHandle.isEmpty()) throw std::runtime_error("导航正在连接服务器，请稍后再说");
     ApiClient::Call call;
     call.path = QStringLiteral("/voice/commands");
-    call.jsonBody = protocol::voiceQueryBody({text.left(protocol::kMaxVoiceTextLength), offer_.package.id, s.navigating ? s.navigationHandle : QString(), s.driving,
-                                              s.position, s.start, s.destination, s.viewCenter});
+    QStringList others;
+    for (int i = 1; i < heard.size() && others.size() < protocol::kMaxVoiceAlternatives; ++i)
+        if (heard[i].size() <= protocol::kMaxVoiceTextLength) others.append(heard[i]);
+    call.jsonBody = protocol::voiceQueryBody({heard.value(0).left(protocol::kMaxVoiceTextLength), offer_.package.id, s.navigating ? s.navigationHandle : QString(), s.driving,
+                                              s.position, s.start, s.destination, s.viewCenter, others});
     call.timeoutMs = kSearchTimeoutMs;
     protocol::VoiceReply reply;
     QString problem;

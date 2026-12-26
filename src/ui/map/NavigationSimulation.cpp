@@ -9,7 +9,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
 #include <utility>
 
 namespace p1::ui {
@@ -190,11 +189,6 @@ std::optional<double> NavigationSimulation::nearestTravelledM(QPointF geo) const
     return hit ? std::optional<double>(hit->travelledM) : std::nullopt;
 }
 
-std::optional<QPointF> NavigationSimulation::pointAtTravelled(double travelledM) const {
-    if (!hasRoute() || !qIsFinite(travelledM)) return std::nullopt;
-    return pointAt(travelledM, nullptr);
-}
-
 std::optional<NavigationSimulation::RouteHit> NavigationSimulation::nearestOnRoute(QPointF geo) const {
     if (!hasRoute() || !projector_ || !progress_ || planarCumulativeM_.size() < 2) {
         return std::nullopt;
@@ -255,8 +249,7 @@ void NavigationSimulation::updateSnapshot() {
     snapshot_->currentPosition = sample;
     snapshot_->status = arrived_
         ? contracts::NavigationStatus::Arrived
-        : (paused_ ? contracts::NavigationStatus::Navigating
-                   : contracts::NavigationStatus::Navigating);
+        : contracts::NavigationStatus::Navigating;
     snapshot_->paused = paused_;
     snapshot_->remainingDistanceM = remainingM();
     snapshot_->remainingDurationSec = baseSpeedMps_ > 0.0

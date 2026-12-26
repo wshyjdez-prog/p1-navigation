@@ -11,7 +11,6 @@
 
 #include <QFileDialog>
 #include <QHBoxLayout>
-#include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QLocale>
@@ -67,7 +66,7 @@ QString updateText(const OfflinePackageInfo& candidate, const PackageUpdatePlan&
     if (!isMap(candidate)) return plan.summary();
     switch (plan.action) {
     case PackageUpdateAction::Install: return QStringLiteral("未下载");
-    case PackageUpdateAction::Update: return QStringLiteral("可更新，本机为 v%1").arg(plan.installedVersion);
+    case PackageUpdateAction::Update: return QStringLiteral("可更新，本机为 v%1，需下载 %2").arg(plan.installedVersion, bytesText(plan.transferBytes()));
     case PackageUpdateAction::Reinstall: return QStringLiteral("版本相同但内容不同，可重新下载");
     case PackageUpdateAction::UpToDate: return QStringLiteral("已是最新");
     case PackageUpdateAction::Downgrade:

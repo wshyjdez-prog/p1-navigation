@@ -21,6 +21,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <thread>
 
@@ -73,7 +74,7 @@ struct PendingEvent {
     std::uint64_t requestId = 0;
     int error = 0;
     float confidence = -1.0f;
-    std::string text;
+    std::string text, candidates;
     std::int64_t unixMs = 0;
     std::int64_t monoUs = 0;
 };
@@ -130,18 +131,20 @@ struct P1VoiceAdapter {
     std::mutex asrMutex;
     std::condition_variable asrCv;
     std::optional<ListenRequest> pendingListen;
+    std::optional<Vocabulary> pendingVocabulary;
     std::uint64_t currentListen = 0;
     std::atomic<bool> listenCancel{false};
     std::atomic<bool> listenStop{false};
     bool asrStop = false;
     std::thread asrThread;
 
-    void post(int type, std::uint64_t id, int error = 0, std::string text = {}, float confidence = -1.0f) {
+    void post(int type, std::uint64_t id, int error = 0, std::string text = {}, float confidence = -1.0f, std::string candidates = {}) {
         PendingEvent e;
         e.type = type;
         e.requestId = id;
         e.error = error;
         e.text = std::move(text);
+        e.candidates = std::move(candidates);
         e.confidence = confidence;
         e.unixMs = unixMs();
         e.monoUs = monotonicUs();
@@ -154,10 +157,10 @@ struct P1VoiceAdapter {
 
     // 请求终态：先在锁内清除“在途”标记再发事件，保证核心层在回调里立即发起
     // 下一次 listen/speak 时不会因旧请求尚未收尾而得到 BUSY。
-    void endListen(int type, std::uint64_t id, int error = 0, std::string text = {}, float confidence = -1.0f) {
+    void endListen(int type, std::uint64_t id, int error = 0, std::string text = {}, float confidence = -1.0f, std::string candidates = {}) {
         std::lock_guard<std::mutex> lock(asrMutex);
         if (currentListen == id) currentListen = 0;
-        post(type, id, error, std::move(text), confidence);
+        post(type, id, error, std::move(text), confidence, std::move(candidates));
     }
     void endSpeak(int type, std::uint64_t id, int error = 0, std::string text = {}) {
         std::lock_guard<std::mutex> lock(ttsMutex);
@@ -184,6 +187,7 @@ struct P1VoiceAdapter {
             ev.error_code = e.error;
             ev.confidence = e.confidence;
             ev.text = e.text.c_str();
+            ev.candidates = e.candidates.c_str();
             ev.timestamp_ms = e.unixMs;
             ev.monotonic_us = e.monoUs;
             if (callback) callback(&ev, userData);
@@ -259,7 +263,14 @@ struct P1VoiceAdapter {
             ListenRequest req;
             {
                 std::unique_lock<std::mutex> lock(asrMutex);
-                asrCv.wait(lock, [&] { return asrStop || pendingListen.has_value(); });
+                asrCv.wait(lock, [&] { return asrStop || pendingListen.has_value() || pendingVocabulary.has_value(); });
+                if (pendingVocabulary && !asrStop) {
+                    const auto vocabulary = std::move(*pendingVocabulary);
+                    pendingVocabulary.reset();
+                    lock.unlock();
+                    if (st.ok()) engine->setVocabulary(vocabulary);  // 失败时照常识别，只是少一个候选
+                    continue;
+                }
                 if (!pendingListen) break;
                 req = *pendingListen;
                 pendingListen.reset();
@@ -299,17 +310,19 @@ struct P1VoiceAdapter {
             if (endpoint) break;  // Vosk（Kaldi）端点检测判定句末
         }
         if (listenCancel.load()) { endListen(P1_VOICE_EVENT_LISTEN_CANCELLED, req.id); return; }
-        std::string text;
+        std::vector<std::string> candidates;
         float confidence = -1.0f;
-        const EngineStatus fin = engine.finish(text, confidence);
+        const EngineStatus fin = engine.finish(candidates, confidence);
         if (!fin.ok()) { endListen(P1_VOICE_EVENT_ERROR, req.id, fin.code, "asr: " + fin.message); return; }
         if (listenCancel.load()) { endListen(P1_VOICE_EVENT_LISTEN_CANCELLED, req.id); return; }
-        if (text.empty()) {
+        if (candidates.empty()) {
             endListen(P1_VOICE_EVENT_ERROR, req.id, timedOut ? P1_VOICE_ERR_TIMEOUT : P1_VOICE_ERR_NO_SPEECH,
                  timedOut ? "识别超时，未听到语音" : "没有识别到语音");
             return;
         }
-        endListen(P1_VOICE_EVENT_LISTEN_RESULT, req.id, 0, text, confidence);
+        std::string all;
+        for (const auto& c : candidates) all += (all.empty() ? "" : "\n") + c;
+        endListen(P1_VOICE_EVENT_LISTEN_RESULT, req.id, 0, candidates.front(), confidence, all);
     }
 
     void cancelSpeak(std::uint64_t id) {
@@ -459,6 +472,24 @@ int32_t p1_voice_listen(P1VoiceAdapter* a, uint32_t timeoutMs, uint64_t* outId) 
     }
     a->asrCv.notify_one();
     if (outId) *outId = id;
+    return P1_VOICE_OK;
+}
+
+int32_t p1_voice_set_vocabulary(P1VoiceAdapter* a, const char* phrases, const char* places) {
+    if (!a || !phrases || !places) return P1_VOICE_ERR_INVALID_ARGUMENT;
+    if (a->closing.load()) return P1_VOICE_ERR_NOT_READY;
+    const auto lines = [](const char* text) {
+        std::vector<std::string> out;
+        std::istringstream in(text);
+        for (std::string line; std::getline(in, line);) if (!line.empty()) out.push_back(line);
+        return out;
+    };
+    Vocabulary v{lines(phrases), lines(places)};
+    {
+        std::lock_guard<std::mutex> lock(a->asrMutex);
+        a->pendingVocabulary = std::move(v);
+    }
+    a->asrCv.notify_one();
     return P1_VOICE_OK;
 }
 

@@ -1,8 +1,10 @@
 // 1 号：语音服务 / 导航桥接测试。
 // 使用真实 LinuxVoiceAdapter（经 C ABI，Piper + Vosk）：TTS 写 WAV、ASR 读由 Piper 合成的 WAV，不需要声卡；
 // 导航核心用只实现公共契约的 FakeController，验证“识别结果 → FFI 回调 → 主线程 → 核心命令”。
+#include "app/voice/VoiceInterpreter.h"
 #include "app/voice/VoiceNavigationBridge.h"
 #include "app/voice/VoiceService.h"
+#include "app/voice/VoiceSound.h"
 #include "contracts/NavigationController.h"
 #include "contracts/VoiceFfi.h"
 
@@ -84,22 +86,44 @@ private slots:
         QTest::addColumn<QString>("heard");
         QTest::addColumn<QString>("intent");
         QTest::addColumn<QString>("argument");
+        QTest::addColumn<QString>("destination");
         QFile file(QStringLiteral(P1_VOICE_RESOURCES "/command-examples.json"));
         QVERIFY(file.open(QIODevice::ReadOnly));
         const auto examples = QJsonDocument::fromJson(file.readAll()).object()["examples"].toArray();
         QVERIFY(examples.size() >= 60);
         for (const auto& value : examples) {
             const auto e = value.toObject();
-            QTest::newRow(qPrintable(e["name"].toString())) << e["text"].toString() << e["intent"].toString() << e["argument"].toString();
+            QTest::newRow(qPrintable(e["name"].toString())) << e["text"].toString() << e["intent"].toString() << e["argument"].toString() << e["destination"].toString();
         }
     }
     void parsesCommands() {
         QFETCH(QString, heard);
         QFETCH(QString, intent);
         QFETCH(QString, argument);
+        QFETCH(QString, destination);
         const VoiceCommand c = parseVoiceCommand(heard);
         QCOMPARE(voiceIntentId(c.kind), intent);
         QCOMPARE(c.argument, argument);
+        QCOMPARE(c.destination, destination);
+    }
+
+    // 识别给出多个候选时选哪一个。
+    void choosesCandidates() {
+        const auto choose = [](std::initializer_list<const char*> heard) { QStringList all; for (const char* h : heard) all.append(QString::fromUtf8(h)); return chooseVoiceCommand(all); };
+        auto c = choose({"展厅导航", "暂停导航"});
+        QCOMPARE(c.kind, VoiceCommandKind::PauseNavigation);
+        QCOMPARE(c.heard, QStringLiteral("暂停导航"));
+        QCOMPARE(c.candidates.size(), 2);
+        QCOMPARE(choose({"放大地图", "停止导航"}).kind, VoiceCommandKind::ZoomIn);       // 可信的在前
+        QCOMPARE(choose({"不要停止导航", "停止导航"}).kind, VoiceCommandKind::None);      // 不看其他候选
+        QCOMPARE(choose({"重点设为黄鹤楼"}).kind, VoiceCommandKind::SetDestination);      // 句式按读音纠正
+        QCOMPARE(choose({"从武汉大学触发"}).argument, QStringLiteral("武汉大学"));
+        QCOMPARE(choose({"经音"}).kind, VoiceCommandKind::VoiceGuidanceOff);              // 整句按读音纠正
+        for (const char* chat : {"今天天气不错", "晚上一起吃火锅", "嗯", "hello", ""}) QVERIFY2(choose({chat}).kind == VoiceCommandKind::None, chat);
+        QCOMPARE(choose({}).kind, VoiceCommandKind::None);
+        QVERIFY(soundsSame(QStringLiteral("重点"), QStringLiteral("终点")) && !soundsSame(QStringLiteral("黄鹤楼"), QStringLiteral("黄鹤路")));
+        QCOMPARE(simplifiedChinese(QStringLiteral("天門市學校3號 A")), QStringLiteral("天门市学校3号 A"));
+        QVERIFY(!soundsSame(QStringLiteral("abc"), QStringLiteral("abc")));  // 没有汉字
     }
 
     // 发给安卓用的规则文件与程序中的规则一致。规则改动后，用 P1_UPDATE_VOICE_RULES=1 重新生成。

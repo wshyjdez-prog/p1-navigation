@@ -38,7 +38,6 @@ public:
 
     // 供 CLI/诊断与测试使用；不属于公共契约。
     SqliteDatabase& database();
-    const SqliteDatabase& database() const;
 
 private:
     p1::contracts::StoragePaths paths_;

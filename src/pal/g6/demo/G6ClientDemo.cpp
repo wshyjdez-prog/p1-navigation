@@ -11,7 +11,6 @@
 
 #include <QCoreApplication>
 #include <QCommandLineParser>
-#include <QElapsedTimer>
 #include <QTextStream>
 #include <QDateTime>
 #include <QTimer>

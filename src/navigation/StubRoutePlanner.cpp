@@ -1,6 +1,7 @@
 #include "StubRoutePlanner.h"
 
 #include <QString>
+#include <QTimer>
 #include <QtGlobal>
 
 #include <algorithm>

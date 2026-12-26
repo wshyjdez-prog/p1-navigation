@@ -192,7 +192,7 @@ MainWindow::MainWindow(Theme& theme, QWidget* parent, const QString& importCache
     const bool guidance=userData_->boolPreference(UserDataService::kScopeNavigation,UserDataService::kVoiceGuidance,true);
     voiceBridge->setGuidanceEnabled(guidance);
     if(navVoice) navVoice->setChecked(guidance);
-    connect(voiceBridge,&VoiceNavigationBridge::commandRecognized,this,[this,navVoice](const VoiceCommand& c){
+    connect(voiceBridge,&VoiceNavigationBridge::commandRecognized,this,[navVoice](const VoiceCommand& c){
         if(c.kind!=VoiceCommandKind::VoiceGuidanceOn&&c.kind!=VoiceCommandKind::VoiceGuidanceOff) return;
         const bool on=c.kind==VoiceCommandKind::VoiceGuidanceOn;
         if(navVoice) navVoice->setChecked(on);  // 按钮的 toggled 更新播报开关并保存偏好
@@ -579,6 +579,7 @@ void MainWindow::toggleMapVoiceControl() {
     auto* map=registry_.contains("map")?registry_.value("map").widget:nullptr;
     if(!voice||!map) return;
     if(voice->listening()) {voice->stopListening();return;}
+    refreshVoiceNames();
     if(!confirmMicrophoneUse(this,voice)) {
         QMetaObject::invokeMethod(map,"showVoiceStatus",Q_ARG(QString,QStringLiteral("未允许使用麦克风，语音控制未开始")));
         return;

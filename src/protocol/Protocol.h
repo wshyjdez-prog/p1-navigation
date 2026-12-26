@@ -21,6 +21,8 @@ inline constexpr int kMinTokenLength = 32;
 // 离线包里地图文件的固定位置；接口每个数据集只提供这一个文件。
 inline constexpr char kDatasetFilePath[] = "data/map.sqlite";
 inline constexpr char kDatasetFormat[] = "osm-sqlite";
+// 差量在 OfflineFileDelta::path 中的写法（客户端），对应 /datasets/{id}/deltas/{旧文件的 SHA-256}。
+QString datasetDeltaPath(const QString& baseSha256);
 
 enum class ErrorCode {
     InvalidRequest,
@@ -54,9 +56,6 @@ enum class ErrorCode {
 const char* toString(ErrorCode code);  // 例如 "DATASET_NOT_FOUND"
 int httpStatus(ErrorCode code);
 bool retryable(ErrorCode code);
-
-// "DATASET_CHANGED" → DatasetChanged；不认识时返回 Internal。
-ErrorCode errorCodeFromString(const QString& name);
 
 // 错误响应正文；message 可直接显示给用户，不得包含内部路径、位置或语音文字。
 QByteArray errorBody(ErrorCode code, const QString& message, const QString& requestId);

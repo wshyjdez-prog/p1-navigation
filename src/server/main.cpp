@@ -5,7 +5,6 @@
 
 #include <QCommandLineParser>
 #include <QGuiApplication>
-#include <QDir>
 #include <QFileInfo>
 #include <QStandardPaths>
 

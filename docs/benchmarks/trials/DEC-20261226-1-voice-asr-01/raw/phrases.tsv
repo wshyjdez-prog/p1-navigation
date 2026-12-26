@@ -1,0 +1,254 @@
+0000	dev	place	navigateTo	堤香快捷酒店	导航到堤香快捷酒店
+0001	dev	place	navigateTo	龟风飞云观景平台	我想去龟风飞云观景平台
+0002	dev	place	setDestination	华润武钢总医院	终点设为华润武钢总医院
+0003	dev	place	findNearby	湖北剧院	湖北剧院在哪
+0004	dev	place	setStart	武商亚贸广场	从武商亚贸广场出发
+0005	dev	place	navigateTo	美食街	导航到美食街
+0006	dev	place	navigateTo	黄龙山公园	我想去黄龙山公园
+0007	dev	place	setDestination	江汉区大夹街小学	终点设为江汉区大夹街小学
+0008	dev	place	findNearby	光谷第四初中	光谷第四初中在哪
+0009	dev	place	setStart	崇仁街派出所	从崇仁街派出所出发
+0010	dev	place	navigateTo	北区生活服务中心	导航到北区生活服务中心
+0011	dev	place	navigateTo	水果保鲜	我想去水果保鲜
+0012	dev	place	setDestination	银泰创意城	终点设为银泰创意城
+0013	dev	place	findNearby	九龙大酒店	九龙大酒店在哪
+0014	dev	place	setStart	铁水包铜雕	从铁水包铜雕出发
+0015	dev	place	navigateTo	王氏饼屋	导航到王氏饼屋
+0016	dev	place	navigateTo	沌口小学	我想去沌口小学
+0017	dev	place	setDestination	湖北经济学院	终点设为湖北经济学院
+0018	dev	place	findNearby	不焦虑咖啡	不焦虑咖啡在哪
+0019	dev	place	setStart	洪山区致远小学	从洪山区致远小学出发
+0020	dev	place	navigateTo	鸦渡社区居委会	导航到鸦渡社区居委会
+0021	dev	place	navigateTo	西西弗書店	我想去西西弗書店
+0022	dev	place	setDestination	千里马考研书店	终点设为千里马考研书店
+0023	dev	place	findNearby	光谷图书馆	光谷图书馆在哪
+0024	dev	place	setStart	蔡甸老年大学	从蔡甸老年大学出发
+0025	dev	place	navigateTo	天兴洲码头	导航到天兴洲码头
+0026	dev	place	navigateTo	军安宾馆	我想去军安宾馆
+0027	dev	place	setDestination	省林业局	终点设为省林业局
+0028	dev	place	findNearby	萨莉亚	萨莉亚在哪
+0029	dev	place	setStart	学三食堂	从学三食堂出发
+0030	dev	place	navigateTo	胡馨园餐厅	导航到胡馨园餐厅
+0031	dev	place	navigateTo	老街烧烤	我想去老街烧烤
+0032	dev	place	setDestination	舌尖大师	终点设为舌尖大师
+0033	dev	place	findNearby	老年活动中心	老年活动中心在哪
+0034	dev	place	setStart	老聂水果店	从老聂水果店出发
+0035	dev	place	navigateTo	同福堂	导航到同福堂
+0036	dev	place	navigateTo	金家墩长途汽车站	我想去金家墩长途汽车站
+0037	dev	place	setDestination	南国雄楚广场	终点设为南国雄楚广场
+0038	dev	place	findNearby	张家淌村村委二会	张家淌村村委二会在哪
+0039	dev	place	setStart	国际教育学院	从国际教育学院出发
+0040	dev	place	navigateTo	先进小学	导航到先进小学
+0041	dev	place	navigateTo	梅园小操场	我想去梅园小操场
+0042	dev	place	setDestination	弘博公寓食堂	终点设为弘博公寓食堂
+0043	dev	place	findNearby	东北快餐	东北快餐在哪
+0044	dev	place	setStart	东区幼儿园	从东区幼儿园出发
+0045	dev	place	navigateTo	七品居	导航到七品居
+0046	dev	place	navigateTo	花山郡小学	我想去花山郡小学
+0047	dev	place	setDestination	徐东双语幼儿园	终点设为徐东双语幼儿园
+0048	dev	place	findNearby	唯佳图文广告	唯佳图文广告在哪
+0049	dev	place	setStart	晓月园	从晓月园出发
+0050	test	place	navigateTo	捷众足球	导航到捷众足球
+0051	test	place	navigateTo	乒羽馆	我想去乒羽馆
+0052	test	place	setDestination	湖北省地震局	终点设为湖北省地震局
+0053	test	place	findNearby	枫园风味食堂	枫园风味食堂在哪
+0054	test	place	setStart	馋嘴花甲	从馋嘴花甲出发
+0055	test	place	navigateTo	金通尹半身像	导航到金通尹半身像
+0056	test	place	navigateTo	常青街派出所	我想去常青街派出所
+0057	test	place	setDestination	重庆小面	终点设为重庆小面
+0058	test	place	findNearby	古碑廊	古碑廊在哪
+0059	test	place	setStart	稻麦相承	从稻麦相承出发
+0060	test	place	navigateTo	益禾堂	导航到益禾堂
+0061	test	place	navigateTo	中百生活剧场	我想去中百生活剧场
+0062	test	place	setDestination	喜布斯	终点设为喜布斯
+0063	test	place	findNearby	百景园餐厅	百景园餐厅在哪
+0064	test	place	setStart	美味故事	从美味故事出发
+0065	test	place	navigateTo	蔡甸监狱	导航到蔡甸监狱
+0066	test	place	navigateTo	梅苑学校小学部	我想去梅苑学校小学部
+0067	test	place	setDestination	新青年创客咖啡	终点设为新青年创客咖啡
+0068	test	place	findNearby	湖北省艺校	湖北省艺校在哪
+0069	test	place	setStart	桂香园食堂	从桂香园食堂出发
+0070	test	place	navigateTo	藏龙号	导航到藏龙号
+0071	test	place	navigateTo	厚岸茶愈创想餐厅	我想去厚岸茶愈创想餐厅
+0072	test	place	setDestination	惠苑酒店	终点设为惠苑酒店
+0073	test	place	findNearby	武昌站西广场	武昌站西广场在哪
+0074	test	place	setStart	阿美泉州面线糊	从阿美泉州面线糊出发
+0075	test	place	navigateTo	凯德广场	导航到凯德广场
+0076	test	place	navigateTo	武昌湾毛主席雕像	我想去武昌湾毛主席雕像
+0077	test	place	setDestination	十里铺小学	终点设为十里铺小学
+0078	test	place	findNearby	武汉剧院	武汉剧院在哪
+0079	test	place	setStart	武汉市青少年宫	从武汉市青少年宫出发
+0080	test	place	navigateTo	阳逻一中	导航到阳逻一中
+0081	test	place	navigateTo	东湖食堂	我想去东湖食堂
+0082	test	place	setDestination	黄花矶江滩	终点设为黄花矶江滩
+0083	test	place	findNearby	武汉第三看守所	武汉第三看守所在哪
+0084	test	place	setStart	东二食堂	从东二食堂出发
+0085	test	place	navigateTo	帅府铂颂饭店	导航到帅府铂颂饭店
+0086	test	place	navigateTo	汉口江滩大舞台	我想去汉口江滩大舞台
+0087	test	place	setDestination	阳逻二小	终点设为阳逻二小
+0088	test	place	findNearby	同畅堂	同畅堂在哪
+0089	test	place	setStart	禄重轩餐厅	从禄重轩餐厅出发
+0090	test	place	navigateTo	室内体育馆	导航到室内体育馆
+0091	test	place	navigateTo	颂心便利店	我想去颂心便利店
+0092	test	place	setDestination	下钱西村站	终点设为下钱西村站
+0093	test	place	findNearby	武展会议中心	武展会议中心在哪
+0094	test	place	setStart	国家网络安全学院	从国家网络安全学院出发
+0095	test	place	navigateTo	玩啤小酒馆	导航到玩啤小酒馆
+0096	test	place	navigateTo	派柏云酒店	我想去派柏云酒店
+0097	test	place	setDestination	问津苑	终点设为问津苑
+0098	test	place	findNearby	苏宁易购	苏宁易购在哪
+0099	test	place	setStart	电气与自动化学院	从电气与自动化学院出发
+0100	test	place	navigateTo	小火车幼儿园	导航到小火车幼儿园
+0101	test	place	navigateTo	留学生教育学院	我想去留学生教育学院
+0102	test	place	setDestination	卓尔附馆	终点设为卓尔附馆
+0103	test	place	findNearby	停车空地	停车空地在哪
+0104	test	place	setStart	东西湖区愿景小学	从东西湖区愿景小学出发
+0105	test	place	navigateTo	抱冰堂	导航到抱冰堂
+0106	test	place	navigateTo	朱裕璧雕像	我想去朱裕璧雕像
+0107	test	place	setDestination	宜昌红油牛肉包子	终点设为宜昌红油牛肉包子
+0108	test	place	findNearby	惠果园	惠果园在哪
+0109	test	place	setStart	超超文具	从超超文具出发
+0110	test	place	navigateTo	永安小学	导航到永安小学
+0111	test	place	navigateTo	罐汤客江西小炒	我想去罐汤客江西小炒
+0112	test	place	setDestination	后花园	终点设为后花园
+0113	test	place	findNearby	游客服务中心	游客服务中心在哪
+0114	test	place	setStart	洪山区政府	从洪山区政府出发
+0115	test	place	navigateTo	學校食堂	导航到學校食堂
+0116	test	place	navigateTo	集成电路学院	我想去集成电路学院
+0117	test	place	setDestination	北苑田径场	终点设为北苑田径场
+0118	test	place	findNearby	武昌区人民检察院	武昌区人民检察院在哪
+0119	test	place	setStart	武汉市人民中学	从武汉市人民中学出发
+0120	test	place	navigateTo	珈园食堂	导航到珈园食堂
+0121	test	place	navigateTo	童门口村委会	我想去童门口村委会
+0122	test	place	setDestination	隆江烧腊猪脚饭	终点设为隆江烧腊猪脚饭
+0123	test	place	findNearby	优布劳精酿酒馆	优布劳精酿酒馆在哪
+0124	test	place	setStart	脱力香料厨房	从脱力香料厨房出发
+0125	test	place	navigateTo	武汉西藏中学	导航到武汉西藏中学
+0126	test	place	navigateTo	老成都冷锅鱼	我想去老成都冷锅鱼
+0127	test	place	setDestination	湖北省水产局	终点设为湖北省水产局
+0128	test	place	findNearby	李达故居	李达故居在哪
+0129	test	place	setStart	北苑餐厅	从北苑餐厅出发
+0130	test	place	navigateTo	武汉市挽月中学	导航到武汉市挽月中学
+0131	test	place	navigateTo	武汉市第十七中学	我想去武汉市第十七中学
+0132	test	place	setDestination	汉口新泰大楼旧址	终点设为汉口新泰大楼旧址
+0133	test	place	findNearby	西苑食堂	西苑食堂在哪
+0134	test	place	setStart	急诊部	从急诊部出发
+0135	test	place	navigateTo	世达广场	导航到世达广场
+0136	test	place	navigateTo	武汉第二看守所	我想去武汉第二看守所
+0137	test	place	setDestination	保卫部三分部	终点设为保卫部三分部
+0138	test	place	findNearby	历史文化教育基地	历史文化教育基地在哪
+0139	test	place	setStart	西六楼	从西六楼出发
+0140	test	place	navigateTo	武汉市恋湖小学	导航到武汉市恋湖小学
+0141	test	place	navigateTo	百品屋	我想去百品屋
+0142	test	place	setDestination	禾田米新式快餐	终点设为禾田米新式快餐
+0143	test	place	findNearby	欢乐汇	欢乐汇在哪
+0144	test	place	setStart	格瑞思品格幼儿园	从格瑞思品格幼儿园出发
+0145	test	place	navigateTo	星园餐厅	导航到星园餐厅
+0146	test	place	navigateTo	天伦万金国际商厦	我想去天伦万金国际商厦
+0147	test	place	setDestination	首义体育馆	终点设为首义体育馆
+0148	test	place	findNearby	硚口区长征小学	硚口区长征小学在哪
+0149	test	place	setStart	江汉区清芬路小学	从江汉区清芬路小学出发
+0150	test	place	navigateTo	黄鹤楼	导航到黄鹤楼
+0151	test	place	navigateTo	光谷广场	我想去光谷广场
+0152	test	place	setDestination	楚河汉街	终点设为楚河汉街
+0153	test	place	findNearby	归元寺	归元寺在哪
+0154	test	place	setStart	武汉大学	从武汉大学出发
+0155	test	place	navigateTo	江汉路	导航到江汉路
+0156	test	place	navigateTo	古德寺	我想去古德寺
+0157	test	place	setDestination	晴川阁	终点设为晴川阁
+0158	test	place	findNearby	湖北省博物馆	湖北省博物馆在哪
+0159	test	place	setStart	武汉天地	从武汉天地出发
+0160	test	place	navigateTo	天河机场	导航到天河机场
+0161	test	place	navigateTo	中山公园	我想去中山公园
+0162	test	place	setDestination	解放公园	终点设为解放公园
+0163	test	place	findNearby	琴台大剧院	琴台大剧院在哪
+0164	test	command	startNavigation		开始导航
+0165	test	command	startNavigation		出发
+0166	test	command	stopNavigation		停止导航
+0167	dev	command	stopNavigation		结束导航
+0168	test	command	stopNavigation		取消导航
+0169	test	command	pauseNavigation		暂停导航
+0170	test	command	pauseNavigation		暂停一下
+0171	dev	command	resumeNavigation		继续导航
+0172	test	command	reroute		重新规划路线
+0173	test	command	reroute		换一条路
+0174	test	command	askRemaining		还有多远
+0175	dev	command	askRemaining		现在几点到达
+0176	test	command	askRemaining		还要多久
+0177	test	command	zoomIn		放大地图
+0178	test	command	zoomOut		缩小地图
+0179	dev	command	zoomIn		放大一点
+0180	test	command	voiceGuidanceOff		关闭语音播报
+0181	test	command	voiceGuidanceOff		静音
+0182	test	command	voiceGuidanceOn		打开语音播报
+0183	dev	command	setStartToMyLocation		定位我的位置
+0184	test	command	setStartToMyLocation		从这里出发
+0185	test	command	whereAmI		我在哪
+0186	test	command	whereAmI		我现在在哪里
+0187	dev	command	saveFavorite		收藏当前位置
+0188	test	command	clearRoute		清除路线
+0189	test	command	clearRoute		清空起终点
+0190	test	command	routeOverview		路线总览
+0191	dev	command	routeOverview		查看全程
+0192	test	command	drivingMode		切换到行车模式
+0193	test	command	generalMode		一般模式
+0194	test	command	darkTheme		夜间模式
+0195	dev	command	lightTheme		切换浅色主题
+0196	test	command	darkTheme		深色模式
+0197	test	command	lightTheme		白天模式
+0198	test	nearby	findNearby	停车场	最近的停车场
+0199	test	nearby	findNearby	加油站	帮我找一下附近的加油站
+0200	test	nearby	findNearby	医院	离我最近的医院在哪里
+0201	dev	nearby	findNearby	厕所	附近有没有厕所
+0202	test	nearby	navigateToNearby	加油站	导航到最近的加油站
+0203	test	nearby	navigateToNearby	医院	去附近的医院
+0204	test	nearby	navigateToNearby	地铁站	去最近的地铁站
+0205	dev	nearby	findNearby	药店	附近有药店吗
+0206	test	nearby	findNearby	充电站	最近的充电站
+0207	test	nearby	navigateToNearby	超市	带我去最近的超市
+0208	test	nearby	findNearby	银行	附近的银行
+0209	dev	nearby	navigateToNearby	咖啡店	导航到附近的咖啡店
+0210	test	absent	navigateTo	故宫博物院	导航到故宫博物院
+0211	test	absent	navigateTo	天安门	我想去天安门
+0212	test	absent	setDestination	鱼尾狮	终点设为鱼尾狮
+0213	dev	absent	findNearby	埃菲尔铁塔	埃菲尔铁塔在哪
+0214	test	absent	setStart	东方明珠	从东方明珠出发
+0215	test	absent	navigateTo	兵马俑	导航到兵马俑
+0216	test	absent	navigateTo	布达拉宫	我想去布达拉宫
+0217	dev	absent	setDestination	颐和园	终点设为颐和园
+0218	test	absent	findNearby	鼓浪屿	鼓浪屿在哪
+0219	test	absent	setStart	洪崖洞	从洪崖洞出发
+0220	test	absent	navigateTo	玉龙雪山	导航到玉龙雪山
+0221	dev	absent	navigateTo	宽窄巷子	我想去宽窄巷子
+0222	test	absent	setDestination	乌镇	终点设为乌镇
+0223	test	absent	findNearby	少林寺	少林寺在哪
+0224	test	absent	setStart	莫高窟	从莫高窟出发
+0225	dev	absent	navigateTo	趵突泉	导航到趵突泉
+0226	test	absent	navigateTo	陆家嘴	我想去陆家嘴
+0227	test	absent	setDestination	春熙路	终点设为春熙路
+0228	test	absent	findNearby	夫子庙	夫子庙在哪
+0229	dev	absent	setStart	维多利亚港	从维多利亚港出发
+0230	test	other			今天天气不错
+0231	test	other			我们明天几点开会来着
+0232	test	other			你吃饭了没有
+0233	dev	other			这个周末去看电影吧
+0234	test	other			帮我把窗户关上
+0235	test	other			刚才那个人是谁
+0236	test	other			我觉得还是不太好
+0237	dev	other			晚上一起吃火锅
+0238	test	other			作业写完了吗
+0239	test	other			这首歌真好听
+0240	test	other			手机没电了
+0241	dev	other			小心后面有车
+0242	test	other			孩子已经睡着了
+0243	test	other			快递放在门口就行
+0244	test	other			他说他不来了
+0245	dev	other			音乐声音大一点
+0246	test	other			昨天的比赛你看了吗
+0247	test	other			这个价格太贵了
+0248	test	other			我先挂了一会儿再说
+0249	dev	other			空调温度调低一点
+0250	test	other			谢谢你啊
+0251	test	other			等一下我接个电话
+0252	test	other			下雨了记得带伞
+0253	dev	other			前面那辆车开得真慢

@@ -1,5 +1,6 @@
 #include "app/OsmxDatasetLoader.h"
 
+#include "app/OsmxImportAdapter.h"
 #include "data/osmx/OsmxCache.h"
 #include "data/osmx/OsmxParser.h"
 
@@ -115,22 +116,7 @@ ImportResult OsmxDatasetLoader::parse(const QString& path, const ImportProgressC
     result.ok = true;
     result.formatVersion = info.formatVersion;
     result.sourceName = QStringLiteral("OSMX v%1（本地缓存）").arg(info.formatVersion);
-    result.sourceSha256 = parsed.sha256;
-    result.importedAt = info.importedAt;
-    result.hasBounds = info.bounds.valid;
-    result.minLat = info.bounds.minLat;
-    result.minLon = info.bounds.minLon;
-    result.maxLat = info.bounds.maxLat;
-    result.maxLon = info.bounds.maxLon;
-    result.warnings = parsed.warnings;
-    result.stats.nodes = dataset.nodeCount();
-    result.stats.ways = dataset.wayCount();
-    result.stats.relations = dataset.relationCount();
-    result.stats.nodeReferences = info.wayNodeReferenceCount;
-    result.stats.relationMembers = info.relationMemberCount;
-    result.stats.tags = info.nodeTagCount + info.wayTagCount + info.relationTagCount;
-    result.stats.routableWays = info.routableWayCount;
-    result.stats.directedEdges = info.directedEdgeCount;
+    describeDataset(parsed, &result);
     result.elapsedMs = timer.elapsed();
     report(100, QStringLiteral("加载完成"));
     message(QStringLiteral("已从本机缓存加载数据集 %1：可导航道路 %2 条、有向边 %3 条；"

@@ -19,7 +19,6 @@ public:
 
     // 创建/升级 schema；由 LinuxStorageAdapter::open() 调用，可重复执行。
     bool initialize(p1::contracts::StorageError* error = nullptr);
-    int schemaVersion(p1::contracts::StorageError* error = nullptr) const;
 
     bool setPreference(const QString& scope, const QString& key, const QString& value,
                        p1::contracts::StorageError* error = nullptr) override;

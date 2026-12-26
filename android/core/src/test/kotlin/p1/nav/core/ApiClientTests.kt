@@ -6,8 +6,12 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -82,6 +86,53 @@ class BadServerTest {
             assertTrue(error.retryable && error.code == null)
         }
         assertEquals(2, server.requestCount)
+    }
+
+    /** 网络变化后旧连接不通、也不报错：一次请求超时后就换新连接，不能逐个试完所有旧连接。 */
+    @Test fun leavesStalledConnections() = stalled(Protocol.HTTP_1_1)
+
+    /** HTTPS 代理常用的 HTTP/2 只有一个连接，长轮询一直占着它。 */
+    @Test fun leavesStalledHttp2Connection() = stalled(Protocol.H2_PRIOR_KNOWLEDGE)
+
+    private fun stalled(protocol: Protocol) = onMain(60_000) {
+        MockWebServer().use { server ->
+            server.protocols = listOf(protocol)
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val wait = "events" in request.target
+                    val body = if (wait) """{"serverTimeMs":1,"events":[],"lastSequence":0}""" else """{"service":"p1-map-server","apiVersion":"1"}"""
+                    return MockResponse.Builder().headersDelay(if (wait) 60_000 else 200, TimeUnit.MILLISECONDS).body(body).build()
+                }
+            }
+            server.start(InetAddress.getByName("127.0.0.1"), 0)
+            Relay { server.port }.use { relay ->
+                val api = ApiClient(ServerAddress.parse("http://127.0.0.1:${relay.port}"), null, OkHttpClient.Builder().protocols(listOf(protocol)).build())
+                List(5) { async { api.health() } }.awaitAll()
+                val waiting = launch { runCatching { api.events("n_1", 0, 20_000) } }
+                delay(300)
+                relay.stall()
+                val ms = measureTimeMillis { while (runCatching { api.health() }.isFailure) delay(100) }
+                println("$protocol 恢复用时 $ms 毫秒")
+                assertTrue("$ms", ms < 22_000)
+                waiting.cancel()
+            }
+        }
+    }
+
+    /** 网络慢时，瓦片只要还在收数据就继续等，否则每次都从头再来，永远取不全。 */
+    @Test fun slowTilesAreNotAbandoned() {
+        val tiles = ApiClient(ServerAddress.parse("127.0.0.1:1"), null).tiles
+        assertEquals(0, tiles.callTimeoutMillis)
+        assertEquals(20_000, tiles.readTimeoutMillis)
+    }
+
+    /** 令牌里混入中文、全角字符或换行时说明原因；写进请求头会让网络线程抛出异常，应用随之退出。 */
+    @Test fun unusableTokenIsExplained() {
+        for (token in listOf("密码", "ａｂｃ", "abc\ndef", "a b")) {
+            val problem = runCatching { ApiClient(ServerAddress.parse("127.0.0.1:1"), token) }.exceptionOrNull()
+            assertTrue(token, problem is IllegalArgumentException && "令牌" in problem.message!!)
+        }
+        ApiClient(ServerAddress.parse("127.0.0.1:1"), "Abc-123_~.+/=")
     }
 
     @Test fun nobodyListening() = onMain {
@@ -176,6 +227,13 @@ class ServerTest {
             assertEquals("行车", "行车".takeIf { api.understand(query("行车模式")).actions.single().mode == "driving" })
             assertTrue(api.understand(query("放大")).actions.single().zoomIn)
             assertTrue(api.understand(query("夜间模式")).actions.single().dark)
+            // 听错了：按读音找到时直接做，来自后面的候选时先问；否定的话不执行。
+            assertTrue(api.understand(query("嗯嗯").copy(alternatives = listOf("导航到测试加油站0"))).confirmationPrompt!!.startsWith("你是说导航到测试加油站"))
+            assertFalse(api.understand(query("导航到侧试加油占")).needsConfirmation)
+            assertFalse(api.understand(query("不要清除路线").copy(alternatives = listOf("清除路线"))).understood)
+            assertEquals(listOf("setStart", "setDestination", "planRoute"), api.understand(query("从测试加油站0到测试停车场5")).actions.map { it.type })
+            assertEquals("INVALID_REQUEST", failure { api.placeNames("city", TestCity.cross(0, 0), 0) }.code)
+            assertEquals(listOf("江汉博物馆"), api.placeNames("city", TestCity.cross(0, 0))) // 只有纯汉字的名称，转为简体
             assertEquals("INVALID_REQUEST", failure { api.understand(query("")) }.code)
             assertEquals("SESSION_NOT_FOUND", failure { api.understand(query("清除路线").copy(sessionId = "n_missing")) }.code)
         }

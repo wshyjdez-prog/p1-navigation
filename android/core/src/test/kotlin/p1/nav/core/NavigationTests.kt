@@ -8,6 +8,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import p1.nav.core.TestCity.cross
+import kotlin.system.measureTimeMillis
 
 /** 一个正在模拟行驶的客户端，记录会话给出的一切。 */
 internal class Trip(val api: ApiClient, scope: CoroutineScope, val route: Route, query: RouteQuery, useRouteId: Boolean = true) : NavigationSession.Listener {
@@ -167,6 +168,25 @@ class NavigationSessionTest {
                 assertEquals("您已到达目的地，本次导航结束", trip.spoken.last())
                 assertEquals(trip.spoken.size, trip.spoken.toSet().size)
                 assertTrue(trip.problems.toString(), trip.problems.isEmpty())
+            }
+        }
+    }
+
+    /** 网络“假死”（连接没有断开，但收不到数据）：几秒内接着导航，播报也一起恢复，不等长轮询超时。 */
+    @Test fun recoversFromStalledNetwork() = TestServer().use { server ->
+        Relay { server.port }.use { relay ->
+            onMain {
+                val trip = trip(server.client(through = relay.port), cross(1, 0), cross(12, 16))
+                trip.until("开始匹配") { trip.session.position != null }
+                delay(300) // 事件的长轮询已经在等
+                relay.stall()
+                val shown = trip.session.position
+                val spoken = trip.spoken.size
+                val ms = measureTimeMillis { trip.until("位置和播报都恢复", 100) { trip.session.linkProblem == null && trip.session.position != shown && trip.spoken.size > spoken } }
+                println("网络假死后恢复用时 $ms 毫秒")
+                assertTrue("$ms", ms < 16_000)
+                assertTrue(trip.problems.toString(), trip.problems.isEmpty())
+                trip.session.stop()
             }
         }
     }

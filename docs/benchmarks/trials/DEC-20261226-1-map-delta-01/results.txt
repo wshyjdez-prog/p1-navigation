@@ -1,0 +1,79 @@
+DEC-20261226-1-map-delta-01 试验结果（2026-12-26，Asia/Shanghai）
+环境：Ubuntu 24.04 虚拟机，8 核，9.7 GiB 内存，GCC 13.3.0 Release，Qt 6.4.2，SQLite 3.45.1，libzstd 1.5.5。
+程序：trials/map-delta（基线 cafbd54 加本机未提交修改）。
+数据：hb = Geofabrik 湖北 2026-11-09 -> 2026-12-01；wh = 从这两份截取的武汉（114.05,30.35,114.65,30.80）。
+起点是导入程序直接写出的旧文件；新文件先经 canonical 重写。
+
+[差量大小，字节]
+hb 新文件 280662016  B1 1659063  B2 4675664（新文件不重写时 4714137）  B1 改用 zlib 2375969
+wh 新文件  41648128  B1  602028  B2 1282674                               B1 改用 zlib  784159
+反向（12-01 -> 11-09）hb  B1 1156740  B2 3768081
+新文件的兴趣点表多一列（wh）  B1 992739  B2 1498021
+以上 8 组还原结果都与新文件逐字节相同；重写前后逐表内容相同，integrity_check 为 ok。
+
+[每次运行：模式 耗时 own=程序自身内存峰值 total=总驻留峰值（含可回收的文件映射）]
+hb canonical 948 ms own=42744 KB total=52560 KB
+hb make-row 2497 ms own=106740 KB total=117076 KB
+hb apply-row 991 ms own=48416 KB total=58516 KB
+hb make-bin 1030 ms own=92488 KB total=648464 KB
+hb apply-bin 122 ms own=688 KB total=561092 KB
+hb canonical 957 ms own=42748 KB total=52656 KB
+hb make-row 2485 ms own=106736 KB total=117160 KB
+hb apply-row 983 ms own=48416 KB total=58472 KB
+hb make-bin 980 ms own=92488 KB total=648604 KB
+hb apply-bin 122 ms own=688 KB total=561024 KB
+hb canonical 949 ms own=42744 KB total=52656 KB
+hb make-row 2469 ms own=106708 KB total=117044 KB
+hb apply-row 991 ms own=48416 KB total=58520 KB
+hb make-bin 973 ms own=92500 KB total=648484 KB
+hb apply-bin 119 ms own=692 KB total=561024 KB
+hb canonical 956 ms own=42744 KB total=52660 KB
+hb make-row 2447 ms own=106680 KB total=117112 KB
+hb apply-row 977 ms own=48420 KB total=58400 KB
+hb make-bin 1011 ms own=92524 KB total=648252 KB
+hb apply-bin 122 ms own=692 KB total=561020 KB
+hb canonical 951 ms own=42744 KB total=52660 KB
+hb make-row 2483 ms own=106760 KB total=117052 KB
+hb apply-row 985 ms own=48412 KB total=58456 KB
+hb make-bin 970 ms own=92468 KB total=648548 KB
+hb apply-bin 123 ms own=692 KB total=561156 KB
+wh canonical 203 ms own=23332 KB total=33088 KB
+wh make-row 599 ms own=44516 KB total=54864 KB
+wh apply-row 200 ms own=25396 KB total=35524 KB
+wh make-bin 330 ms own=30856 KB total=120872 KB
+wh apply-bin 22 ms own=672 KB total=91840 KB
+wh canonical 192 ms own=23332 KB total=32984 KB
+wh make-row 593 ms own=49872 KB total=60068 KB
+wh apply-row 200 ms own=25392 KB total=35564 KB
+wh make-bin 363 ms own=30824 KB total=120816 KB
+wh apply-bin 21 ms own=672 KB total=91828 KB
+wh canonical 193 ms own=23328 KB total=32940 KB
+wh make-row 596 ms own=49876 KB total=60188 KB
+wh apply-row 201 ms own=25396 KB total=35572 KB
+wh make-bin 390 ms own=30860 KB total=120968 KB
+wh apply-bin 21 ms own=672 KB total=91848 KB
+wh canonical 193 ms own=23328 KB total=33052 KB
+wh make-row 600 ms own=49868 KB total=60176 KB
+wh apply-row 199 ms own=25396 KB total=35660 KB
+wh make-bin 362 ms own=30904 KB total=120944 KB
+wh apply-bin 24 ms own=676 KB total=91876 KB
+wh canonical 197 ms own=23328 KB total=33128 KB
+wh make-row 594 ms own=44056 KB total=54112 KB
+wh apply-row 201 ms own=25392 KB total=35620 KB
+wh make-bin 341 ms own=30900 KB total=120784 KB
+wh apply-bin 24 ms own=672 KB total=91844 KB
+
+[异常情况]
+内存限制 150 MB、禁用交换（hb）：B1 2902 ms，B2 8070 ms，都逐字节相同
+还原端换成 SQLite 3.22.0（发布端 3.45.1，hb）：B1 能完成，但与新文件不同（从第 2143246 字节起）；B2 不使用 SQLite
+旧文件不匹配（用武汉旧图还原湖北差量）：B1 报错“旧地图与差量不匹配”，B2 报错“Data corruption detected”
+损坏的差量（改一位、截断、清零 64 字节，ASan/UBSan 构建，wh，各 90 份）：
+  B1 报错 59、结果哈希不符 31；B2 报错 90；没有崩溃，旧文件都没有改变
+
+[缺陷修复：更新时在不同时间强杀，真实湖北数据]
+kill@0.5s: 强杀后=old 残留=1MB 重启后残留目录=0 缓存=80740352 再次更新首条='29% 下载 data/map.sqlite' 最终=ok
+kill@1.5s: 强杀后=old 残留=1MB 重启后残留目录=0 缓存=262144000 再次更新首条='89% 下载 data/map.sqlite' 最终=ok
+kill@2.0s: 强杀后=old 残留=269MB 重启后残留目录=0 缓存=281186304 再次更新首条='95% 复用已下载 data/map.sqlite' 最终=ok
+kill@2.5s: 强杀后=old 残留=269MB 重启后残留目录=0 缓存=281186304 再次更新首条='95% 复用已下载 data/map.sqlite' 最终=ok
+kill@3.0s: 强杀后=old 残留=269MB 重启后残留目录=0 缓存=281186304 再次更新首条='95% 复用已下载 data/map.sqlite' 最终=ok
+kill@3.5s: 强杀后=new 残留=0MB 重启后残留目录=0 缓存=0 再次更新首条='2% 检查更新：hubei 已是最新（2026.12.01）' 最终=ok

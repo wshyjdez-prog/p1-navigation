@@ -56,6 +56,7 @@ public:
                              StorageError* error = nullptr) const = 0;
     // 把包内文件从 offset 起顺序写入 destination，返回写入字节数，失败返回 -1。
     // 实现必须核对路径在自身清单内，并在每个数据块之间检查 callbacks.cancelled()。
+    // 清单中的文件带有 deltas 时，relativePath 也可以是其中的 path；不提供差量的来源无需处理。
     virtual qint64 readRange(const QString& packageId, const QString& relativePath, qint64 offset,
                              QIODevice* destination, const StorageCallbacks& callbacks,
                              int progressFrom, int progressTo, StorageError* error = nullptr) const = 0;

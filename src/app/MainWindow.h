@@ -2,7 +2,6 @@
 #include <QMainWindow>
 #include <QMap>
 #include <QPointF>
-#include <QPointer>
 #include <QVector>
 
 #include <functional>
@@ -112,6 +111,7 @@ private:
     void handleVoiceAppCommand(const VoiceCommand& command);
     void runVoiceOnClient(const VoiceCommand& command);
     void understandVoice(const VoiceCommand& command);
+    void refreshVoiceNames();
     VoiceSituation voiceSituation() const;
     VoiceBasis voiceBasis() const;
     void receiveVoiceReply(const protocol::VoiceReply& reply, const VoiceBasis& basis);
@@ -135,6 +135,8 @@ private:
     QString currentId_;
     quint64 mapListenId_ = 0;  // 地图语音按钮发起的最近一次 listen
     VoiceNavigationBridge* voiceBridge_ = nullptr;
+    std::optional<std::pair<quint64, QPointF>> voiceNames_;  // 识别词表里的地名来自哪张地图、哪个位置附近
+    std::shared_ptr<std::atomic_bool> voiceNamesCancel_;
     std::shared_ptr<std::atomic_bool> voicePlaceCancel_;  // 最近一次语音地点查找；新请求使旧结果作废
     bool voiceLocatePending_ = false;
     std::shared_ptr<VoiceQuestion> voiceQuestion_;

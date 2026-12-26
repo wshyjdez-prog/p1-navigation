@@ -130,15 +130,6 @@ bool roadClassIsRoutable(RoadClass roadClass) {
     }
 }
 
-QString osmxMemberTypeName(OsmxMemberType type) {
-    switch (type) {
-    case OsmxMemberType::Node: return QStringLiteral("node");
-    case OsmxMemberType::Way: return QStringLiteral("way");
-    case OsmxMemberType::Relation: return QStringLiteral("relation");
-    }
-    return QStringLiteral("unknown");
-}
-
 double osmxDistanceMeters(double lat1, double lon1, double lat2, double lon2) {
     const double dLat = (lat2 - lat1) * kPi / 180.0;
     const double dLon = (lon2 - lon1) * kPi / 180.0;

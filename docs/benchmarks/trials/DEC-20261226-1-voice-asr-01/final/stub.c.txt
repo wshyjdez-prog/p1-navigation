@@ -1,0 +1,2 @@
+void vosk_recognizer_set_endpointer_mode(void*r,int m){} void vosk_recognizer_set_endpointer_delays(void*r,float a,float b,float c){}
+void* vosk_text_processor_new(const char*a,const char*b){return 0;} void vosk_text_processor_free(void*p){} char* vosk_text_processor_itn(void*p,const char*s){return 0;}

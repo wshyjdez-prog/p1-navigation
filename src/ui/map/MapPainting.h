@@ -61,10 +61,11 @@ struct Prepared { renderer::RenderResult render; double totalMs = 0; QImage tile
 // Map pin of a search result: round head with a hole, tapering to a tip.
 constexpr double kPoiPinHeadY = 20;
 
-renderer::MapScene buildScene(const MapContent& c, const renderer::MapCamera& camera, std::optional<QPointF>& markerScreen);
+// 起终点、我的位置和车辆标记；vehicleScreen 返回车辆在屏幕上的位置（没有导航时不变）。
+QVector<renderer::MapMarker> sceneMarkers(const MapContent& c, const renderer::MapCamera& camera, std::optional<QPointF>& vehicleScreen);
 // CPU rendering of one frame (worker thread).
-Prepared drawFrame(const MapContent& c, quint64 roadsRevision, QRectF view, QSize size, QImage cache, QString key,
-                   QImage previousTile, QString previousTileKey, QImage pyramidBase, QRectF pyramidView);
+Prepared drawFrame(const MapContent& c, quint64 roadsRevision, QRectF view, QSize size, const QImage& cache, const QString& key,
+                   const QImage& previousTile, const QString& previousTileKey, const QImage& pyramidBase, QRectF pyramidView);
 // GPU rendering: base map, routes, markers and foreground for the current view.
 // A tilted view already has its ground and buildings below.
 void paintMap(QPainter& p, const MapContent& c, const QImage& base, QRectF baseView, const renderer::MapCamera& camera, SceneLabels& labels, double now);

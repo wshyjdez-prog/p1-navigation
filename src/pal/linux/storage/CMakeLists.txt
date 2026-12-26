@@ -10,6 +10,8 @@ find_package(PkgConfig REQUIRED)
 
 # 离线包暂存由 libarchive 写入（DEC-20261201-1-offline-package-01）。
 pkg_check_modules(LIBARCHIVE REQUIRED IMPORTED_TARGET libarchive)
+# 地图差量更新（DEC-20261226-1-map-delta-01）；用到 1.4.0 起的稳定接口。
+pkg_check_modules(ZSTD REQUIRED IMPORTED_TARGET libzstd>=1.4.0)
 
 add_library(p1_storage STATIC
     StorageTypes.cpp
@@ -24,6 +26,8 @@ add_library(p1_storage STATIC
     LinuxStorageAdapter.cpp
     PackageBackend.cpp
     PackageBackend.h
+    FileDelta.cpp
+    FileDelta.h
     AsyncStorageService.cpp
     LinuxStorageAdapter.h
     OfflinePackage.h
@@ -37,7 +41,7 @@ add_library(p1_storage STATIC
 target_include_directories(p1_storage PUBLIC
     "${P1_STORAGE_REPO_ROOT}/src"
     "${P1_STORAGE_REPO_ROOT}/include")
-target_link_libraries(p1_storage PUBLIC Qt6::Core PRIVATE SQLite::SQLite3 PkgConfig::LIBARCHIVE)
+target_link_libraries(p1_storage PUBLIC Qt6::Core PRIVATE SQLite::SQLite3 PkgConfig::LIBARCHIVE PkgConfig::ZSTD)
 target_compile_definitions(p1_storage PRIVATE
     P1_STORAGE_DEV_OFFLINE_DIR="${P1_STORAGE_REPO_ROOT}/resources/offline")
 target_compile_options(p1_storage PRIVATE

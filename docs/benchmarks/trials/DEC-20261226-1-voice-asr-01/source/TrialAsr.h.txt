@@ -1,0 +1,19 @@
+#pragma once
+// DEC-20261226-1-voice-asr-01 试验用：在正式 AsrEngine 接口上增加“可能说到的话”和多个候选。
+// “可能说到的话”= 固定指令 + 附近地名；组合 A 用它编译词表，组合 B 用它作热词。
+#include "pal/linux/voice/VoiceEngine.h"
+
+namespace p1::voice::trial {
+struct Hints { std::vector<std::string> commands, templates, places; };  // templates 中的 {} 换成地名
+struct Options { bool alternatives = true, grammar = true, hotwords = true; float hotwordScore = 1.5f, endSilence = 0.8f; int threads = 1, paths = 4; };
+
+class TrialAsr : public AsrEngine {
+public:
+    virtual EngineStatus setHints(const Hints& hints) = 0;  // init() 之后、begin() 之前
+    // finish() 之后：按可信程度排列的全部候选，第一个就是 finish() 给出的文字。
+    virtual std::vector<std::string> alternatives() const = 0;
+    virtual int acceptedPlaces() const = 0;                 // 实际能用上的地名数
+};
+std::unique_ptr<TrialAsr> makeVoskNbest(Options options);   // 组合 A；两项都关闭时等于现状
+std::unique_ptr<TrialAsr> makeZipformer(Options options);   // 组合 B
+}  // namespace p1::voice::trial

@@ -13,6 +13,7 @@
 #include <QCryptographicHash>
 #include <QDirIterator>
 #include <QLockFile>
+#include <QSet>
 #include <QStorageInfo>
 
 #include <algorithm>
@@ -23,14 +24,6 @@ namespace contracts = p1::contracts;
 namespace {
 
 constexpr qint64 kMaxReadResourceBytes = 512LL * 1024 * 1024;
-
-Qt::CaseSensitivity pathCaseSensitivity() {
-#ifdef Q_OS_WIN
-    return Qt::CaseInsensitive;
-#else
-    return Qt::CaseSensitive;
-#endif
-}
 
 bool fail(contracts::StorageError* error, contracts::StorageErrorCode code, const QString& message,
           const QString& path = QString()) {
@@ -64,6 +57,22 @@ QByteArray contentKey(const contracts::OfflinePackageInfo& candidate) {
     return hash.result().toHex();
 }
 
+// 暂存目录名带上内容标识，中断后才能判断里面的文件还能不能接着用。
+QString stagingTag(const QByteArray& key) {
+    return QStringLiteral("staging-") + QString::fromLatin1(key.left(16)) + QLatin1Char('-');
+}
+
+// 差量只属于来源；写进本机清单会指向不存在的文件。
+contracts::OfflinePackageInfo withoutDeltas(contracts::OfflinePackageInfo info) {
+    for (contracts::OfflineFileInfo& file : info.files) file.deltas.clear();
+    return info;
+}
+
+// 差量在下载缓存中的位置；名称含内容标识，来源换了差量时不会接着旧的续传。
+QString deltaCachePath(const QString& downloads, const contracts::OfflineFileDelta& delta) {
+    return downloads + QStringLiteral("/.p1-delta-") + delta.sha256.left(16);
+}
+
 qint64 cachedBytes(const QString& directory) {
     qint64 total = 0;
     QDirIterator it(directory, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
@@ -77,6 +86,71 @@ qint64 cachedBytes(const QString& directory) {
 } // namespace
 
 OfflinePackageStore::OfflinePackageStore(contracts::StoragePaths paths) : paths_(std::move(paths)) {}
+
+QString OfflinePackageStore::lockFile(const QString& packageId) const {
+    return paths_.cacheRoot + QStringLiteral("/downloads/.") + packageId + QStringLiteral(".lock");
+}
+
+void OfflinePackageStore::recoverInterruptedChanges() {
+    std::lock_guard<std::mutex> lock(mutationMutex_);
+    if (!paths_.isValid()) return;
+    QSet<QString> ids;
+    const QDir root(paths_.userPackageRoot);
+    for (const QString& name : root.entryList({QStringLiteral(".*.staging-*"), QStringLiteral(".*.backup-*"),
+                                               QStringLiteral(".*.trash-*")},
+                                              QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot)) {
+        const QString id = name.section(QLatin1Char('.'), 1, 1);
+        if (OfflinePackage::isSafePackageId(id)) ids.insert(id);
+    }
+    contracts::StorageError ignored;
+    if (ids.isEmpty() || !ensureDirectory(paths_.cacheRoot + QStringLiteral("/downloads"), &ignored)) return;
+    for (const QString& id : std::as_const(ids)) {
+        QLockFile packageLock(lockFile(id));
+        packageLock.setStaleLockTime(0);
+        if (packageLock.tryLock(0)) recoverPackage(id);  // 否则另一个程序正在使用，留给它处理
+    }
+}
+
+// 调用方须持有该包的 lockFile()。
+void OfflinePackageStore::recoverPackage(const QString& packageId) const {
+    const QString target = installedPackageDirectory(packageId);
+    const QString downloads = downloadCacheDirectory(packageId);
+    QByteArray key;
+    QFile marker(downloads + QLatin1Char('/') + QLatin1String(kDownloadMarker));
+    if (marker.open(QIODevice::ReadOnly)) key = marker.readAll();
+    contracts::StorageError ignored;
+    const QString prefix = QLatin1Char('.') + packageId + QLatin1Char('.');
+    const QFileInfoList leftovers = QDir(paths_.userPackageRoot).entryInfoList(
+        {prefix + QStringLiteral("staging-*"), prefix + QStringLiteral("backup-*"), prefix + QStringLiteral("trash-*")},
+        QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot | QDir::NoSymLinks, QDir::Time);
+    for (const QFileInfo& leftover : leftovers) {
+        const QString path = leftover.absoluteFilePath();
+        const QString kind = leftover.fileName().mid(prefix.size());
+        // 旧版已移开、新版还没就位时中断：把旧版放回去。
+        if (kind.startsWith(QLatin1String("backup-")) && !QFileInfo::exists(target)) {
+            contracts::OfflinePackageInfo old;
+            if (OfflinePackage::readManifest(path, &old, &ignored) && old.id == packageId) {
+                QDir().rename(path, target);  // 失败时保留备份，不删除唯一的一份
+                continue;
+            }
+        }
+        // 已收完的内容放回下载缓存；下次使用前仍会核对 SHA-256。
+        if (!key.isEmpty() && kind.startsWith(stagingTag(key))) {
+            QDirIterator it(path, QDir::Files | QDir::Hidden | QDir::NoSymLinks, QDirIterator::Subdirectories);
+            while (it.hasNext()) {
+                const QString staged = it.next();
+                const QString relative = QDir(path).relativeFilePath(staged);
+                const QString partial = downloads + QLatin1Char('/') + relative;
+                if (relative == QLatin1String("manifest.json") || relative.endsWith(QLatin1String(kMergingSuffix)) ||
+                    QFileInfo(partial).size() >= it.fileInfo().size()) continue;
+                if (!ensureDirectory(QFileInfo(partial).absolutePath(), &ignored)) continue;
+                QFile::remove(partial);
+                QDir().rename(staged, partial);
+            }
+        }
+        removeTree(path, &ignored);
+    }
+}
 
 QString OfflinePackageStore::installedPackageDirectory(const QString& packageId) const {
     return paths_.userPackageRoot + QLatin1Char('/') + packageId;
@@ -282,6 +356,14 @@ bool OfflinePackageStore::installPackage(const QString& sourceDirectory,
         }
     }
     if (!ensureDirectory(paths_.userPackageRoot, error)) return false;
+    if (!ensureDirectory(paths_.cacheRoot + QStringLiteral("/downloads"), error)) return false;
+    QLockFile packageLock(lockFile(info.id));
+    packageLock.setStaleLockTime(0);
+    if (!packageLock.tryLock(0)) {
+        return failWith(contracts::StorageErrorCode::Busy,
+                        QStringLiteral("另一个程序窗口正在处理这份数据，请等它完成"), info.id);
+    }
+    recoverPackage(info.id);
 
     const QString staging = paths_.userPackageRoot + QLatin1Char('/') + QLatin1Char('.') +
                             info.id + QStringLiteral(".staging-") + uniqueSuffix();
@@ -294,7 +376,7 @@ bool OfflinePackageStore::installPackage(const QString& sourceDirectory,
     // 文件经 libarchive 写入暂存目录（DEC-20261201-1-offline-package-01）：
     // 逐文件按清单长度与 SHA-256 校验，并写入规范化 manifest.json。
     contracts::StorageError stageError;
-    if (!stagePackageFiles(info, OfflinePackage::serializeManifest(info), staging,
+    if (!stagePackageFiles(info, OfflinePackage::serializeManifest(withoutDeltas(info)), staging,
                            callbacks, 5, 80, &stageError)) {
         cleanup();
         if (stageError.code == contracts::StorageErrorCode::Cancelled) {
@@ -376,6 +458,10 @@ bool OfflinePackageStore::removePackage(const QString& packageId, contracts::Sto
         return fail(error, contracts::StorageErrorCode::IoError,
                     QStringLiteral("安装目录不是普通目录，拒绝递归删除"), target);
     }
+    // 拿不到锁时说明有程序正在下载这个包，它也会挡住残留清理，因此不影响下面的删除。
+    QLockFile packageLock(lockFile(packageId));
+    packageLock.setStaleLockTime(0);
+    packageLock.tryLock(0);
     const QString trash = paths_.userPackageRoot + QLatin1Char('/') + QLatin1Char('.') +
                           packageId + QStringLiteral(".trash-") + uniqueSuffix();
     if (!QDir().rename(target, trash)) {
@@ -558,12 +644,14 @@ bool OfflinePackageStore::updateFromSource(const contracts::PackageSourceReader&
     // 两个程序窗口同时下载同一个包会互相覆盖缓存：后来的一个直接提示。
     const QString downloads = downloadCacheDirectory(packageId);
     if (!ensureDirectory(QFileInfo(downloads).absolutePath(), error)) return false;
-    QLockFile downloadLock(QFileInfo(downloads).absolutePath() + QStringLiteral("/.") + packageId + QStringLiteral(".lock"));
+    QLockFile downloadLock(lockFile(packageId));
     downloadLock.setStaleLockTime(0);  // 只在持有者已退出时才视为失效；下载可能持续很久
     if (!downloadLock.tryLock(0)) {
         return failWith(contracts::StorageErrorCode::Busy,
                         QStringLiteral("另一个程序窗口正在下载这份数据，请等它完成"), packageId);
     }
+
+    recoverPackage(packageId);
 
     // 上次没下完的是另一个版本时，先清掉。
     const QString marker = downloads + QLatin1Char('/') + QLatin1String(kDownloadMarker);
@@ -577,12 +665,30 @@ bool OfflinePackageStore::updateFromSource(const contracts::PackageSourceReader&
     }
     if (!ensureDirectory(downloads, error)) return false;
 
-    // 空间检查：下载内容放在缓存目录，复用的旧文件复制到安装目录；两处可能不在同一个磁盘。
+    // 只有本地确实有同名包、且允许复用时，才从旧目录复制未变化文件或合并差量。
+    const bool canReuse = options.reuseUnchangedFiles && hasInstalled && !installed.rootPath.isEmpty();
+    // 整份已经下载了一部分，且剩下的比差量还小时，接着下载整份。
+    const auto deltaFor = [&](const contracts::OfflineFileInfo& file) -> const contracts::OfflineFileDelta* {
+        contracts::OfflineFileInfo local;
+        if (!canReuse || !packageFileEntry(installed, file.path, &local)) return nullptr;
+        const auto* delta = findDelta(local, file);
+        return delta && delta->bytes < file.bytes - QFileInfo(downloads + QLatin1Char('/') + file.path).size() ? delta : nullptr;
+    };
+
+    // 空间检查：下载内容放在缓存目录，复用的旧文件和合并结果写到安装目录；两处可能不在同一个磁盘。
     {
         const QStorageInfo cacheDisk(downloads), packageDisk(paths_.userPackageRoot);
         const bool sameDisk = cacheDisk.device() == packageDisk.device();
-        const qint64 download = std::max<qint64>(0, current.transferBytes() - cachedBytes(downloads));
-        const qint64 copied = current.unchangedBytes + (sameDisk ? 0 : current.transferBytes());
+        qint64 whole = current.addedBytes + current.modifiedBytes, merged = 0, deltas = 0;
+        for (const contracts::OfflineFileInfo& file : std::as_const(candidate.files)) {
+            if (const auto* delta = deltaFor(file)) {
+                whole -= file.bytes;
+                merged += file.bytes;
+                deltas += delta->bytes;
+            }
+        }
+        const qint64 download = std::max<qint64>(0, whole + deltas - cachedBytes(downloads));
+        const qint64 copied = current.unchangedBytes + merged + (sameDisk ? 0 : whole);
         auto enough = [&](const QStorageInfo& disk, qint64 needed) {
             if (needed <= 0 || !disk.isValid() || disk.bytesAvailable() < 0) return true;
             if (disk.bytesAvailable() - kFreeSpaceReserveBytes >= needed) return true;
@@ -601,7 +707,7 @@ bool OfflinePackageStore::updateFromSource(const contracts::PackageSourceReader&
 
     const QString target = installedPackageDirectory(packageId);
     const QString staging = paths_.userPackageRoot + QLatin1Char('/') + QLatin1Char('.') +
-                            packageId + QStringLiteral(".staging-") + uniqueSuffix();
+                            packageId + QLatin1Char('.') + stagingTag(key) + uniqueSuffix();
     if (!ensureDirectory(staging, error)) return false;
     auto cleanup = [&]() {
         contracts::StorageError ignored;
@@ -618,8 +724,6 @@ bool OfflinePackageStore::updateFromSource(const contracts::PackageSourceReader&
         }
     };
 
-    // 只有本地确实有同名包、且允许复用时，才从旧目录复制未变化文件。
-    const bool canReuse = options.reuseUnchangedFiles && hasInstalled && !installed.rootPath.isEmpty();
     const qint64 totalBytes = std::max<qint64>(candidate.totalBytes, 1);
     qint64 doneBytes = 0;
     bool cancelled = false;
@@ -662,8 +766,20 @@ bool OfflinePackageStore::updateFromSource(const contracts::PackageSourceReader&
         if (!reused) {
             const QString partial = downloadCacheDirectory(packageId) + QLatin1Char('/') + file.path;
             contracts::StorageError receiveError;
-            if (!receivePackageFile(source, packageId, file, partial, destination, callbacks, from,
-                                    to, &receiveError)) {
+            DeltaResult merged = DeltaResult::Unusable;
+            if (const contracts::OfflineFileDelta* delta = deltaFor(file)) {
+                merged = receivePackageFileByDelta(source, packageId, file, *delta,
+                                                   installed.rootPath + QLatin1Char('/') + file.path,
+                                                   deltaCachePath(downloads, *delta), destination, callbacks,
+                                                   from, to, &receiveError);
+                if (merged == DeltaResult::Unusable && callbacks.log) {
+                    callbacks.log(QStringLiteral("差量不可用，改为整份下载 %1（%2）").arg(file.path, receiveError.message));
+                }
+            }
+            if (merged == DeltaResult::Failed ||
+                (merged == DeltaResult::Unusable &&
+                 !receivePackageFile(source, packageId, file, partial, destination, callbacks, from,
+                                     to, &receiveError))) {
                 keepDownloads();
                 cleanup();
                 if (receiveError.code == contracts::StorageErrorCode::Cancelled) {
@@ -686,7 +802,7 @@ bool OfflinePackageStore::updateFromSource(const contracts::PackageSourceReader&
 
     if (callbacks.progress) callbacks.progress(96, QStringLiteral("写入清单"));
     if (!writeFileAtomic(staging + QStringLiteral("/manifest.json"),
-                         OfflinePackage::serializeManifest(candidate), error)) {
+                         OfflinePackage::serializeManifest(withoutDeltas(candidate)), error)) {
         cleanup();
         return false;
     }

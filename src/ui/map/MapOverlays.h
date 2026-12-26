@@ -8,7 +8,6 @@
 #include <QPainter>
 #include <QTimer>
 
-class QBoxLayout;
 class QComboBox;
 class QLineEdit;
 class QListWidget;
@@ -218,7 +217,6 @@ class ToolPanel final : public Panel {
 public:
     explicit ToolPanel(QWidget* parent);
     IconButton* add(const QString& icon, const QString& name);
-    QSize sizeNeeded() const { return {57, 57 * count_}; }
 
 protected:
     void paintEvent(QPaintEvent* event) override;

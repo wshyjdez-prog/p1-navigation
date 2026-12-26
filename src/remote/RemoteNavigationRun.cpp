@@ -323,6 +323,7 @@ void RemoteNavigationRun::eventLoop() {
         call.query.addQueryItem(QStringLiteral("after"), QString::number(after));
         call.query.addQueryItem(QStringLiteral("waitMs"), QString::number(kEventWaitMs));
         call.timeoutMs = kEventWaitMs + 10000;
+        call.longPoll = true;
         try {
             protocol::NavigationNotices notices;
             QString problem;

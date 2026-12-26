@@ -49,6 +49,7 @@ bool LinuxStorageAdapter::open(contracts::StorageError* error) {
         lastError_ = *target;
         return false;
     }
+    offline_->recoverInterruptedChanges();
     opened_ = true;
     lastError_.clear();
     return true;
@@ -91,10 +92,6 @@ contracts::StorageError LinuxStorageAdapter::lastError() const {
 }
 
 SqliteDatabase& LinuxStorageAdapter::database() {
-    return *database_;
-}
-
-const SqliteDatabase& LinuxStorageAdapter::database() const {
     return *database_;
 }
 

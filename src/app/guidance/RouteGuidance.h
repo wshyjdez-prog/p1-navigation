@@ -23,7 +23,6 @@
 #include <QStringList>
 #include <QVector>
 
-#include <cstdint>
 #include <optional>
 
 namespace p1::app {

@@ -5,6 +5,7 @@
 //   2. 其余交给当前地图理解（MapDataSource::understand）：离线地图在本机，在线地图在服务端，
 //      两者用同一个函数，返回要说的话和要做的操作；收藏名只在本机查，不发给服务端；
 //   3. 更换目的地或清除路线时先显示确认条，回答“确认”后才执行。
+// 识别的词表（固定短句和附近的地名）在开始听时检查，地图或位置变了就在工作线程重新取，见 refreshVoiceNames()。
 // 理解在工作线程进行；新指令使旧的作废。理解或确认期间起终点、导航或地图变了，就不再执行。
 // 参照位置：导航中为车辆位置，否则为最近一次系统定位，都没有时用起点。
 #include "app/MainWindow.h"
@@ -14,6 +15,8 @@
 #include "app/user/UserDataService.h"
 #include "app/voice/VoiceInterpreter.h"
 #include "app/voice/VoiceNavigationBridge.h"
+#include "app/voice/VoiceService.h"
+#include "protocol/MapProtocol.h"
 #include "ui/common/Theme.h"
 
 #include <QCoreApplication>
@@ -29,6 +32,7 @@ using protocol::VoiceActionType;
 
 namespace {
 constexpr int kQuestionMs = 30000;
+constexpr double kNamesMovedM = 3000;  // 离开这么远才换一批地名
 
 bool callBool(QObject* o, const char* method) {
     bool ok = false;
@@ -42,6 +46,14 @@ std::optional<QPointF> callPoint(QObject* o, const char* method) {
     return v.toPointF();
 }
 void showStatus(QObject* map, const QString& text) { QMetaObject::invokeMethod(map, "showVoiceStatus", Q_ARG(QString, text)); }
+
+// 用“我的位置”代替收藏名去查询之后，把回答里的名称换回来。
+void renameHere(protocol::VoiceReply* r, const QString& name) {
+    const QString here = QStringLiteral("我的位置");
+    for (auto& c : r->candidates) if (c.name == here) { c.name = name; c.kindLabel = QStringLiteral("收藏"); }
+    r->confirmationPrompt.replace(here, name);
+    for (auto* speech : {&r->speech, &r->speechOnConfirm}) if (*speech) (*speech)->text.replace(here, name);
+}
 
 struct Understood {
     protocol::VoiceReply reply;
@@ -67,7 +79,12 @@ void MainWindow::connectVoiceCommands() {
         if (c.kind != VoiceCommandKind::None) closeVoiceQuestion();  // 说了别的指令：之前的问题作废
     });
     connect(map_, SIGNAL(confirmationAnswered(bool)), this, SLOT(answerVoiceQuestion(bool)));
-    connect(qApp, &QCoreApplication::aboutToQuit, this, [this] { if (voicePlaceCancel_) voicePlaceCancel_->store(true); });  // 退出时不等网络
+    connect(qApp, &QCoreApplication::aboutToQuit, this, [this] {  // 退出时不等网络
+        for (const auto& running : {voicePlaceCancel_, voiceNamesCancel_}) if (running) running->store(true);
+    });
+    auto* voice = findChild<VoiceService*>("voiceService");
+    voice->setVocabulary(voicePhrases(), {});
+    connect(voice, &VoiceService::listeningChanged, this, [this](bool on) { if (on) refreshVoiceNames(); });
     connect(workflow_, &NavigationWorkflow::changed, this, [this] {
         if (voiceQuestion_ && !(voiceQuestion_->basis == voiceBasis())) closeVoiceQuestion();
     });
@@ -93,6 +110,31 @@ VoiceSituation MainWindow::voiceSituation() const {
     return s;
 }
 
+void MainWindow::refreshVoiceNames() {
+    const auto map = workflow_->map();
+    const auto s = voiceSituation();
+    const auto origin = s.position ? s.position : s.start ? s.start : s.viewCenter;
+    if (!map || !origin) return;
+    const std::pair key(quint64(workflow_->datasetRevision()), *origin);
+    if (voiceNames_ && voiceNames_->first == key.first &&
+        data::poiDistanceMeters(voiceNames_->second.y(), voiceNames_->second.x(), origin->y(), origin->x()) < kNamesMovedM) return;
+    if (voiceNamesCancel_) voiceNamesCancel_->store(true);
+    const auto token = voiceNamesCancel_ = std::make_shared<std::atomic_bool>(false);
+    voiceNames_ = key;
+    auto* watcher = new QFutureWatcher<std::optional<QStringList>>(this);
+    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, token] {
+        const auto names = watcher->result();
+        watcher->deleteLater();
+        if (token->load()) return;
+        if (names) findChild<VoiceService*>("voiceService")->setVocabulary(voicePhrases(), *names);
+        else voiceNames_.reset();  // 没有地名也能识别，下次再取
+    });
+    watcher->setFuture(QtConcurrent::run([map, at = *origin, token]() -> std::optional<QStringList> {
+        try { return map->placeNames(at, protocol::kMaxPlaceNames, token); }
+        catch (const std::exception&) { return std::nullopt; }
+    }));
+}
+
 MainWindow::VoiceBasis MainWindow::voiceBasis() const {
     return {workflow_->datasetRevision(), callBool(map_, "navigationActive"), workflow_->startPoint(), workflow_->endPoint()};
 }
@@ -115,25 +157,50 @@ void MainWindow::understandVoice(const VoiceCommand& c) {
     if (voicePlaceCancel_) voicePlaceCancel_->store(true);
     auto token = std::make_shared<std::atomic_bool>(false);
     voicePlaceCancel_ = token;
-    const auto situation = voiceSituation();
+    auto situation = voiceSituation();
     const auto basis = voiceBasis();
-    std::optional<protocol::VoiceCandidate> favorite;
-    if (mayNameFavorite(c.kind))
-        if (const auto saved = userData_->findFavorite(c.argument.trimmed()))
-            favorite = protocol::VoiceCandidate{saved->name, QStringLiteral("收藏"), QPointF(saved->lon, saved->lat), {}};
+    const auto saved = [this](const QString& name) -> std::optional<protocol::VoiceCandidate> {
+        const auto found = meansHere(name) ? std::nullopt : userData_->findFavorite(name.trimmed());
+        return found ? std::optional(protocol::VoiceCandidate{found->name, QStringLiteral("收藏"), QPointF(found->lon, found->lat), {}}) : std::nullopt;
+    };
     const auto map = workflow_->map();
-    if (favorite || !map) return receiveVoiceReply(interpretVoiceCommand(c, situation, {}, favorite), basis);  // 不需要查地图
+    const auto favorite = mayNameFavorite(c.kind) ? saved(c.argument) : std::nullopt;
+    if (favorite || !map) return receiveVoiceReply(interpretVoiceCommand(c, situation, favorite), basis);  // 不需要查地图
+    QStringList heard{c.heard};
+    QString hereMeans;
+    if (c.kind == VoiceCommandKind::RouteBetween) {
+        // 两端都知道时直接回答；只知道一端时把它当作“这里”，只查另一端。
+        const auto from = saved(c.argument), to = saved(c.destination);
+        const bool fromHere = meansHere(c.argument);
+        if (to && (from || fromHere)) {
+            if (from) situation.position = from->at;
+            auto reply = interpretVoiceCommand({c.kind, QStringLiteral("这里"), c.heard, c.destination}, situation, to);
+            if (from) renameHere(&reply, from->name);
+            return receiveVoiceReply(reply, basis);
+        }
+        if (from) heard = QStringList{QStringLiteral("从这里到") + c.destination};
+        if (to) heard = QStringList{QStringLiteral("从%1到这里").arg(c.argument)};
+        if (const auto& known = from ? from : to) { situation.position = known->at; hereMeans = known->name; }
+    } else {
+        for (const auto& text : c.candidates) {
+            const auto other = parseVoiceCommand(text);
+            if (text != c.heard && !(mayNameFavorite(other.kind) && saved(other.argument))) heard.append(text);
+        }
+        // 保持候选原来的顺序：排在前面、但听不懂的那些也有用。
+        std::stable_sort(heard.begin(), heard.end(), [&](const QString& a, const QString& b) { return c.candidates.indexOf(a) < c.candidates.indexOf(b); });
+    }
     showStatus(map_, c.argument.isEmpty() ? QStringLiteral("正在处理“%1”…").arg(c.heard.trimmed()) : QStringLiteral("正在查找%1…").arg(c.argument));
     auto* watcher = new QFutureWatcher<Understood>(this);
-    connect(watcher, &QFutureWatcher<Understood>::finished, this, [this, watcher, token, basis] {
-        const Understood r = watcher->result();
+    connect(watcher, &QFutureWatcher<Understood>::finished, this, [this, watcher, token, basis, hereMeans] {
+        Understood r = watcher->result();
+        if (!hereMeans.isEmpty()) renameHere(&r.reply, hereMeans);
         watcher->deleteLater();
         if (token->load()) return;
         if (r.error.isEmpty()) receiveVoiceReply(r.reply, basis);
         else voiceReply(QStringLiteral("无法处理这条指令：%1").arg(r.error), true);
     });
-    watcher->setFuture(QtConcurrent::run([map, text = c.heard, situation, token]() -> Understood {
-        try { return {map->understand(text, situation, token), {}}; }
+    watcher->setFuture(QtConcurrent::run([map, heard, situation, token]() -> Understood {
+        try { return {map->understand(heard, situation, token), {}}; }
         catch (const std::exception& e) { return {{}, QString::fromUtf8(e.what())}; }
     }));
 }

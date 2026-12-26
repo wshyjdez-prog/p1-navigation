@@ -157,6 +157,7 @@ bool readLayer(Reader in, VectorLayer* layer) {
     if (!in.ok || !ok || layer->extent < 1) return false;
     for (auto part : features) {
         VectorFeature f;
+        quint64 type = f.type;
         std::optional<Reader> geometry;
         while (part.more()) {
             const auto key = part.varint();
@@ -172,13 +173,15 @@ bool readLayer(Reader in, VectorLayer* layer) {
                 if (!tags.ok) return false;
                 break;
             }
-            case 3 << 3 | Varint: f.type = VectorFeature::Type(part.varint()); break;
+            case 3 << 3 | Varint: type = part.varint(); break;
             case 4 << 3 | Bytes: geometry = part.nested(); break;
             default: part.skip(int(key & 7));
             }
         }
         if (!part.ok || (geometry && !readGeometry(*geometry, &f))) return false;
-        if (f.type >= VectorFeature::Point && f.type <= VectorFeature::Polygon) layer->features.append(std::move(f));
+        if (type < VectorFeature::Point || type > VectorFeature::Polygon) continue;  // 不认识的种类
+        f.type = VectorFeature::Type(type);
+        layer->features.append(std::move(f));
     }
     return true;
 }

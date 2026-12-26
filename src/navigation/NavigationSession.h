@@ -126,7 +126,6 @@ public:
     // 关闭时：不自动应答，完全依赖外部匹配器（3 号真实 MapMatcher / 脚本化
     // 测试匹配器）。无已知路线时不应答（无证据）。
     void setBuiltinDeviationEnabled(bool enabled) { builtinDeviation_ = enabled; }
-    bool builtinDeviationEnabled() const { return builtinDeviation_; }
 
     // ── 观测（转发状态机） ──────────────────────────────────────────────────
     p1::contracts::NavigationStatus status() const;

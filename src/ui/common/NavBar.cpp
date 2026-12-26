@@ -6,7 +6,6 @@
 #include <QLinearGradient>
 #include <QPainter>
 
-#include <algorithm>
 
 namespace p1::ui {
 namespace {

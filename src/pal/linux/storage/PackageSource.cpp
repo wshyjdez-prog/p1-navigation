@@ -150,6 +150,13 @@ qint64 LocalMirrorPackageSource::readRange(const QString& packageId, const QStri
             listed = true;
             break;
         }
+        for (const contracts::OfflineFileDelta& delta : file.deltas) {
+            if (delta.path != relativePath) continue;
+            entry.path = delta.path;
+            entry.bytes = delta.bytes;
+            entry.sha256 = delta.sha256;
+            listed = true;
+        }
     }
     if (!listed) {
         fail(error, contracts::StorageErrorCode::NotFound,

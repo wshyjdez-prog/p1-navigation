@@ -36,9 +36,6 @@ public:
     // 同上，按分量传入（4 号 main 分支的调用形式，合并时保留）。
     std::optional<p1::contracts::GeoCoordinate> inverse(double xM, double yM) const { return inverse({xM, yM}); }
 
-    // 投影定义与实现库，供日志/文档。
-    const char* definition() const;
-
     struct Impl;
 
 private:

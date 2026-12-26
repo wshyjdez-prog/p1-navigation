@@ -3,10 +3,8 @@
 #include "StorageIo.h"
 
 #include <QByteArray>
-#include <QStringList>
 
 #include <cmath>
-#include <limits>
 
 namespace p1::storage {
 namespace contracts = p1::contracts;
@@ -130,14 +128,6 @@ bool UserDataStore::initialize(contracts::StorageError* error) {
     // 后续 schema 升级在此按 version 递增追加迁移，不得跳过中间版本。
     if (!database_.setUserVersion(kUserDataSchemaVersion, error)) return false;
     return transaction.commit(error);
-}
-
-int UserDataStore::schemaVersion(contracts::StorageError* error) const {
-    if (error) error->clear();
-    std::lock_guard<std::mutex> lock(mutex_);
-    int version = 0;
-    if (!database_.userVersion(&version, error)) return -1;
-    return version;
 }
 
 bool UserDataStore::setPreference(const QString& scope, const QString& key, const QString& value,

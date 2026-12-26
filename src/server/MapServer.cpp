@@ -3,6 +3,7 @@
 #include "app/RoutePlanning.h"
 #include "app/guidance/RouteGuidance.h"
 #include "app/voice/VoiceInterpreter.h"
+#include "app/voice/VoiceSound.h"
 #include "contracts/ImportedDataset.h"
 #include "protocol/Protocol.h"
 #include "server/DatasetCatalog.h"
@@ -14,7 +15,6 @@
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QFile>
-#include <QRegularExpression>
 #include <QStandardPaths>
 #include <QUrlQuery>
 #include <QJsonDocument>
@@ -187,9 +187,12 @@ struct MapServer::Impl {
     HttpResponse health(const HttpRequest& request);
     HttpResponse datasets(const HttpRequest& request);
     HttpResponse datasetFile(const HttpRequest& request, const std::string& id);
+    HttpResponse datasetDelta(const HttpRequest& request, const std::string& id, const std::string& base);
+    HttpResponse sendFile(const HttpRequest& request, int fd, const DatasetCatalog::File& source, const char* contentType);
     HttpResponse tile(const HttpRequest& request);
     HttpResponse placesByAddress(const HttpRequest& request, const QString& id);
     HttpResponse placesByBody(const HttpRequest& request, const QString& id);
+    HttpResponse placeNames(const HttpRequest& request, const QString& id);
     HttpResponse places(const HttpRequest& request, const QString& id, const protocol::PoiQuery& query);
     HttpResponse route(const HttpRequest& request);
     HttpResponse startNavigation(const HttpRequest& request);
@@ -277,6 +280,9 @@ HttpResponse MapServer::Impl::handle(const HttpRequest& request) {
     } else if (is(3, "datasets") && parts[2] == "file") {
         route = "/datasets/{id}/file";
         run = [&] { return datasetFile(request, parts[1]); };
+    } else if (is(4, "datasets") && parts[2] == "deltas") {
+        route = "/datasets/{id}/deltas/{sha256}";
+        run = [&] { return datasetDelta(request, parts[1], parts[3]); };
     } else if (is(3, "datasets") && parts[2] == "pois") {
         route = "/datasets/{id}/pois";
         run = [&] { return placesByAddress(request, QString::fromStdString(parts[1])); };
@@ -284,6 +290,10 @@ HttpResponse MapServer::Impl::handle(const HttpRequest& request) {
         route = "/datasets/{id}/pois/search";
         method = "POST";
         run = [&] { return placesByBody(request, QString::fromStdString(parts[1])); };
+    } else if (is(4, "datasets") && parts[2] == "pois" && parts[3] == "names") {
+        route = "/datasets/{id}/pois/names";
+        method = "POST";
+        run = [&] { return placeNames(request, QString::fromStdString(parts[1])); };
     } else if (is(5, "tiles")) {
         route = "/tiles/{dataset}/{z}/{x}/{y}" + std::string(isVectorTile(request.path) ? ".mvt" : ".png");
         run = [&] { return tile(request); };
@@ -397,6 +407,16 @@ HttpResponse MapServer::Impl::placesByBody(const HttpRequest& request, const QSt
     QString problem;
     if (!protocol::parsePoiQuery(QByteArray::fromStdString(request.body), &q, &problem)) return error(ErrorCode::InvalidRequest, problem, request.requestId);
     return places(request, id, q);
+}
+
+HttpResponse MapServer::Impl::placeNames(const HttpRequest& request, const QString& id) {
+    QPointF origin;
+    int limit = 0;
+    QString problem;
+    if (!protocol::parsePlaceNamesQuery(QByteArray::fromStdString(request.body), &origin, &limit, &problem)) return error(ErrorCode::InvalidRequest, problem, request.requestId);
+    const auto map = maps.find(id);
+    if (!map) return error(ErrorCode::DatasetNotFound, QStringLiteral("没有这个地图"), request.requestId);
+    return json(protocol::placeNamesBody(app::PlaceNames::of(map->dataset().cachePath, request.cancelled)->nearest(origin, limit)));
 }
 
 HttpResponse MapServer::Impl::places(const HttpRequest& request, const QString& id, const protocol::PoiQuery& q) {
@@ -520,7 +540,7 @@ HttpResponse MapServer::Impl::voiceCommand(const HttpRequest& request) {
         if (!s.position && session.position) s.position = session.position->at;
         if (!s.destination && session.route) s.destination = session.route->polyline.last();
     }
-    return json(protocol::voiceReplyBody(app::interpretVoiceCommand(app::parseVoiceCommand(query.text), s, app::placesIn(map->dataset().cachePath, request.cancelled))));
+    return json(protocol::voiceReplyBody(app::interpretHeard(QStringList{query.text} + query.alternatives, s, app::placesIn(map->dataset().cachePath, request.cancelled))));
 }
 
 HttpResponse MapServer::Impl::navigation(const HttpRequest& request, const std::string& session, const std::string& what) {
@@ -607,13 +627,26 @@ HttpResponse MapServer::Impl::datasetFile(const HttpRequest& request, const std:
     auto entry = catalog.find(QString::fromStdString(id));
     if (!entry) return error(ErrorCode::DatasetNotFound, QStringLiteral("没有这个地图"), request.requestId);
     const int fd = catalog.open(&*entry);
+    if (fd < 0 && catalog.find(entry->info.id)) return error(ErrorCode::MapPreparing, QStringLiteral("服务器正在核对刚更新的地图，请稍后再试"), request.requestId);
     if (fd < 0) return error(ErrorCode::DatasetNotFound, QStringLiteral("没有这个地图"), request.requestId);
+    return sendFile(request, fd, *entry, "application/vnd.sqlite3");
+}
+
+HttpResponse MapServer::Impl::datasetDelta(const HttpRequest& request, const std::string& id, const std::string& base) {
+    DatasetCatalog::File delta;
+    const int fd = catalog.openDelta(QString::fromStdString(id), QString::fromStdString(base), &delta);
+    if (fd < 0) return error(ErrorCode::NotFound, QStringLiteral("没有适用于这个旧版本的更新包，请下载整份地图"), request.requestId);
+    return sendFile(request, fd, delta, "application/zstd");
+}
+
+// 发送整个文件或其中一段；fd 由本函数负责关闭。
+HttpResponse MapServer::Impl::sendFile(const HttpRequest& request, int fd, const DatasetCatalog::File& source, const char* contentType) {
     auto file = std::make_shared<FileSlice>(fd, 0, 0, nullptr);  // 提前返回时由它关闭文件
 
-    const auto size = std::uint64_t(entry->info.totalBytes);
-    const std::string etag = "\"" + entry->info.files.first().sha256.toStdString() + "\"";
+    const auto size = std::uint64_t(source.bytes);
+    const std::string etag = "\"" + source.sha256.toStdString() + "\"";
     HttpResponse r;
-    r.contentType = "application/vnd.sqlite3";
+    r.contentType = contentType;
     r.headers.emplace_back("Accept-Ranges", "bytes");
     r.headers.emplace_back("ETag", etag);
     r.headers.emplace_back("Cache-Control", "no-cache");

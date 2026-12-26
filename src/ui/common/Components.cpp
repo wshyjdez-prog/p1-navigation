@@ -162,7 +162,7 @@ void IconButton::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     const QRectF r = QRectF(rect()).adjusted(2, 2, -2, -2);
-    QColor ink = ink_.isValid() ? ink_ : QColor(chrome ? (accented_ ? c.chromeAccent : c.chromeMuted) : (accented_ ? c.primary : c.text));
+    QColor ink(chrome ? (accented_ ? c.chromeAccent : c.chromeMuted) : (accented_ ? c.primary : c.text));
     if (!isEnabled()) ink.setAlpha(100);
     if (filled_) {
         p.setPen(Qt::NoPen);

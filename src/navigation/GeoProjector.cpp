@@ -14,9 +14,8 @@ using LonLat = bg::model::point<double, 2, bg::cs::geographic<bg::degree>>;
 using XY = bg::model::point<double, 2, bg::cs::cartesian>;
 
 struct GeoProjector::Impl {
-    std::string definition;
     bg::srs::projection<> projection;
-    explicit Impl(std::string def) : definition(std::move(def)), projection(bg::srs::proj4(definition)) {}
+    explicit Impl(const std::string& definition) : projection(bg::srs::proj4(definition)) {}
 };
 
 namespace {
@@ -66,7 +65,5 @@ std::optional<p1::contracts::GeoCoordinate> GeoProjector::inverse(p1::algorithms
     if (!std::isfinite(c.latitudeDeg) || !std::isfinite(c.longitudeDeg)) return std::nullopt;
     return c;
 }
-
-const char* GeoProjector::definition() const { return impl_->definition.c_str(); }
 
 } // namespace p1::navigation

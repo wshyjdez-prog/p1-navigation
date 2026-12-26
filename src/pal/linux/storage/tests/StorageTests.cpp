@@ -1,5 +1,6 @@
 #include <QtTest>
 
+#include "FileDelta.h"
 #include "AsyncStorageService.h"
 #include "LinuxStorageAdapter.h"
 #include "OfflinePackage.h"
@@ -21,7 +22,9 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLockFile>
 #include <QMap>
+#include <QRandomGenerator>
 #include <QSemaphore>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -213,6 +216,13 @@ private slots:
     void asyncCancelReportsCancelled();
     void updateHooksAndDownloadReuse();
     void updateRefusesWithoutSpace();
+    void killedUpdateIsRecovered();
+    void killedInstallLeftoversAreHandled();
+    void fileDeltaRoundTripAndDamage();
+    void updateDownloadsOnlyTheDelta();
+    void unusableDeltaFallsBackToWholeFile_data();
+    void unusableDeltaFallsBackToWholeFile();
+    void interruptedDeltaResumes();
     void closingServiceStopsRunningDownload();
 
 private:
@@ -1412,6 +1422,300 @@ void StorageTests::updateRefusesWithoutSpace() {
     QVERIFY(!adapter.offline().updateFromSource(*source, QStringLiteral("space"), {}, {}, nullptr, &error));
     QCOMPARE(int(error.code), int(StorageErrorCode::NoSpace));
     QVERIFY(source->readOffsets(QStringLiteral("data/blob.bin")).isEmpty());
+}
+
+// 下载完成、启用之前被强制结束：下次启动不留下暂存目录，已下载的内容不用重新下载。
+void StorageTests::killedUpdateIsRecovered() {
+    const QString id = QStringLiteral("killed"), path = QStringLiteral("data/blob.bin");
+    const QByteArray content(5000, 'n');
+    QString v1Directory;
+    auto v1 = memorySource(QStringLiteral("killed-v1"), id, QStringLiteral("1.0.0"), {{path, QByteArrayLiteral("old")}}, &v1Directory);
+    auto v2 = memorySource(QStringLiteral("killed-v2"), id, QStringLiteral("2.0.0"), {{path, content}}, nullptr);
+    QVERIFY(v1 && v2);
+    const StoragePaths paths = isolatedPaths();
+    const QDir packages(paths.userPackageRoot);
+    auto hidden = [&] { return packages.entryList({QStringLiteral(".*")}, QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot); };
+    const QString partial = paths.cacheRoot + QStringLiteral("/downloads/killed/data/blob.bin");
+    StorageError error;
+    QString staging;
+    {
+        LinuxStorageAdapter adapter(paths);
+        QVERIFY(openAdapter(adapter, nullptr));
+        QVERIFY(adapter.offline().installPackage(v1Directory, {}, {}, &error));
+        p1::contracts::PackageUpdateOptions options;
+        options.readyToPublish = [&](const std::function<bool()>&) {
+            // 保留一份此刻的暂存目录：强制结束后磁盘上就是这个样子。
+            staging = hidden().value(0);
+            const QString copy = temporary_->path() + QStringLiteral("/snapshot/data");
+            return !(QDir().mkpath(copy) && QFile::copy(packages.filePath(staging + QLatin1Char('/') + path), copy + QStringLiteral("/blob.bin")));
+        };
+        QVERIFY(!adapter.offline().updateFromSource(*v2, id, options, {}, nullptr, &error));
+        QCOMPARE(int(error.code), int(StorageErrorCode::Cancelled));
+    }
+    QVERIFY(QFile::remove(partial));
+    QVERIFY(QDir().rename(temporary_->path() + QStringLiteral("/snapshot"), packages.filePath(staging)));
+    QVERIFY(packages.mkpath(QStringLiteral(".killed.staging-0123456789abcdef0123456789abcdef/data")));  // 1.1.0 及以前留下的
+    v2->resetOffsets();
+    {
+        // 另一个程序正在处理这个包时不能动它的目录。
+        QLockFile other(paths.cacheRoot + QStringLiteral("/downloads/.killed.lock"));
+        QVERIFY(other.tryLock(0));
+        LinuxStorageAdapter adapter(paths);
+        QVERIFY(openAdapter(adapter, nullptr));
+        QCOMPARE(hidden().size(), 2);
+        QVERIFY(!adapter.offline().installPackage(v1Directory, {}, {}, &error));
+        QCOMPARE(int(error.code), int(StorageErrorCode::AlreadyExists));
+        p1::contracts::PackageInstallOptions replace;
+        replace.replaceExisting = true;
+        QVERIFY(!adapter.offline().installPackage(v1Directory, replace, {}, &error));
+        QCOMPARE(int(error.code), int(StorageErrorCode::Busy));
+    }
+    LinuxStorageAdapter adapter(paths);
+    QVERIFY(openAdapter(adapter, nullptr));
+    QCOMPARE(hidden(), QStringList());
+    QCOMPARE(QFileInfo(partial).size(), qint64(content.size()));
+    QVERIFY2(adapter.offline().updateFromSource(*v2, id, {}, {}, nullptr, &error), qPrintable(error.toString()));
+    QVERIFY(v2->readOffsets(path).isEmpty());
+    QByteArray read;
+    QVERIFY(adapter.offline().readResource(id, path, &read, &error));
+    QCOMPARE(read, content);
+}
+
+void StorageTests::killedInstallLeftoversAreHandled() {
+    const QString id = QStringLiteral("swap");
+    const QString directory = buildPackage(QStringLiteral("swap"), id, QStringLiteral("1.0.0"), QByteArrayLiteral("old"), QStringLiteral("data/a.bin"));
+    QVERIFY(!directory.isEmpty());
+    const StoragePaths paths = isolatedPaths();
+    QDir packages(paths.userPackageRoot);
+    StorageError error;
+    {
+        LinuxStorageAdapter adapter(paths);
+        QVERIFY(openAdapter(adapter, nullptr));
+        QVERIFY(adapter.offline().installPackage(directory, {}, {}, &error));
+    }
+    // 旧版已移开、新版还没就位：恢复旧版。
+    QVERIFY(packages.rename(QStringLiteral("swap"), QStringLiteral(".swap.backup-1")));
+    LinuxStorageAdapter adapter(paths);
+    QVERIFY(openAdapter(adapter, nullptr));
+    QByteArray read;
+    QVERIFY(adapter.offline().readResource(id, QStringLiteral("data/a.bin"), &read, &error));
+    QCOMPARE(read, QByteArrayLiteral("old"));
+    // 新版已就位：备份、没删完的回收目录都清掉；其他隐藏目录不动。
+    for (const char* name : {".swap.backup-2", ".swap.trash-3", ".swap.staging-4", ".notes"}) QVERIFY(packages.mkpath(QLatin1String(name)));
+    LinuxStorageAdapter reopened(paths);
+    QVERIFY(openAdapter(reopened, nullptr));
+    QCOMPARE(packages.entryList(QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot, QDir::Name), QStringList({QStringLiteral(".notes"), id}));
+}
+
+namespace {
+QByteArray noise(int size, quint32 seed) {
+    QByteArray bytes(size, Qt::Uninitialized);
+    QRandomGenerator generator(seed);
+    for (char& c : bytes) c = char(generator.bounded(256));
+    return bytes;
+}
+// 新版：中间插入一段、改几处、删一段，其余与旧版相同。
+QByteArray edited(QByteArray bytes, quint32 seed) {
+    bytes.insert(bytes.size() / 2, noise(3000, seed));
+    for (int i = 1; i < 20; ++i) bytes[i * 9973 % bytes.size()] = char(i);
+    return bytes.remove(1000, 77);
+}
+bool writeAll(const QString& path, const QByteArray& bytes) {
+    QFile file(path);
+    return QDir().mkpath(QFileInfo(path).absolutePath()) && file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+}
+QByteArray readAll(const QString& path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+// 让来源提供由 before 更新的差量；返回差量内容。
+QByteArray offerDelta(MemoryPackageSource& source, const QString& path, const QByteArray& before, const QString& scratch) {
+    const QString a = scratch + QStringLiteral("/a"), b = scratch + QStringLiteral("/b"), d = scratch + QStringLiteral("/d");
+    if (!writeAll(a, before) || !writeAll(b, source.payloads.value(path)) || !p1::storage::makeFileDelta(a, b, d, nullptr)) return {};
+    const QByteArray delta = readAll(d);
+    source.payloads.insert(QStringLiteral("deltas/x.zst"), delta);
+    for (auto& file : source.package.files)
+        if (file.path == path) file.deltas = {{QString::fromLatin1(sha256(before)), QStringLiteral("deltas/x.zst"), delta.size(), QString::fromLatin1(sha256(delta))}};
+    return delta;
+}
+} // namespace
+
+void StorageTests::fileDeltaRoundTripAndDamage() {
+    const QString a = temporary_->filePath(QStringLiteral("a")), b = temporary_->filePath(QStringLiteral("b")),
+                  d = temporary_->filePath(QStringLiteral("d")), out = temporary_->filePath(QStringLiteral("out"));
+    const QByteArray before = noise(300000, 1), after = edited(before, 2);
+    QVERIFY(writeAll(a, before) && writeAll(b, after));
+    StorageError error;
+    QVERIFY2(p1::storage::makeFileDelta(a, b, d, &error), qPrintable(error.toString()));
+    const QByteArray delta = readAll(d);
+    QVERIFY2(delta.size() < 8000, QByteArray::number(delta.size()).constData());
+    QVERIFY(writeAll(out, QByteArray(400000, 'x')));  // 覆盖已有的、更长的文件
+    QVERIFY2(p1::storage::applyFileDelta(a, d, out, after.size(), &error), qPrintable(error.toString()));
+    QCOMPARE(readAll(out), after);
+
+    // 长度不符、旧文件不对、差量损坏或截断：报错，不留下输出，旧文件不变。
+    QVERIFY(!p1::storage::applyFileDelta(a, d, out, after.size() + 1, &error));
+    QCOMPARE(int(error.code), int(StorageErrorCode::CorruptData));
+    QVERIFY(!p1::storage::applyFileDelta(b, d, out, after.size(), &error));
+    QVERIFY(!QFile::exists(out));
+    for (int i = 0; i < 60; ++i) {
+        QByteArray broken = delta;
+        if (i % 2) broken.truncate(broken.size() * i / 60);
+        else broken[broken.size() * i / 60] = char(broken[broken.size() * i / 60] ^ (1 << (i / 2 % 8)));
+        QVERIFY(writeAll(d, broken));
+        if (p1::storage::applyFileDelta(a, d, out, after.size(), &error)) QCOMPARE(readAll(out), after);
+        else QVERIFY(!QFile::exists(out));
+    }
+    QCOMPARE(readAll(a), before);
+    // 旧文件为空也能用。
+    QVERIFY(writeAll(a, {}) && p1::storage::makeFileDelta(a, b, d, &error) && p1::storage::applyFileDelta(a, d, out, after.size(), &error));
+    QCOMPARE(readAll(out), after);
+}
+
+void StorageTests::updateDownloadsOnlyTheDelta() {
+    const QString id = QStringLiteral("delta"), path = QStringLiteral("data/blob.bin");
+    const QByteArray before = noise(300000, 3), after = edited(before, 4);
+    QString v1Directory;
+    auto v1 = memorySource(QStringLiteral("delta-v1"), id, QStringLiteral("1.0.0"), {{path, before}}, &v1Directory);
+    auto v2 = memorySource(QStringLiteral("delta-v2"), id, QStringLiteral("2.0.0"), {{path, after}}, nullptr);
+    QVERIFY(v1 && v2);
+    const QByteArray delta = offerDelta(*v2, path, before, temporary_->filePath(QStringLiteral("scratch")));
+    QVERIFY(!delta.isEmpty());
+    // 清单能写出并读回差量；不合法的条目忽略。
+    OfflinePackageInfo parsed;
+    StorageError error;
+    QVERIFY(p1::storage::OfflinePackage::parseManifest(p1::storage::OfflinePackage::serializeManifest(v2->package), &parsed, &error));
+    QCOMPARE(parsed.files.first().deltas.size(), 1);
+    QCOMPARE(parsed.files.first().deltas.first().bytes, qint64(delta.size()));
+    auto unsafe = v2->package;
+    unsafe.files.first().deltas.first().path = QStringLiteral("../x");
+    QVERIFY(p1::storage::OfflinePackage::parseManifest(p1::storage::OfflinePackage::serializeManifest(unsafe), &parsed, &error));
+    QVERIFY(parsed.files.first().deltas.isEmpty());
+
+    LinuxStorageAdapter adapter(isolatedPaths());
+    QVERIFY(openAdapter(adapter, nullptr));
+    // 没有旧版时下载整份。
+    p1::contracts::PackageUpdatePlan plan;
+    QVERIFY(adapter.offline().planUpdate(*v2, id, {}, &plan, &error));
+    QCOMPARE(plan.transferBytes(), qint64(after.size()));
+    QVERIFY(adapter.offline().installPackage(v1Directory, {}, {}, &error));
+    QVERIFY(adapter.offline().planUpdate(*v2, id, {}, &plan, &error));
+    QCOMPARE(plan.transferBytes(), qint64(delta.size()));
+    QVERIFY2(adapter.offline().updateFromSource(*v2, id, {}, {}, nullptr, &error), qPrintable(error.toString()));
+    QVERIFY(v2->readOffsets(path).isEmpty());
+    QCOMPARE(v2->readOffsets(QStringLiteral("deltas/x.zst")), QVector<qint64>{0});
+    QByteArray read;
+    QVERIFY(adapter.offline().readResource(id, path, &read, &error));
+    QCOMPARE(read, after);
+    OfflinePackageInfo installed;
+    QVERIFY(adapter.offline().packageInfo(id, &installed, &error));
+    QVERIFY(installed.files.first().deltas.isEmpty());  // 本机没有差量文件
+    QCOMPARE(QDir(installed.rootPath).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot, QDir::Name), QStringList({QStringLiteral("data"), QStringLiteral("manifest.json")}));
+    QVERIFY(!QFileInfo::exists(adapter.paths().cacheRoot + QStringLiteral("/downloads/delta")));
+    QVERIFY(adapter.offline().verifyPackage(id, nullptr, {}, &error));
+}
+
+void StorageTests::unusableDeltaFallsBackToWholeFile_data() {
+    QTest::addColumn<QString>("fault");
+    for (const char* fault : {"missing", "damaged", "wrong-content", "local-file-changed", "other-version"}) QTest::newRow(fault) << QString::fromLatin1(fault);
+}
+
+void StorageTests::unusableDeltaFallsBackToWholeFile() {
+    QFETCH(QString, fault);
+    const QString id = QStringLiteral("fallback"), path = QStringLiteral("data/blob.bin"), deltaPath = QStringLiteral("deltas/x.zst");
+    const QByteArray before = noise(200000, 5), after = edited(before, 6);
+    QString v1Directory;
+    auto v1 = memorySource(QStringLiteral("fallback-v1"), id, QStringLiteral("1.0.0"), {{path, before}}, &v1Directory);
+    auto v2 = memorySource(QStringLiteral("fallback-v2"), id, QStringLiteral("2.0.0"), {{path, after}}, nullptr);
+    QVERIFY(v1 && v2 && !offerDelta(*v2, path, before, temporary_->filePath(QStringLiteral("scratch"))).isEmpty());
+    LinuxStorageAdapter adapter(isolatedPaths());
+    QVERIFY(openAdapter(adapter, nullptr));
+    StorageError error;
+    QVERIFY(adapter.offline().installPackage(v1Directory, {}, {}, &error));
+    auto& offered = v2->package.files.first().deltas.first();
+    if (fault == QLatin1String("missing")) v2->payloads.remove(deltaPath);
+    else if (fault == QLatin1String("damaged")) v2->payloads[deltaPath][100] = char(v2->payloads[deltaPath][100] ^ 1);
+    else if (fault == QLatin1String("wrong-content")) {
+        // 差量完好，但还原出的不是清单所列的内容。
+        const QByteArray other = QByteArray(after).replace(5000, 4, "oops");
+        const QString scratch = temporary_->filePath(QStringLiteral("scratch"));
+        QVERIFY(writeAll(scratch + QStringLiteral("/b"), other) &&
+                p1::storage::makeFileDelta(scratch + QStringLiteral("/a"), scratch + QStringLiteral("/b"), scratch + QStringLiteral("/d"), &error));
+        v2->payloads[deltaPath] = readAll(scratch + QStringLiteral("/d"));
+        offered.bytes = v2->payloads[deltaPath].size();
+        offered.sha256 = QString::fromLatin1(sha256(v2->payloads[deltaPath]));
+    } else if (fault == QLatin1String("local-file-changed")) {
+        QVERIFY(writeAll(adapter.offline().resourcePath(id, path), QByteArray(before).replace(150000, 4, "oops")));
+    } else offered.baseSha256 = QString(64, QLatin1Char('0'));
+    QStringList log;
+    p1::contracts::StorageCallbacks callbacks;
+    callbacks.log = [&](const QString& line) { log.append(line); };
+    QVERIFY2(adapter.offline().updateFromSource(*v2, id, {}, callbacks, nullptr, &error), qPrintable(error.toString()));
+    QCOMPARE(v2->readOffsets(path), QVector<qint64>{0});
+    QCOMPARE(log.filter(QStringLiteral("改为整份下载")).size(), fault == QLatin1String("other-version") ? 0 : 1);
+    QByteArray read;
+    QVERIFY(adapter.offline().readResource(id, path, &read, &error));
+    QCOMPARE(read, after);
+}
+
+void StorageTests::interruptedDeltaResumes() {
+    const QString id = QStringLiteral("resume"), path = QStringLiteral("data/blob.bin"), deltaPath = QStringLiteral("deltas/x.zst");
+    const QByteArray before = noise(300000, 7), after = edited(before, 8) + noise(100000, 9);  // 差量超过 3 个 32 KiB 数据块
+    QString v1Directory;
+    auto v1 = memorySource(QStringLiteral("resume-v1"), id, QStringLiteral("1.0.0"), {{path, before}}, &v1Directory);
+    auto v2 = memorySource(QStringLiteral("resume-v2"), id, QStringLiteral("2.0.0"), {{path, after}}, nullptr);
+    QVERIFY(v1 && v2);
+    const QByteArray delta = offerDelta(*v2, path, before, temporary_->filePath(QStringLiteral("scratch")));
+    const StoragePaths paths = isolatedPaths();
+    StorageError error;
+    std::atomic_bool stop{false};
+    p1::contracts::StorageCallbacks callbacks;
+    callbacks.cancelled = [&] { return stop.load(); };
+    QByteArray read;
+    {
+        LinuxStorageAdapter adapter(paths);
+        QVERIFY(openAdapter(adapter, nullptr));
+        QVERIFY(adapter.offline().installPackage(v1Directory, {}, {}, &error));
+        // 下载差量途中取消。
+        callbacks.progress = [&](int, const QString& stage) { if (stage == QLatin1String("memory-read")) stop = true; };
+        QVERIFY(!adapter.offline().updateFromSource(*v2, id, {}, callbacks, nullptr, &error));
+        QCOMPARE(int(error.code), int(StorageErrorCode::Cancelled));
+        QVERIFY(adapter.offline().readResource(id, path, &read, &error));
+        QCOMPARE(read, before);
+        // 从中断处接着下，合并完、核对时再取消。
+        stop = false;
+        v2->resetOffsets();
+        callbacks.progress = [&](int, const QString& stage) { if (stage == QStringLiteral("合并更新")) stop = true; };
+        QVERIFY(!adapter.offline().updateFromSource(*v2, id, {}, callbacks, nullptr, &error));
+        QCOMPARE(int(error.code), int(StorageErrorCode::Cancelled));
+        QCOMPARE(v2->readOffsets(deltaPath), QVector<qint64>{32 * 1024});
+    }
+    // 合并途中被强制结束：不完整的合并结果不能当作已下载的内容。
+    const QByteArray marker = readAll(paths.cacheRoot + QStringLiteral("/downloads/resume/.p1-download"));
+    QVERIFY(!marker.isEmpty());
+    const QString leftover = paths.userPackageRoot + QStringLiteral("/.resume.staging-") + QString::fromLatin1(marker.left(16)) + QStringLiteral("-1");
+    QVERIFY(writeAll(leftover + QStringLiteral("/data/blob.bin.part"), QByteArray(after.size(), '\0')));
+    LinuxStorageAdapter adapter(paths);
+    QVERIFY(openAdapter(adapter, nullptr));
+    QVERIFY(!QFileInfo::exists(leftover));
+    v2->resetOffsets();
+    // 差量已收完，不用再次下载。
+    QVERIFY2(adapter.offline().updateFromSource(*v2, id, {}, {}, nullptr, &error), qPrintable(error.toString()));
+    QVERIFY(!v2->hasAnyRead());
+    QVERIFY(adapter.offline().readResource(id, path, &read, &error));
+    QCOMPARE(read, after);
+
+    // 整份已经下载了大半，剩下的比差量还小：接着下载整份。
+    QVERIFY(adapter.offline().removePackage(id, &error) && adapter.offline().installPackage(v1Directory, {}, {}, &error));
+    const int kept = after.size() - delta.size() / 2;
+    QVERIFY(writeAll(paths.cacheRoot + QStringLiteral("/downloads/resume/data/blob.bin"), after.left(kept)));
+    QVERIFY(writeAll(paths.cacheRoot + QStringLiteral("/downloads/resume/.p1-download"), marker));
+    v2->resetOffsets();
+    QVERIFY2(adapter.offline().updateFromSource(*v2, id, {}, {}, nullptr, &error), qPrintable(error.toString()));
+    QCOMPARE(v2->readOffsets(path), QVector<qint64>{kept});
+    QVERIFY(v2->readOffsets(deltaPath).isEmpty());
+    QVERIFY(adapter.offline().readResource(id, path, &read, &error));
+    QCOMPARE(read, after);
 }
 
 // 关闭程序时正在下载：要求任务停止，而不是等它下完。

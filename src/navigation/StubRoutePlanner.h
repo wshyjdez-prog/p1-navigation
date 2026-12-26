@@ -18,7 +18,6 @@
 // 的度/米边界不变——stub 是"假想的 3 号"，在其内部自算距离与 3 号适配层的职责对应）。
 #include "contracts/NavigationController.h"
 
-#include <QTimer>
 #include <map>
 
 namespace p1::navigation {

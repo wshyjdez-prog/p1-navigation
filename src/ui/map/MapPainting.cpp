@@ -484,6 +484,29 @@ void paintForeground(QPainter& p, const MapContent& c, const MapCamera& camera, 
 }
 }  // namespace
 
+QVector<renderer::MapMarker> sceneMarkers(const MapContent& c, const MapCamera& camera, std::optional<QPointF>& vehicleScreen) {
+    QVector<renderer::MapMarker> markers;
+    const auto& map = c.map;
+    const auto& colors = c.colors;
+    const auto screen = [&](QPointF geo) { return camera.screen(mapProject(geo)); };
+    const auto position = [&](const QString& id, QPointF at, double radius, double heading, double tilt) {
+        markers.append({id, at, renderer::MarkerKind::CurrentPosition, colors.position, QString(), radius, 30, heading, tilt});
+    };
+    const bool driving = map && c.navigation && c.navigation->currentPosition && c.navigation->currentPosition->coordinate.crs == contracts::CoordinateSystem::WGS84;
+    // A start set by 定位到我的位置 is drawn as the position icon instead of the ring.
+    if (map && c.start && !c.startIsMine && !driving) markers.append({"start", screen(*c.start), renderer::MarkerKind::Start, colors.position, "A", 10, 20});
+    if (map && c.end && !c.picking) markers.append({"end", screen(*c.end), renderer::MarkerKind::End, QColor(c.ui.pin), "B", 12, 21});
+    if (map && !driving && (c.mine || (c.startIsMine && c.start))) position("my-position", screen(c.mine ? c.mine->geo : *c.start), 12, -camera.bearing, camera.pitch);
+    if (driving) {
+        const auto& at = c.navigation->currentPosition->coordinate;
+        vehicleScreen = c.vehicle ? camera.screen(c.vehicle->world) : screen({at.longitudeDeg, at.latitudeDeg});
+        const double bearing = c.vehicle ? c.vehicle->bearing : c.navigation->currentPosition->bearingDeg.value_or(0.0);
+        position("current-position", *vehicleScreen, c.vehicle ? 22 : 13, bearing - camera.bearing, camera.pitch * .55);
+    }
+    return markers;
+}
+
+namespace {
 renderer::MapScene buildScene(const MapContent& c, const MapCamera& camera, std::optional<QPointF>& markerScreen) {
     const auto& state = c.state;
     const auto& map = c.map;
@@ -537,25 +560,13 @@ renderer::MapScene buildScene(const MapContent& c, const MapCamera& camera, std:
     const QColor route = c.routeColour.value_or(colors.route);
     if (camera.flat()) line(c.driven ? routeAhead(state.route, *c.driven) : state.route, "astar", route, 9, 12, route.darker(c.dark ? 230 : 132), true);
     line(state.matched, "fmm", colors.matched, 5, 14);
-    const auto position = [&](const QString& id, QPointF at, double radius, double heading, double tilt) {
-        scene.markers.append({id, at, renderer::MarkerKind::CurrentPosition, colors.position, QString(), radius, 30, heading, tilt});
-    };
-    const bool driving = map && c.navigation && c.navigation->currentPosition && c.navigation->currentPosition->coordinate.crs == contracts::CoordinateSystem::WGS84;
-    // A start set by 定位到我的位置 is drawn as the position icon instead of the ring.
-    if (map && c.start && !c.startIsMine && !driving) scene.markers.append({"start", screen(*c.start), renderer::MarkerKind::Start, colors.position, "A", 10, 20});
-    if (map && c.end && !c.picking) scene.markers.append({"end", screen(*c.end), renderer::MarkerKind::End, QColor(c.ui.pin), "B", 12, 21});
-    if (map && !driving && (c.mine || (c.startIsMine && c.start))) position("my-position", screen(c.mine ? c.mine->geo : *c.start), 12, -camera.bearing, camera.pitch);
-    if (driving) {
-        const auto& at = c.navigation->currentPosition->coordinate;
-        markerScreen = c.vehicle ? camera.screen(c.vehicle->world) : screen({at.longitudeDeg, at.latitudeDeg});
-        const double bearing = c.vehicle ? c.vehicle->bearing : c.navigation->currentPosition->bearingDeg.value_or(0.0);
-        position("current-position", *markerScreen, c.vehicle ? 22 : 13, bearing - camera.bearing, camera.pitch * .55);
-    }
+    scene.markers = sceneMarkers(c, camera, markerScreen);
     return scene;
 }
+}  // namespace
 
-Prepared drawFrame(const MapContent& c, quint64 roadsRevision, QRectF view, QSize size, QImage cache, QString key,
-                   QImage previousTile, QString previousTileKey, QImage pyramidBase, QRectF pyramidView) {
+Prepared drawFrame(const MapContent& c, quint64 roadsRevision, QRectF view, QSize size, const QImage& cache, const QString& key,
+                   const QImage& previousTile, const QString& previousTileKey, const QImage& pyramidBase, QRectF pyramidView) {
     QElapsedTimer timer;
     timer.start();
     Prepared out;

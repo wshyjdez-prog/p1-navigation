@@ -1,7 +1,6 @@
 #pragma once
 // 切角面板：右上、左下斜切，其余为小圆角，外带柔和阴影。地图上的浮层都用它，
 // 卡片与按钮共用同一轮廓。
-#include <QBrush>
 #include <QColor>
 #include <QPainterPath>
 #include <QWidget>

@@ -29,7 +29,6 @@
 #include <QDateTime>
 #include <QEventLoop>
 #include <QThread>
-#include <QTimer>
 
 #include <cmath>
 #include <cstdio>

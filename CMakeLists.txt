@@ -79,15 +79,19 @@ add_library(p1_map_tiles STATIC
 target_link_libraries(p1_map_tiles PUBLIC p1_data_import Qt6::Gui PRIVATE p1_protocol SQLite::SQLite3 Qt6::Concurrent)
 # 3D 建筑高度（武汉、新加坡），由 tools/building-heights 生成，随应用分发；桌面程序和服务端都会用到。
 target_compile_definitions(p1_map_tiles PRIVATE "P1_BUILDING_HEIGHTS_SOURCE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/resources/building-heights\"")
-# 文字指令解析、播报文字与地点查找；不依赖语音引擎。
+# 文字指令解析、播报文字与地点查找；不依赖语音引擎。拼音词典编译进程序。
+add_subdirectory(third_party/cpp-pinyin EXCLUDE_FROM_ALL)
 add_library(p1_voice_commands STATIC
     src/app/voice/VoiceCommands.cpp
     src/app/voice/VoiceCommands.h
     src/app/voice/VoiceInterpreter.cpp
     src/app/voice/VoiceInterpreter.h
     src/app/voice/VoicePlaces.cpp
-    src/app/voice/VoicePlaces.h)
-target_link_libraries(p1_voice_commands PUBLIC p1_data_import p1_protocol Qt6::Core)
+    src/app/voice/VoicePlaces.h
+    src/app/voice/VoiceSound.cpp
+    src/app/voice/VoiceSound.h)
+target_link_libraries(p1_voice_commands PUBLIC p1_data_import p1_protocol Qt6::Core PRIVATE cpp-pinyin2 SQLite::SQLite3)
+target_include_directories(p1_voice_commands SYSTEM PRIVATE third_party/rapidfuzz-cpp)
 # 接口 /api/v1 的字段与错误码，服务端和客户端共用。
 add_library(p1_protocol STATIC src/protocol/Protocol.cpp src/protocol/Protocol.h
     src/protocol/JsonFields.h src/protocol/MapProtocol.cpp src/protocol/MapProtocol.h
@@ -136,8 +140,6 @@ if(P1_BUILD_VOICE)
         src/app/MainWindowVoice.cpp)
 endif()
 add_library(p1_ui STATIC
-    src/ui/map/MapDemoWidget.cpp
-    src/ui/map/MapDemoWidget.h
     src/ui/map/MapPage.cpp
     src/ui/map/MapView.cpp
     src/ui/map/MapOverlays.cpp
@@ -152,8 +154,6 @@ add_library(p1_ui STATIC
     src/ui/map/BuildingStore.cpp
     src/ui/map/BuildingStore.h
     src/ui/map/MapPage.h
-    src/ui/map/MapRegionLoader.cpp
-    src/ui/map/MapRegionLoader.h
     src/app/location/CurrentLocation.cpp
     src/app/location/CurrentLocation.h
     # 1 号（第 4 次作业）：用户系统（收藏/历史/偏好）与离线数据页，经 2 号 StorageAdapter。
@@ -210,6 +210,8 @@ if(BUILD_TESTING)
         # 1 号：语音地点查找基准（手动运行，不进 CTest；需要真实导入缓存）。
         qt_add_executable(p1-voice-places-bench tools/bench/voice_places_bench.cpp)
         target_link_libraries(p1-voice-places-bench PRIVATE p1_ui)
+        qt_add_executable(p1-voice-commands-bench tools/bench/voice_commands_bench.cpp)
+        target_link_libraries(p1-voice-commands-bench PRIVATE p1_ui)
         set_tests_properties(voice-bridge PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
     endif()
 endif()
@@ -251,7 +253,6 @@ endif()
 target_compile_definitions(p1_navigation_core PRIVATE "P1_FMM_CACHE_BACKEND_ID=\"${P1_FMM_CACHE_BACKEND_ID}\"")
 # 4 号：位置源契约、固定轨迹读取与 Mock 回放。
 add_subdirectory(src/navigation)
-# 4 号（第 4 次作业）：G6 导航引擎 HTTP 客户端适配层。
 # G6 导航引擎 HTTP 客户端适配层（4 号·第 4 次作业）。仅依赖 Qt6::Network，模拟服务测试
 # 无需真实 G6 在线即可跑（QTcpServer + 随仓 examples），故默认 ON 纳入统一构建与 CTest。
 option(P1_BUILD_G6_CLIENT "Build the G6 navigation HTTP client adapter (member 4, assignment 4)" ON)
@@ -325,7 +326,7 @@ if(BUILD_TESTING)
     if(P1_FMM_BACKEND_DIR)
         target_compile_definitions(p1-business-tests PRIVATE P1_FMM_BACKEND_DIR_CONFIGURED=1)
     endif()
-    add_test(NAME business-workflow COMMAND p1-business-tests regionalRoads routeAndCancel uiPipeline automaticMapRegions clarityMenu gpuSwitchWithoutGpu gpuMatchesCpu drivenRouteIsNotShown drivingObeysTurnRestrictions drivingAccessFollowsNavit drivingModeExcludesNonCarRoads routeModeMenu poiSearchGoHere mapNavigateGpsAndDrag mapRealLocationSelector mapLocateMe batchMatchingPlan matchingBackendLookup planningExpandsAreaWhenRouteLeavesIt planningKeepsFullDetailNearTheSizeLimit longRouteUsesTieredNetwork panZoomKeepsVisibleMapBeforeWorkerReturns newestMapRegionWins trackPointsExportAndMatch malformedTrajectory)
+    add_test(NAME business-workflow COMMAND p1-business-tests regionalRoads routeAndCancel uiPipeline automaticMapRegions clarityMenu gpuSwitchWithoutGpu gpuMatchesCpu drivenRouteIsNotShown drivingObeysTurnRestrictions drivingAccessFollowsNavit drivingModeExcludesNonCarRoads routeModeMenu poiSearchGoHere mapNavigateGpsAndDrag mapRealLocationSelector mapLocateMe batchMatchingPlan matchingBackendLookup planningExpandsAreaWhenRouteLeavesIt planningKeepsFullDetailNearTheSizeLimit longRouteUsesTieredNetwork panZoomKeepsVisibleMapBeforeWorkerReturns osmxIsParsedOnce trackPointsExportAndMatch malformedTrajectory)
     set_tests_properties(business-workflow PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     qt_add_executable(p1-live-navigation-tests tests/LiveNavigationTests.cpp)

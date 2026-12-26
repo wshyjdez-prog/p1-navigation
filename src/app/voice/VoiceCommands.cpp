@@ -33,6 +33,12 @@ const QStringList kYes{QStringLiteral("确认"), QStringLiteral("确定"), QStri
 const QStringList kNo{QStringLiteral("取消"), QStringLiteral("不"), QStringLiteral("不是"), QStringLiteral("不要"), QStringLiteral("不用"), QStringLiteral("不用了"),
                       QStringLiteral("不行"), QStringLiteral("算了"), QStringLiteral("别")};
 
+const QString kNegated = QStringLiteral("^(?:先|千万|你)?(?:不要|不用|不想|不能|不许|别(?!说话|墅|克|人)).{2,}$");
+const QStringList kPhrases{"开始导航", "停止导航", "结束导航", "取消导航", "暂停导航", "继续导航", "重新规划路线", "换一条路", "还有多远", "还要多久", "几点到达",
+    "放大地图", "缩小地图", "关闭语音播报", "打开语音播报", "静音", "定位我的位置", "从这里出发", "我在哪", "我现在在哪里", "收藏当前位置", "清除路线", "清空起终点", "路线总览", "查看全程",
+    "行车模式", "一般模式", "夜间模式", "深色模式", "白天模式", "浅色主题", "放大一点", "缩小一点", "暂停一下", "切换浅色主题", "切换深色主题",
+    "最近的停车场", "最近的加油站", "最近的医院", "附近的厕所", "导航到最近的加油站", "导航到{}", "我想去{}", "终点设为{}", "{}在哪", "从{}出发"};
+
 // 一条规则：anyOf 任何一个词出现，或整句等于 equals 中的一个，或匹配 pattern。
 // 参数取 pattern 中第一个非空分组。
 struct Rule {
@@ -43,13 +49,25 @@ struct Rule {
     // 参数是“这里”“我的位置”一类时：改为这个指令，并且不带参数。
     Kind whenHere = Kind::None;
     QRegularExpression expression;
+    bool hasDestination = false;  // 第一个分组是起点，第二个是终点
 };
 
 QStringList words(const char* text) { return QString::fromUtf8(text).split(QLatin1Char(' ')); }
-Rule contains(Kind kind, const char* anyOf) { return {kind, words(anyOf), {}, {}, false, Kind::None, {}}; }
+Rule contains(Kind kind, const char* anyOf) { return {kind, words(anyOf), {}, {}, false, Kind::None, {}, false}; }
 Rule matches(Kind kind, const char* pattern, Kind whenHere = Kind::None) {
     const QString p = QString::fromUtf8(pattern);
-    return {kind, {}, {}, p, true, whenHere, QRegularExpression(p)};
+    return {kind, {}, {}, p, true, whenHere, QRegularExpression(p), false};
+}
+Rule between(Kind kind, const char* pattern) {
+    Rule r = matches(kind, pattern);
+    r.hasDestination = true;
+    return r;
+}
+// 只在短句里算数的词：长句里出现“出发”多半是在聊天。
+Rule shortly(Kind kind, const char* pattern) {
+    Rule r = matches(kind, pattern);
+    r.hasArgument = false;
+    return r;
 }
 
 // 顺序从具体到一般：“关闭语音播报”不能被当成“停止导航”，“继续导航”不能被当成“开始导航”。
@@ -61,6 +79,7 @@ const QVector<Rule>& rules() {
             contains(Kind::Reroute, "重新规划 重新计算 重新导航 换条路 换一条路 重算"),
             contains(Kind::WhereAmI, "我在哪 我现在在哪 这是哪 现在在哪 当前在哪 我在什么地方"),
             contains(Kind::SetStartToMyLocation, "定位我的位置 定位当前位置 定位我 定位起点 定位一下我 以我的位置为起点 我的位置作为起点"),
+            between(Kind::RouteBetween, "^从(?!来没|来不|来都|小到大|小就|前有|此)(.+?)(?:出发)?(?:导航|开车)?(?:到|去|前往)(.+?)(?:怎么走|的路线|有多远|要多久)?$"),
             matches(Kind::SetStart,
                     "^(?:把)?(?:起点|出发点|出发地)(?:设为|设置为|设置成|设成|改为|改成|定为|是|为|在)(.+)$|^设置?起点(?:为)?(.+)$|^从(.+?)出发$|^把(.+?)(?:设为|设置为|设成|作为|当作)起点$",
                     Kind::SetStartToMyLocation),
@@ -84,7 +103,8 @@ const QVector<Rule>& rules() {
             contains(Kind::PauseNavigation, "暂停"),
             contains(Kind::ResumeNavigation, "继续导航 恢复导航 继续"),
             contains(Kind::StopNavigation, "停止导航 结束导航 退出导航 取消导航 停止 结束"),
-            contains(Kind::StartNavigation, "开始导航 出发 启动导航 开始"),
+            contains(Kind::StartNavigation, "开始导航 启动导航"),
+            shortly(Kind::StartNavigation, "^(?=.{2,6}$).*(?:出发|开始)"),
             contains(Kind::AskRemaining, "还有多远 多远 还有多久 多久 剩余 几点到 什么时候到 到达时间"),
             contains(Kind::ZoomIn, "放大"),
             contains(Kind::ZoomOut, "缩小"),
@@ -92,7 +112,7 @@ const QVector<Rule>& rules() {
             matches(Kind::FindNearby, "^(.+?)(?:在哪里|在哪儿|在哪)$"),  // “停车场在哪”
         };
         // “定位”只在整句就是它时才算；“我的位置设为起点”后面可以再带别的话。
-        auto& locate = r[4];
+        auto& locate = *std::find_if(r.begin(), r.end(), [](const Rule& rule) { return rule.kind == Kind::SetStartToMyLocation; });
         locate.equals = QStringList{QStringLiteral("定位")};
         const QString before = QStringLiteral("(?:(?!设为起点).)");
         locate.pattern = QStringLiteral("^(?=%1{0,%2}设为起点)%1*(?:%3)%1*设为起点").arg(before).arg(kHereMaxLength).arg(kHere.join(QLatin1Char('|')));
@@ -143,6 +163,7 @@ constexpr KindInfo kKinds[] = {
     {Kind::GeneralMode, "generalMode", "切换一般模式", false},
     {Kind::DarkTheme, "darkTheme", "切换深色主题", true},
     {Kind::LightTheme, "lightTheme", "切换浅色主题", true},
+    {Kind::RouteBetween, "routeBetween", "规划两地之间的路线", false},
 };
 const KindInfo& info(Kind kind) {
     for (const auto& k : kKinds) if (k.kind == kind) return k;
@@ -155,7 +176,7 @@ VoiceCommand parseVoiceCommand(const QString& text) {
     VoiceCommand c;
     c.heard = text;
     const QString s = normalizeHeard(text);
-    if (s.isEmpty()) return c;
+    if (s.isEmpty() || isNegated(text)) return c;
     for (const auto& rule : rules()) {
         if (containsAny(s, rule.anyOf) || rule.equals.contains(s)) { c.kind = rule.kind; return c; }
         if (rule.pattern.isEmpty()) continue;
@@ -163,12 +184,24 @@ VoiceCommand parseVoiceCommand(const QString& text) {
         if (!m.hasMatch()) continue;
         c.kind = rule.kind;
         if (!rule.hasArgument) return c;
+        if (rule.hasDestination) {
+            c.argument = m.captured(1);
+            c.destination = m.captured(2);
+            return c;
+        }
         for (int i = 1; i <= m.lastCapturedIndex() && c.argument.isEmpty(); ++i) c.argument = m.captured(i);
         if (rule.whenHere != Kind::None && isHere(c.argument)) { c.kind = rule.whenHere; c.argument.clear(); }
         return c;
     }
     return c;
 }
+
+bool isNegated(const QString& text) {
+    static const QRegularExpression negated(kNegated);
+    return negated.match(normalizeHeard(text)).hasMatch();
+}
+
+QStringList voicePhrases() { return kPhrases; }
 
 VoiceAnswer parseVoiceAnswer(const QString& text) {
     const QString s = normalizeHeard(text);
@@ -189,13 +222,16 @@ QByteArray voiceRulesJson() {
         if (!r.equals.isEmpty()) o["equals"] = QJsonArray::fromStringList(r.equals);
         if (!r.pattern.isEmpty()) o["pattern"] = r.pattern;
         if (r.hasArgument) o["hasArgument"] = true;
+        if (r.hasDestination) o["hasDestination"] = true;
         if (r.whenHere != Kind::None) o["intentWhenHere"] = voiceIntentId(r.whenHere);
         list.append(o);
     }
     return QJsonDocument(QJsonObject{
-        {"version", 1},
+        {"version", 2},
         {"normalize", QJsonObject{{"traditionalToSimplified", kTraditional}, {"remove", kIgnored}, {"removeOnePrefix", QJsonArray::fromStringList(kPrefixes)}}},
         {"here", QJsonObject{{"anyOf", QJsonArray::fromStringList(kHere)}, {"maxLength", kHereMaxLength}}},
+        {"negated", kNegated},
+        {"phrases", QJsonArray::fromStringList(kPhrases)},
         {"intents", intents},
         {"rules", list},
         {"yes", QJsonArray::fromStringList(kYes)},

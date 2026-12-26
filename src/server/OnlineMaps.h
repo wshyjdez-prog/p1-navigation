@@ -17,6 +17,7 @@
 #include <memory>
 #include <mutex>
 #include <thread>
+#include <vector>
 
 namespace p1::server {
 
@@ -78,6 +79,7 @@ private:
     std::condition_variable wake_;
     QHash<QString, std::shared_ptr<OnlineMap>> maps_;
     std::deque<std::shared_ptr<OnlineMap>> queue_, buildingQueue_;  // 先做完前者
+    std::vector<std::shared_ptr<OnlineMap>> retired_;  // 已被取代的；由后台线程释放，缓存可能有几万个文件
     std::shared_ptr<OnlineMap> current_;
     bool stopping_ = false;
     std::thread worker_;

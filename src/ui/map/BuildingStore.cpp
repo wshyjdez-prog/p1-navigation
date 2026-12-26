@@ -3,7 +3,6 @@
 #include <QTimer>
 #include <algorithm>
 #include <cmath>
-#include <limits>
 
 namespace p1::ui {
 namespace {

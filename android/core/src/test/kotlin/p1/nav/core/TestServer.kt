@@ -62,6 +62,7 @@ object TestCity {
             "<node id=\"${9000 + i}\" lat=\"${30.5905 + i * 0.0004}\" lon=\"${114.3012 + i * 0.0003}\"><tag k=\"amenity\" v=\"${if (i % 2 == 0) "fuel" else "parking"}\"/>" +
                 "<tag k=\"name\" v=\"测试${if (i % 2 == 0) "加油站" else "停车场"}$i\"/></node>",
         )
+        append("<node id=\"9050\" lat=\"30.6050\" lon=\"114.3150\"><tag k=\"tourism\" v=\"museum\"/><tag k=\"name\" v=\"江汉博物館\"/></node>")
         listOf(30.5902 to 114.3002, 30.5902 to 114.3006, 30.5906 to 114.3006, 30.5906 to 114.3002).forEachIndexed { i, (lat, lon) -> append("<node id=\"${9200 + i}\" lat=\"$lat\" lon=\"$lon\"/>") }
         append("<node id=\"9100\" lat=\"30.6400\" lon=\"114.3000\"/><node id=\"9101\" lat=\"30.6400\" lon=\"114.3010\"/>")
         fun way(id: Int, nodes: List<Int>, name: String, kind: String) {
@@ -134,6 +135,9 @@ class Relay(private val target: () -> Int) : AutoCloseable {
     private val sentBytes = java.io.ByteArrayOutputStream()
     val sent: String get() = synchronized(sentBytes) { sentBytes.toString(Charsets.UTF_8) }
 
+    /** 连接的批次：[stall] 之前建立的连接不断开，但再也收不到任何数据，例如换了网络或路由器忘记了它。 */
+    @Volatile private var batch = 0
+
     /** 服务端的回答中出现这段文字后立即断网；这份回答仍会送达。 */
     @Volatile var cutAfter: String? = null
 
@@ -155,11 +159,13 @@ class Relay(private val target: () -> Int) : AutoCloseable {
     }
 
     private fun pump(from: Socket, to: Socket, outgoing: Boolean) = thread(isDaemon = true) {
+        val mine = batch
         quietly {
             val buffer = ByteArray(65536)
             while (true) {
                 val n = from.getInputStream().read(buffer)
                 if (n < 0 || (isCut && outgoing)) break
+                if (mine != batch) continue
                 if (outgoing) synchronized(sentBytes) { sentBytes.write(buffer, 0, n) }
                 to.getOutputStream().write(buffer, 0, n)
                 to.getOutputStream().flush()
@@ -181,6 +187,7 @@ class Relay(private val target: () -> Int) : AutoCloseable {
     }
 
     fun restore() { isCut = false }
+    fun stall() { batch++ }
     override fun close() {
         cut()
         listener.close()

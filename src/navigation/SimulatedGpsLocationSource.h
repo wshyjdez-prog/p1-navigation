@@ -38,7 +38,6 @@ public:
     std::uint64_t sessionId() const override { return sessionId_; }
 
     // 下一次 start() 使用的种子（当前会话不受影响）。
-    void setSeed(std::uint64_t seed) { seed_ = seed; }
     std::uint64_t seed() const { return seed_; }
     bool setParameters(const GpsDriftParameters& parameters) { return model_.setParameters(parameters); }
     // 报告精度阈值（米）：超过时样本照常发出，并追加 AccuracyTooLow 错误。空表示不检查。

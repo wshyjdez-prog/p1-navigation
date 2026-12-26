@@ -163,14 +163,7 @@ static FmmResult runFmmProcess(const FmmConfig& config, const std::vector<FmmPoi
     if (!gps.open(QIODevice::WriteOnly) || gps.write(input) != input.size() || !gps.flush())
         return finish(FmmStatus::ExecutionFailed, QStringLiteral("Cannot write FMM input"));
     gps.close();
-#ifdef Q_OS_LINUX
-    if (session) {
-        const auto reply = session->exchange(config, gpsPath, outputPath, radius, gpsError, temp);
-        if (reply.status != FmmStatus::Matched) return finish(reply.status, reply.message);
-    } else if (const auto* managed=std::get_deleter<p1::algorithms::managed::SealOwner>(config.resources)) {
-        using namespace p1::algorithms::managed;
-        const QDeadlineTimer deadline(qMax<qint64>(0,config.timeoutMs-clock.elapsed()),Qt::PreciseTimer);
-        const auto child=run(config.executable,{QStringLiteral("--network"), config.networkFile,
+    const QStringList arguments{QStringLiteral("--network"), config.networkFile,
         QStringLiteral("--network_id"), QStringLiteral("id"),
         QStringLiteral("--source"), QStringLiteral("source"),
         QStringLiteral("--target"), QStringLiteral("target"),
@@ -181,8 +174,15 @@ static FmmResult runFmmProcess(const FmmConfig& config, const std::vector<FmmPoi
         QStringLiteral("--radius"), QString::number(radius, 'g', 17),
         QStringLiteral("--error"), QString::number(gpsError, 'g', 17),
         QStringLiteral("--reverse_tolerance"), QString::number(config.reverseTolerance, 'g', 17),
-        QStringLiteral("--log_level"), config.collectLoadTiming ? QStringLiteral("2") : QStringLiteral("4")},temp->path(),
-                             deadline,cancel,managed->lease,0,temp);
+        QStringLiteral("--log_level"), config.collectLoadTiming ? QStringLiteral("2") : QStringLiteral("4")};
+#ifdef Q_OS_LINUX
+    if (session) {
+        const auto reply = session->exchange(config, gpsPath, outputPath, radius, gpsError, temp);
+        if (reply.status != FmmStatus::Matched) return finish(reply.status, reply.message);
+    } else if (const auto* managed=std::get_deleter<p1::algorithms::managed::SealOwner>(config.resources)) {
+        using namespace p1::algorithms::managed;
+        const QDeadlineTimer deadline(qMax<qint64>(0,config.timeoutMs-clock.elapsed()),Qt::PreciseTimer);
+        const auto child=run(config.executable,arguments,temp->path(),deadline,cancel,managed->lease,0,temp);
         result.processLog=QString::fromUtf8(child.log);
         if (child.outcome==Outcome::Cancelled) return finish(FmmStatus::Cancelled,child.message);
         if (child.outcome==Outcome::TimedOut) return finish(FmmStatus::TimedOut,child.message);
@@ -195,18 +195,7 @@ static FmmResult runFmmProcess(const FmmConfig& config, const std::vector<FmmPoi
         QProcess process; // created and destroyed on THIS worker, never GUI thread
         process.setWorkingDirectory(temp->path());
         process.setProcessChannelMode(QProcess::MergedChannels);
-        process.start(config.executable, {QStringLiteral("--network"), config.networkFile,
-            QStringLiteral("--network_id"), QStringLiteral("id"),
-            QStringLiteral("--source"), QStringLiteral("source"),
-            QStringLiteral("--target"), QStringLiteral("target"),
-            QStringLiteral("--ubodt"), config.ubodtFile,
-            QStringLiteral("--gps"), gpsPath, QStringLiteral("--output"), outputPath,
-            QStringLiteral("--output_fields"), QStringLiteral("opath,cpath,pgeom,mgeom,error"),
-            QStringLiteral("--candidates"), QString::number(config.candidates),
-            QStringLiteral("--radius"), QString::number(radius, 'g', 17),
-            QStringLiteral("--error"), QString::number(gpsError, 'g', 17),
-            QStringLiteral("--reverse_tolerance"), QString::number(config.reverseTolerance, 'g', 17),
-            QStringLiteral("--log_level"), config.collectLoadTiming ? QStringLiteral("2") : QStringLiteral("4")});
+        process.start(config.executable, arguments);
         if (!process.waitForStarted(qMin(config.timeoutMs, 3000)))
             return finish(FmmStatus::ExecutionFailed, process.errorString());
         auto collectLog = [&] {

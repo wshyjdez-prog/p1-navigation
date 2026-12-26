@@ -230,7 +230,15 @@ data class VoiceQuery(
     val start: GeoPoint?,
     val destination: GeoPoint?,
     val viewCenter: GeoPoint?,
+    /** 识别给出的其他候选。 */
+    val alternatives: List<String> = emptyList(),
 )
+
+@Serializable
+internal data class PlaceNamesQuery(val origin: GeoPoint, val limit: Int)
+
+@Serializable
+internal data class PlaceNames(val names: List<String>)
 
 @Serializable
 data class VoiceCandidate(val name: String, val kindLabel: String = "", val latitude: Double, val longitude: Double, val distanceMeters: Double? = null) {

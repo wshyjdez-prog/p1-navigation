@@ -1,0 +1,26 @@
+#pragma once
+// 离线地图差量更新的两种候选。都满足：旧文件 + 差量 = 与发布文件逐字节相同的新文件，
+// 因此现有清单的 SHA-256 校验不变。失败抛出 std::runtime_error，不修改旧文件。
+#include <QString>
+
+#include <functional>
+
+namespace p1::trial {
+
+using Cancelled = std::function<bool()>;
+
+// B1 按行差量。newFile 必须是 writeCanonical() 写出的文件。
+namespace row {
+// 按固定顺序重写地图文件；发布前执行一次，结果只取决于内容和 SQLite 版本。
+void writeCanonical(const QString& mapFile, const QString& output);
+void make(const QString& oldFile, const QString& newFile, const QString& delta);
+void apply(const QString& oldFile, const QString& delta, const QString& output, const Cancelled& cancelled = {});
+}
+
+// B2 二进制差量：zstd，以旧文件为前缀字典。
+namespace binary {
+void make(const QString& oldFile, const QString& newFile, const QString& delta);
+void apply(const QString& oldFile, const QString& delta, const QString& output, const Cancelled& cancelled = {});
+}
+
+}  // namespace p1::trial

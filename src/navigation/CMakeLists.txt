@@ -52,7 +52,6 @@ target_include_directories(p1_navigation PUBLIC
     "${CMAKE_SOURCE_DIR}/include")
 # 转向引导生成（方案 B，DEC-20261202-4-guidance-01）用 Boost.Geometry haversine；
 # 状态机（Boost.MSM，DEC-20261201-1-nav-fsm-01）同为 BSL-1.0 头文件库。
-find_package(Boost 1.74 REQUIRED)
 target_link_libraries(p1_navigation PUBLIC Qt6::Core PRIVATE Boost::headers)
 if(TARGET p1_algorithms_contracts)
     target_link_libraries(p1_navigation PUBLIC p1_algorithms_contracts)
@@ -65,14 +64,23 @@ target_compile_options(p1_navigation PRIVATE
 
 set(P1_LOCATION_FIXTURE_DIR "${CMAKE_SOURCE_DIR}/tests/fixtures/location")
 
+# 本目录的演示和测试程序：p1_navigation 之外的库写在 source 后面。
+function(p1_navigation_executable name source)
+    qt_add_executable(${name} ${source})
+    target_link_libraries(${name} PRIVATE p1_navigation ${ARGN})
+    target_compile_definitions(${name} PRIVATE P1_LOCATION_FIXTURE_DIR="${P1_LOCATION_FIXTURE_DIR}")
+    target_compile_options(${name} PRIVATE
+        "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"
+        "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
+endfunction()
+# 登记测试；一律使用 offscreen，不需要显示器。
+function(p1_navigation_test name command)
+    add_test(NAME ${name} COMMAND ${command} ${ARGN})
+    set_tests_properties(${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endfunction()
+
 # 命令行演示：加载固定轨迹 → start → 逐帧输出 → pause/seek/resume/倍速 → stop 后确认无回调。
-qt_add_executable(p1-location-demo demo/LocationReplayDemo.cpp)
-target_link_libraries(p1-location-demo PRIVATE p1_navigation)
-target_compile_definitions(p1-location-demo PRIVATE
-    P1_LOCATION_FIXTURE_DIR="${P1_LOCATION_FIXTURE_DIR}")
-target_compile_options(p1-location-demo PRIVATE
-    "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"
-    "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
+p1_navigation_executable(p1-location-demo demo/LocationReplayDemo.cpp)
 
 # GeoProjector：WGS84 ⇄ 米 横轴墨卡托，Boost.Geometry srs（DEC-20261201-1-geo-projector-01）。
 # 1 号（第 4 次作业，发布构建修复）：应用 p1_ui 链接本库，必须在 BUILD_TESTING 之外定义，
@@ -83,97 +91,52 @@ if(P1_NAVIGATION_REAL_PLANNER AND NOT TARGET p1_geo_projector)
     target_link_libraries(p1_geo_projector PUBLIC p1_navigation p1_algorithms_model)
 endif()
 
-if(BUILD_TESTING)
-    find_package(Qt6 6.4.2 EXACT REQUIRED COMPONENTS Test)
-    qt_add_executable(p1-navigation-tests tests/LocationReplayTests.cpp)
-    target_link_libraries(p1-navigation-tests PRIVATE p1_navigation Qt6::Test)
-    target_compile_definitions(p1-navigation-tests PRIVATE
-        P1_LOCATION_FIXTURE_DIR="${P1_LOCATION_FIXTURE_DIR}")
-    target_compile_options(p1-navigation-tests PRIVATE
-        "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"
-        "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
-add_test(NAME navigation-location COMMAND p1-navigation-tests)
-add_test(NAME navigation-location-demo COMMAND p1-location-demo)
+if(NOT BUILD_TESTING)
+    return()
+endif()
+find_package(Qt6 6.4.2 EXACT REQUIRED COMPONENTS Test)
+
+p1_navigation_executable(p1-navigation-tests tests/LocationReplayTests.cpp Qt6::Test)
+p1_navigation_test(navigation-location p1-navigation-tests)
+p1_navigation_test(navigation-location-demo p1-location-demo)
 
 # 规划对接层演示：start → 后台线程规划（可注入延迟）→ 队列回流 → 事件采纳；
 # 含 stop() 取消在途后无回调的验证。退出码 0 即成功。
-qt_add_executable(p1-planner-demo demo/PlannerBridgeDemo.cpp)
-target_link_libraries(p1-planner-demo PRIVATE p1_navigation)
-target_compile_options(p1-planner-demo PRIVATE
-    "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"
-    "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
+p1_navigation_executable(p1-planner-demo demo/PlannerBridgeDemo.cpp)
 # Allow for timer overruns on the VM while keeping the three-heartbeat check.
-add_test(NAME navigation-planner-demo COMMAND p1-planner-demo 600)
+p1_navigation_test(navigation-planner-demo p1-planner-demo 600)
 
 # 规划对接层测试：端到端链路、回流线程归属、不阻塞（心跳）、stop 取消、
 # 陈旧结果拒绝（故障注入 honorCancel=false）、析构静默、stub 输出确定性。
-qt_add_executable(p1-navigation-integration-tests tests/PlannerBridgeTests.cpp)
-target_link_libraries(p1-navigation-integration-tests PRIVATE p1_navigation Qt6::Test)
-target_compile_options(p1-navigation-integration-tests PRIVATE
-    "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"
-    "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
-add_test(NAME navigation-integration COMMAND p1-navigation-integration-tests)
-set_tests_properties(navigation-integration PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+p1_navigation_executable(p1-navigation-integration-tests tests/PlannerBridgeTests.cpp Qt6::Test)
+p1_navigation_test(navigation-integration p1-navigation-integration-tests)
 
 # ── 4 号第 3 次作业：导航状态机（正式 NavigationController 实现）────────────────
 # 偏航判定/重算去重/到达/定位丢失/权限拒绝——转换表与策略逐条实现，测试逐条覆盖。
-qt_add_executable(p1-nav-state-demo demo/NavigationStateDemo.cpp)
-target_link_libraries(p1-nav-state-demo PRIVATE p1_navigation)
-target_compile_options(p1-nav-state-demo PRIVATE
-    "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"
-    "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
-add_test(NAME navigation-state-demo COMMAND p1-nav-state-demo)
-set_tests_properties(navigation-state-demo PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+p1_navigation_executable(p1-nav-state-demo demo/NavigationStateDemo.cpp)
+p1_navigation_test(navigation-state-demo p1-nav-state-demo)
+p1_navigation_executable(p1-navigation-state-tests tests/NavigationStateMachineTests.cpp Qt6::Test)
+p1_navigation_test(navigation-state p1-navigation-state-tests)
 
-if(BUILD_TESTING)
-    qt_add_executable(p1-navigation-state-tests tests/NavigationStateMachineTests.cpp)
-    target_link_libraries(p1-navigation-state-tests PRIVATE p1_navigation Qt6::Test)
-    target_compile_options(p1-navigation-state-tests PRIVATE
-        "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"
-        "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
-    add_test(NAME navigation-state COMMAND p1-navigation-state-tests)
-    set_tests_properties(navigation-state PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# 导航会话封装测试：全链路（路线→回放→状态机→快照经会话转发）、暂停/恢复
+# 两层语义、倍速/跳转/单步、stop 后零回调、定位来源切换（Mock↔External）。
+p1_navigation_executable(p1-navigation-session-tests tests/NavigationSessionTests.cpp Qt6::Test)
+p1_navigation_test(navigation-session p1-navigation-session-tests)
 
-    # 导航会话封装测试：全链路（路线→回放→状态机→快照经会话转发）、暂停/恢复
-    # 两层语义、倍速/跳转/单步、stop 后零回调、定位来源切换（Mock↔External）。
-    qt_add_executable(p1-navigation-session-tests tests/NavigationSessionTests.cpp)
-    target_link_libraries(p1-navigation-session-tests PRIVATE p1_navigation Qt6::Test)
-    target_compile_options(p1-navigation-session-tests PRIVATE
-        "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"
-        "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
-    add_test(NAME navigation-session COMMAND p1-navigation-session-tests)
-    set_tests_properties(navigation-session PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# 路线折线→回放轨迹构造器测试：等距采样/跨段插值/末点守卫/非法输入拒绝/
+# 与会话联通（路线轨迹驱动模拟导航）。
+p1_navigation_executable(p1-route-track-tests tests/RouteTrackBuilderTests.cpp Qt6::Test)
+p1_navigation_test(navigation-route-track p1-route-track-tests)
 
-    # 路线折线→回放轨迹构造器测试：等距采样/跨段插值/末点守卫/非法输入拒绝/
-    # 与会话联通（路线轨迹驱动模拟导航）。
-    qt_add_executable(p1-route-track-tests tests/RouteTrackBuilderTests.cpp)
-    target_link_libraries(p1-route-track-tests PRIVATE p1_navigation Qt6::Test)
-    target_compile_options(p1-route-track-tests PRIVATE
-        "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"
-        "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
-    add_test(NAME navigation-route-track COMMAND p1-route-track-tests)
-    set_tests_properties(navigation-route-track PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# 转向引导生成测试：分类分档/沿程距离/短段并段/非法输入拒绝/会话全链路
+# （折线 → 规划回流注入真实引导 → 状态机推进 guidanceUpdated）。
+p1_navigation_executable(p1-navigation-guidance-tests tests/GuidanceGeneratorTests.cpp Qt6::Test)
+p1_navigation_test(navigation-guidance p1-navigation-guidance-tests)
 
-    # 转向引导生成测试：分类分档/沿程距离/短段并段/非法输入拒绝/会话全链路
-    # （折线 → 规划回流注入真实引导 → 状态机推进 guidanceUpdated）。
-    qt_add_executable(p1-navigation-guidance-tests tests/GuidanceGeneratorTests.cpp)
-    target_link_libraries(p1-navigation-guidance-tests PRIVATE p1_navigation Qt6::Test)
-    target_compile_options(p1-navigation-guidance-tests PRIVATE
-        "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"
-        "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
-    add_test(NAME navigation-guidance COMMAND p1-navigation-guidance-tests)
-    set_tests_properties(navigation-guidance PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-
-    # 偏离量计算（方案 B 过渡）单元测试：无证据路径/沿线零距离/横向 20 m/
-    # 段外端点距离/多段最小值/确定性。
-    qt_add_executable(p1-route-deviation-tests tests/RouteDeviationCalculatorTests.cpp)
-    target_link_libraries(p1-route-deviation-tests PRIVATE p1_navigation Qt6::Test)
-    target_compile_options(p1-route-deviation-tests PRIVATE
-        "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"
-        "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
-    add_test(NAME navigation-route-deviation COMMAND p1-route-deviation-tests)
-    set_tests_properties(navigation-route-deviation PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-endif()
+# 偏离量计算（方案 B 过渡）单元测试：无证据路径/沿线零距离/横向 20 m/
+# 段外端点距离/多段最小值/确定性。
+p1_navigation_executable(p1-route-deviation-tests tests/RouteDeviationCalculatorTests.cpp Qt6::Test)
+p1_navigation_test(navigation-route-deviation p1-route-deviation-tests)
 
 # ── 4 号：3 号真实 A* 规划器对接（P1_NAVIGATION_REAL_PLANNER=ON 时参与构建）──
 # 契约既定策略（DEC-20261101-4-planner-bridge-interface-01）：AsyncPlannerBridge 与控制器零改动，
@@ -183,52 +146,23 @@ if(P1_NAVIGATION_REAL_PLANNER)
     if(NOT TARGET p1_algorithms_route_planner)
         message(FATAL_ERROR "P1_NAVIGATION_REAL_PLANNER=ON 需要 src/algorithms 的 Qt 适配层（检查根 CMakeLists 的选项传递）")
     endif()
-    find_package(Qt6 6.4.2 EXACT REQUIRED COMPONENTS Concurrent)
-
-    # GeoProjector（p1_geo_projector）在本文件 BUILD_TESTING 之外定义，应用目标也依赖它。
+    set(P1_REAL_PLANNER_LIBRARIES p1_geo_projector p1_algorithms_route_planner)
 
     # 真实规划器对接演示：样例路网 + BoostRoutePlanner + GeoProjector，
     # 成功 / stop 取消静默 / 不可达 / 非节点端点四条链路全部经桥正确回流。退出码 0 即成功。
-    qt_add_executable(p1-real-planner-demo demo/RealPlannerBridgeDemo.cpp)
-    target_link_libraries(p1-real-planner-demo PRIVATE
-        p1_navigation p1_geo_projector p1_algorithms_route_planner Qt6::Core Qt6::Concurrent)
-    target_compile_options(p1-real-planner-demo PRIVATE
-        "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"
-        "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
-    add_test(NAME navigation-real-planner-demo COMMAND p1-real-planner-demo)
-    set_tests_properties(navigation-real-planner-demo PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    p1_navigation_executable(p1-real-planner-demo demo/RealPlannerBridgeDemo.cpp ${P1_REAL_PLANNER_LIBRARIES})
+    p1_navigation_test(navigation-real-planner-demo p1-real-planner-demo)
 
-    if(BUILD_TESTING)
-        # 真实规划器对接测试：投影器往返、端到端采纳、"最新请求生效"、dataVersion 拒收、
-        # 不可达 / 非节点端点失败路径、桥析构静默（覆盖条款见文件头注释）。
-        qt_add_executable(p1-real-planner-tests tests/RealPlannerBridgeTests.cpp)
-        target_link_libraries(p1-real-planner-tests PRIVATE
-            p1_navigation p1_geo_projector p1_algorithms_route_planner Qt6::Test Qt6::Concurrent)
-        target_compile_options(p1-real-planner-tests PRIVATE
-            "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"
-            "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
-        add_test(NAME navigation-real-planner COMMAND p1-real-planner-tests)
-        set_tests_properties(navigation-real-planner PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-    endif()
+    # 真实规划器对接测试：投影器往返、端到端采纳、"最新请求生效"、dataVersion 拒收、
+    # 不可达 / 非节点端点失败路径、桥析构静默（覆盖条款见文件头注释）。
+    p1_navigation_executable(p1-real-planner-tests tests/RealPlannerBridgeTests.cpp ${P1_REAL_PLANNER_LIBRARIES} Qt6::Test)
+    p1_navigation_test(navigation-real-planner p1-real-planner-tests)
 endif()
 
-    # 契约测试：导航状态事件契约（转换表、非法事件、陈旧 requestId、快照字段）。
-    qt_add_executable(p1-navigation-contract-tests tests/NavigationContractTests.cpp)
-    target_link_libraries(p1-navigation-contract-tests PRIVATE p1_navigation Qt6::Test)
-    target_compile_options(p1-navigation-contract-tests PRIVATE
-        "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"
-        "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
-    add_test(NAME navigation-contracts COMMAND p1-navigation-contract-tests)
-    set_tests_properties(navigation-contracts PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# 契约测试：导航状态事件契约（转换表、非法事件、陈旧 requestId、快照字段）。
+p1_navigation_executable(p1-navigation-contract-tests tests/NavigationContractTests.cpp Qt6::Test)
+p1_navigation_test(navigation-contracts p1-navigation-contract-tests)
 
-    # 五类模拟样例的加载与回放一致性（期望值见 tests/fixtures/location/expected/）。
-    qt_add_executable(p1-location-fixture-tests tests/LocationFixtureTests.cpp)
-    target_link_libraries(p1-location-fixture-tests PRIVATE p1_navigation Qt6::Test)
-    target_compile_definitions(p1-location-fixture-tests PRIVATE
-        P1_LOCATION_FIXTURE_DIR="${P1_LOCATION_FIXTURE_DIR}")
-    target_compile_options(p1-location-fixture-tests PRIVATE
-        "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"
-        "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
-    add_test(NAME navigation-location-fixtures COMMAND p1-location-fixture-tests)
-    set_tests_properties(navigation-location-fixtures PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-endif()
+# 五类模拟样例的加载与回放一致性（期望值见 tests/fixtures/location/expected/）。
+p1_navigation_executable(p1-location-fixture-tests tests/LocationFixtureTests.cpp Qt6::Test)
+p1_navigation_test(navigation-location-fixtures p1-location-fixture-tests)

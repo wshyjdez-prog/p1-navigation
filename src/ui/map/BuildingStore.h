@@ -23,7 +23,6 @@ public:
     QVector<renderer::BuildingTile> tiles(const renderer::MapCamera& camera);
     bool complete() const {return pending_.isEmpty()&&failed_.isEmpty();}
     bool retrying() const {return problem_;} // the status is a loading problem that may pass by itself
-    qint64 meshBytes() const {return qint64(meshes_.totalCost())*1024;}
 signals:
     void ready();
     void statusChanged(const QString& text); // empty when there is nothing to say

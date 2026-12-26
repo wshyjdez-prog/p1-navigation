@@ -1,0 +1,218 @@
+// 试验程序：
+//   prepare <语料目录>                                 由 raw/ 生成四种 16 kHz 测试音频
+//   asr <现状|A|B|...> <语料目录> <hints.txt> <输出.tsv> [分片 总片数]   逐句识别，尽快送入
+//   latency <方案> <语料目录> <hints.txt> <句数>        实时送入，测句末延迟；最后打印内存
+//   wav <方案> <文件...>                               识别指定的录音
+#include "TrialAsr.h"
+#include "pal/linux/voice/AudioIo.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <random>
+#include <sstream>
+#include <thread>
+
+using namespace p1::voice;
+using namespace p1::voice::trial;
+namespace fs = std::filesystem;
+using Clock = std::chrono::steady_clock;
+static double ms(Clock::time_point a, Clock::time_point b) { return std::chrono::duration<double, std::milli>(b - a).count(); }
+static void need(const EngineStatus& s) { if (!s.ok()) { std::fprintf(stderr, "%d %s\n", s.code, s.message.c_str()); std::exit(1); } }
+
+struct Item { std::string id, split, kind, intent, place, text; };
+static std::vector<Item> readList(const std::string& dir) {
+    std::vector<Item> out;
+    std::ifstream f(dir + "/list.tsv");
+    for (std::string line; std::getline(f, line);) {
+        std::stringstream s(line);
+        Item i;
+        std::getline(s, i.id, '\t'); std::getline(s, i.split, '\t'); std::getline(s, i.kind, '\t');
+        std::getline(s, i.intent, '\t'); std::getline(s, i.place, '\t'); std::getline(s, i.text, '\t');
+        out.push_back(i);
+    }
+    return out;
+}
+static std::vector<int16_t> load(const std::string& path) {
+    WavData w; std::string e;
+    if (!readWav(path, w, e)) { std::fprintf(stderr, "%s: %s\n", path.c_str(), e.c_str()); std::exit(1); }
+    return toMono16k(w, 16000);
+}
+
+// 加窗 sinc 重采样：每个输出样本对应 step 个输入样本。
+static std::vector<double> resample(const std::vector<int16_t>& in, double step) {
+    const double cut = std::min(1.0, 1.0 / step);
+    const int half = int(16 / cut);
+    std::vector<double> out(std::size_t(double(in.size()) / step));
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        const double x = double(i) * step;
+        double sum = 0;
+        for (long k = long(x) - half + 1; k <= long(x) + half; ++k) {
+            if (k < 0 || k >= long(in.size())) continue;
+            const double t = (x - double(k)), a = M_PI * t * cut;
+            sum += in[std::size_t(k)] * cut * (std::abs(a) < 1e-9 ? 1 : std::sin(a) / a) * (0.5 + 0.5 * std::cos(M_PI * t / half));
+        }
+        out[i] = sum;
+    }
+    return out;
+}
+static double power(const std::vector<double>& v) { double s = 0; for (double x : v) s += x * x; return s / double(std::max<std::size_t>(1, v.size())); }
+static std::vector<int16_t> pcm(const std::vector<double>& v) {
+    std::vector<int16_t> o(v.size());
+    for (std::size_t i = 0; i < v.size(); ++i) o[i] = int16_t(std::lround(std::clamp(v[i], -32768.0, 32767.0)));
+    return o;
+}
+
+static int prepare(const std::string& dir) {
+    const auto list = readList(dir);
+    std::map<std::string, std::vector<std::vector<double>>> voices;
+    const std::pair<const char*, double> variants[] = {{"normal", 1.0}, {"high", 1.15}, {"low", 0.87}};
+    std::vector<std::thread> pool;
+    for (const auto& [name, f] : variants) voices[name].resize(list.size());
+    for (const auto& [name, f] : variants) pool.emplace_back([&, name = name, f = f] {
+        for (std::size_t i = 0; i < list.size(); ++i) {
+            WavData w; std::string e;
+            if (!readWav(dir + "/raw/" + name + "/" + list[i].id + ".wav", w, e)) { std::fprintf(stderr, "%s\n", e.c_str()); std::exit(1); }
+            voices[name][i] = resample(w.samples, w.sampleRate * f / 16000.0);
+        }
+    });
+    for (auto& t : pool) t.join();
+    for (const auto& [name, f] : variants) {
+        fs::create_directories(dir + "/wav/" + name);
+        for (std::size_t i = 0; i < list.size(); ++i) { std::string e; writeWav(dir + "/wav/" + name + "/" + list[i].id + ".wav", 16000, pcm(voices[name][i]), e); }
+    }
+    // 第四种：正常语音加噪声，信噪比 10 dB。噪声一半是其他人说话的混合，一半是粉红噪声。
+    fs::create_directories(dir + "/wav/noisy");
+    std::mt19937 rng(20261226);
+    std::normal_distribution<double> white;
+    for (std::size_t i = 0; i < list.size(); ++i) {
+        auto v = voices["normal"][i];
+        std::vector<double> babble(v.size()), pink(v.size());
+        for (int s = 0; s < 6; ++s) {
+            const auto& other = voices[s % 2 ? "high" : "low"][rng() % list.size()];
+            const std::size_t shift = rng() % other.size();
+            for (std::size_t k = 0; k < v.size(); ++k) babble[k] += other[(k + shift) % other.size()];
+        }
+        double b0 = 0, b1 = 0, b2 = 0;
+        for (auto& p : pink) { const double w = white(rng); b0 = 0.99765 * b0 + w * 0.0990460; b1 = 0.96300 * b1 + w * 0.2965164; b2 = 0.57000 * b2 + w * 1.0526913; p = b0 + b1 + b2 + w * 0.1848; }
+        const double target = power(v) / 10 / 2, gb = std::sqrt(target / power(babble)), gp = std::sqrt(target / power(pink));
+        for (std::size_t k = 0; k < v.size(); ++k) v[k] += gb * babble[k] + gp * pink[k];
+        std::string e;
+        writeWav(dir + "/wav/noisy/" + list[i].id + ".wav", 16000, pcm(v), e);
+    }
+    std::printf("%zu 句 × 4 种条件\n", list.size());
+    return 0;
+}
+
+static std::unique_ptr<TrialAsr> make(const std::string& mode, VoiceSettings* s) {
+    const std::string root = P1_TRIAL_THIRD_PARTY;
+    Options o;
+    if (const char* v = std::getenv("P1_HOTWORD_SCORE")) o.hotwordScore = std::strtof(v, nullptr);
+    if (const char* v = std::getenv("P1_END_SILENCE")) o.endSilence = std::strtof(v, nullptr);
+    if (const char* v = std::getenv("P1_PATHS")) o.paths = std::atoi(v);
+    if (const char* v = std::getenv("P1_THREADS")) o.threads = std::atoi(v);
+    if (mode[0] == 'B') {
+        s->resourceDir = root + "/trial/zipformer";
+        o.hotwords = mode != "B-plain";
+        return makeZipformer(o);
+    }
+    s->resourceDir = root + "/resources";
+    if (mode == "now") o.alternatives = o.grammar = false;
+    if (mode == "A-nbest") o.grammar = false;
+    return makeVoskNbest(o);
+}
+static Hints readHints(const std::string& path) {
+    Hints h;
+    std::ifstream f(path);
+    for (std::string l; std::getline(f, l);) {
+        if (l.rfind("c ", 0) == 0) h.commands.push_back(l.substr(2));
+        if (l.rfind("t ", 0) == 0) h.templates.push_back(l.substr(2));
+        if (l.rfind("p ", 0) == 0) h.places.push_back(l.substr(2));
+    }
+    return h;
+}
+static long peakKiB() {
+    std::ifstream f("/proc/self/status");
+    for (std::string l; std::getline(f, l);) if (l.rfind("VmHWM:", 0) == 0) return std::atol(l.c_str() + 6);
+    return 0;
+}
+// 与正式适配器相同：每次送 100 毫秒，判定说完就停。
+static double recognize(TrialAsr& asr, std::vector<int16_t> audio, bool realtime, std::string* text) {
+    const double speech = double(audio.size());
+    audio.resize(audio.size() + 32000);  // 说完后的 2 秒静音，留给判定句末
+    need(asr.begin());
+    std::string partial;
+    bool end = false;
+    double late = 0;
+    const auto start = Clock::now();
+    for (std::size_t at = 0; at < audio.size() && !end; at += 1600) {
+        const std::size_t n = std::min<std::size_t>(1600, audio.size() - at);
+        if (realtime) std::this_thread::sleep_until(start + std::chrono::microseconds(std::int64_t(double(at + n) / 16000 * 1e6)));
+        need(asr.feed(audio.data() + at, n, partial, end));
+    }
+    float confidence;
+    need(asr.finish(*text, confidence));
+    late = ms(start, Clock::now());
+    return realtime ? late - speech / 16 : late;
+}
+
+int main(int argc, char** argv) {
+    const std::string what = argc > 2 ? argv[1] : "";
+    if (what == "prepare") return prepare(argv[2]);
+    if (what == "wav") {
+        VoiceSettings s;
+        auto asr = make(argv[2], &s);
+        need(asr->init(s));
+        if (const char* h = std::getenv("P1_HINTS")) need(asr->setHints(readHints(h)));
+        for (int i = 3; i < argc; ++i) { std::string t; const auto a = load(argv[i]); const double d = recognize(*asr, a, false, &t); std::string all; for (const auto& x : asr->alternatives()) all += (all.empty() ? "" : " / ") + x; std::printf("%s\t%s\t%.0f ms / %.1f s\n", fs::path(argv[i]).filename().c_str(), all.c_str(), d, double(a.size()) / 16000); }
+        return 0;
+    }
+    if (argc < 6) return 2;
+    const std::string mode = argv[2], dir = argv[3];
+    const auto hints = readHints(argv[4]);
+    VoiceSettings s;
+    auto asr = make(mode, &s);
+    auto t0 = Clock::now();
+    need(asr->init(s));
+    auto t1 = Clock::now();
+    need(asr->setHints(hints));
+    auto t2 = Clock::now();
+    const auto list = readList(dir);
+    if (what == "asr") {
+        const int part = argc > 7 ? std::atoi(argv[6]) : 0, parts = argc > 7 ? std::atoi(argv[7]) : 1;
+        std::ofstream out(argv[5]);
+        int n = 0;
+        for (const char* c : {"normal", "high", "low", "noisy"}) for (const auto& i : list) {
+            if (const char* only = std::getenv("P1_SPLIT"); only && i.split != only) continue;
+            if (n++ % parts != part) continue;
+            const auto audio = load(dir + "/wav/" + c + "/" + i.id + ".wav");
+            std::string text;
+            const double d = recognize(*asr, audio, false, &text);
+            out << c << '\t' << i.id << '\t' << d << '\t' << double(audio.size()) / 16;
+            for (const auto& a : asr->alternatives()) out << '\t' << a;
+            out << '\n';
+        }
+        return 0;
+    }
+    if (what == "latency") {
+        std::vector<double> late, work;
+        const int count = std::atoi(argv[5]);
+        std::string text;
+        recognize(*asr, load(dir + "/wav/normal/" + list[0].id + ".wav"), false, &text);  // 预热
+        for (int i = 0; i < count; ++i) {
+            const auto audio = load(dir + "/wav/normal/" + list[std::size_t(i) * 37 % list.size()].id + ".wav");
+            late.push_back(recognize(*asr, audio, true, &text));
+            work.push_back(recognize(*asr, audio, false, &text) / (double(audio.size()) / 16));
+        }
+        const auto at = [](std::vector<double> v, double p) { std::sort(v.begin(), v.end()); return v[std::size_t(double(v.size() - 1) * p + .5)]; };
+        std::printf("%s\t初始化 %.0f ms\t词表 %.0f ms（地名 %d/%zu）\t说完到出结果 中位 %.0f P95 %.0f 最大 %.0f ms（%d 句）\t实时率 %.3f\t内存峰值 %.0f MiB\n", mode.c_str(), ms(t0, t1), ms(t1, t2),
+                    asr->acceptedPlaces(), hints.places.size(), at(late, .5), at(late, .95), at(late, 1), count, at(work, .5), double(peakKiB()) / 1024);
+        return 0;
+    }
+    return 2;
+}

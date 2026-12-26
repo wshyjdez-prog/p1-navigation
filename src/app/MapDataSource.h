@@ -57,8 +57,10 @@ public:
     virtual WorkflowResult planRoute(const RoutePlanRequest& request, const Cancel& cancelled) const = 0;
     // 名称包含 text 的兴趣点，由近到远，最多 limit 个。
     virtual QVector<data::PoiHit> searchPlaces(const QString& text, QPointF origin, int limit, const Cancel& cancelled) const = 0;
-    // 理解一句话（识别后的文字），给出回答和要执行的操作；不查收藏，也不执行。
-    virtual protocol::VoiceReply understand(const QString& text, const VoiceSituation& situation, const Cancel& cancelled) const = 0;
+    // 离 origin 最近的地点名称（简体、互不相同），用作语音识别的词表。
+    virtual QStringList placeNames(QPointF origin, int limit, const Cancel& cancelled) const = 0;
+    // 理解一句话（识别给出的各个候选），给出回答和要执行的操作；不查收藏，也不执行。
+    virtual protocol::VoiceReply understand(const QStringList& heard, const VoiceSituation& situation, const Cancel& cancelled) const = 0;
     // 只创建对象，不读取数据，可在界面线程调用。density：瓦片边长 = 256 × density。
     virtual std::shared_ptr<ui::TileSource> openTiles(const QString& cacheRoot, double density) const = 0;
     // 同上，3D 建筑的来源；info().buildings3d 为 false 时返回空。
@@ -82,7 +84,8 @@ public:
     LocalMapSource(ImportResult dataset, std::shared_ptr<const RoadNetwork> network, bool trafficSignals);
     WorkflowResult planRoute(const RoutePlanRequest& request, const Cancel& cancelled) const override;
     QVector<data::PoiHit> searchPlaces(const QString& text, QPointF origin, int limit, const Cancel& cancelled) const override;
-    protocol::VoiceReply understand(const QString& text, const VoiceSituation& situation, const Cancel& cancelled) const override;
+    QStringList placeNames(QPointF origin, int limit, const Cancel& cancelled) const override;
+    protocol::VoiceReply understand(const QStringList& heard, const VoiceSituation& situation, const Cancel& cancelled) const override;
     std::shared_ptr<ui::TileSource> openTiles(const QString& cacheRoot, double density) const override;
     std::shared_ptr<ui::BuildingSource> openBuildings(const QString& cacheRoot) const override;
     std::unique_ptr<NavigationRun> createNavigation(NavigationWorkflow* flow) const override;

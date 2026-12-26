@@ -35,13 +35,17 @@ int main(int argc, char** argv) {
     request.version = args.value("dataset-version");
     request.replace = args.isSet("replace");
     p1::contracts::OfflinePackageInfo info;
-    QString error;
-    if (!p1::server::publishDataset(request, &info, &error)) {
+    QString error, warning;
+    if (!p1::server::publishDataset(request, &info, &error, &warning)) {
         std::fprintf(stderr, "发布失败：%s\n", qPrintable(error));
         return 1;
     }
     std::printf("已发布 %s（%s）v%s，%.1f MB\n范围：%.4f,%.4f – %.4f,%.4f\n内容：%s\nSHA-256：%s\n", qPrintable(info.name), qPrintable(info.id),
                 qPrintable(info.version), info.totalBytes / 1048576.0, info.minLat, info.minLon, info.maxLat, info.maxLon,
                 qPrintable(info.features.join(", ")), qPrintable(info.files.first().sha256));
+    if (!info.files.first().deltas.isEmpty())
+        std::printf("由上一版更新只需下载 %.1f MB\n", info.files.first().deltas.first().bytes / 1048576.0);
+    else if (!warning.isEmpty())
+        std::printf("没有生成更新包，客户端更新时会下载整份：%s\n", qPrintable(warning));
     return 0;
 }

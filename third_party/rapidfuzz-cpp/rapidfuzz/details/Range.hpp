@@ -1,0 +1,363 @@
+/* SPDX-License-Identifier: MIT */
+/* Copyright (c) 2022 Max Bachmann */
+
+#pragma once
+
+#include <algorithm>
+#include <cassert>
+#include <cstddef>
+#include <iterator>
+#include <limits>
+#include <memory>
+#include <ostream>
+#include <stdexcept>
+#include <stdint.h>
+#include <sys/types.h>
+#include <type_traits>
+#include <utility>
+#include <vector>
+#if defined(__has_include)
+#    if __has_include(<version>)
+#        include <version>
+#    endif
+#endif
+
+#include "rapidfuzz/details/config.hpp"
+#include "rapidfuzz/details/type_traits.hpp"
+
+namespace rapidfuzz {
+namespace detail {
+
+static inline void assume(bool b)
+{
+#if defined(__clang__)
+    __builtin_assume(b);
+#elif defined(__GNUC__) || defined(__GNUG__)
+    if (!b) __builtin_unreachable();
+#elif defined(_MSC_VER)
+    __assume(b);
+#endif
+}
+
+/* backport of std::void_t from C++17 */
+template <typename...>
+struct make_void {
+    using type = void;
+};
+
+template <typename T>
+using remove_cvref_t = typename std::remove_cv<typename std::remove_reference<T>::type>::type;
+
+/*
+ * Containers with contiguous storage (std::string, std::vector, std::array, std::string_view, ...) are
+ * converted to pointers, since algorithms can compare multiple characters at once for pointers.
+ *
+ * This is detected through function overload SFINAE (instead of class template partial specialization),
+ * since clang does not treat access errors (e.g. the protected, deleted std::vector<bool>::data) as
+ * substitution failures in the latter.
+ */
+template <typename T>
+auto has_contiguous_data_test(int) -> std::integral_constant<
+    bool,
+    std::is_pointer<decltype(std::declval<T&>().data())>::value &&
+        std::is_same<remove_cvref_t<typename std::remove_pointer<decltype(std::declval<T&>().data())>::type>,
+                     remove_cvref_t<typename T::value_type>>::value>;
+
+template <typename T>
+auto has_contiguous_data_test(long) -> std::false_type;
+
+template <typename T>
+struct has_contiguous_data : decltype(has_contiguous_data_test<T>(0)) {};
+
+namespace to_begin_detail {
+using std::begin;
+
+template <typename CharT>
+CharT* to_begin(CharT* s)
+{
+    return s;
+}
+
+template <typename T>
+auto to_begin(T& x) -> rapidfuzz::rf_enable_if_t<has_contiguous_data<T>::value, decltype(x.data())>
+{
+    return x.data();
+}
+
+template <typename T>
+auto to_begin(T& x) -> rapidfuzz::rf_enable_if_t<!has_contiguous_data<T>::value, decltype(begin(x))>
+{
+    return begin(x);
+}
+} // namespace to_begin_detail
+
+using to_begin_detail::to_begin;
+
+namespace to_end_detail {
+using std::end;
+
+template <typename CharT>
+CharT* to_end(CharT* s)
+{
+    assume(s != nullptr);
+    while (*s != 0)
+        ++s;
+
+    return s;
+}
+
+template <typename T>
+auto to_end(T& x) -> rapidfuzz::rf_enable_if_t<has_contiguous_data<T>::value, decltype(x.data())>
+{
+    return x.data() + static_cast<ptrdiff_t>(x.size());
+}
+
+template <typename T>
+auto to_end(T& x) -> rapidfuzz::rf_enable_if_t<!has_contiguous_data<T>::value, decltype(end(x))>
+{
+    return end(x);
+}
+} // namespace to_end_detail
+
+using to_end_detail::to_end;
+
+/*
+ * Ranges are read-only, so `T*` and `const T*` behave identically. To make
+ * sure the algorithms are only instantiated once for both (e.g. for the
+ * cached scorers, which hold their string in a `const` member, and for the
+ * uncached functions called with `T*`), a Range over a raw pointer always
+ * uses `const T*` (enforced by a static_assert in Range). Use MutableRange
+ * for output buffers.
+ */
+template <typename Iter>
+struct canonical_iterator {
+    using type = Iter;
+};
+
+template <typename T>
+struct canonical_iterator<T*> {
+    using type = const T*;
+};
+
+template <typename Iter>
+using canonical_iterator_t = typename canonical_iterator<Iter>::type;
+
+template <typename Iter>
+class Range {
+    static_assert(std::is_same<Iter, canonical_iterator_t<Iter>>::value,
+                  "Range over a raw pointer has to use a pointer to const (use MutableRange for output "
+                  "buffers). This avoids instantiating every algorithm twice for T* and const T*");
+
+    Iter _first;
+    Iter _last;
+    size_t _size;
+
+public:
+    using value_type = typename std::iterator_traits<Iter>::value_type;
+    using iterator = Iter;
+    using reverse_iterator = std::reverse_iterator<iterator>;
+
+    Range(Iter first, Iter last) : _first(first), _last(last)
+    {
+        assert(std::distance(_first, _last) >= 0);
+        _size = static_cast<size_t>(std::distance(_first, _last));
+    }
+
+    Range(Iter first, Iter last, size_t size) : _first(first), _last(last), _size(size)
+    {}
+
+    template <typename T>
+    Range(T& x) : Range(to_begin(x), to_end(x))
+    {}
+
+    iterator begin() const noexcept
+    {
+        return _first;
+    }
+    iterator end() const noexcept
+    {
+        return _last;
+    }
+
+    reverse_iterator rbegin() const noexcept
+    {
+        return reverse_iterator(end());
+    }
+    reverse_iterator rend() const noexcept
+    {
+        return reverse_iterator(begin());
+    }
+
+    size_t size() const
+    {
+        return _size;
+    }
+
+    bool empty() const
+    {
+        return size() == 0;
+    }
+    explicit operator bool() const
+    {
+        return !empty();
+    }
+
+    template <typename... Dummy, typename IterCopy = Iter,
+              typename = rapidfuzz::rf_enable_if_t<
+                  std::is_base_of<std::random_access_iterator_tag,
+                                  typename std::iterator_traits<IterCopy>::iterator_category>::value>>
+    auto operator[](size_t n) const -> decltype(*_first)
+    {
+        return _first[static_cast<ptrdiff_t>(n)];
+    }
+
+    void remove_prefix(size_t n)
+    {
+        std::advance(_first, static_cast<ptrdiff_t>(n));
+        _size -= n;
+    }
+
+    void remove_suffix(size_t n)
+    {
+        std::advance(_last, -static_cast<ptrdiff_t>(n));
+        _size -= n;
+    }
+
+    Range subseq(size_t pos = 0, size_t count = std::numeric_limits<size_t>::max())
+    {
+        if (pos > size()) throw std::out_of_range("Index out of range in Range::substr");
+
+        Range res = *this;
+        res.remove_prefix(pos);
+        if (count < res.size()) res.remove_suffix(res.size() - count);
+
+        return res;
+    }
+
+    const value_type& front() const
+    {
+        return *_first;
+    }
+
+    const value_type& back() const
+    {
+        return *(_last - 1);
+    }
+
+    Range<reverse_iterator> reversed() const
+    {
+        return {rbegin(), rend(), _size};
+    }
+
+    friend std::ostream& operator<<(std::ostream& os, const Range& seq)
+    {
+        os << "[";
+        for (auto x : seq)
+            os << static_cast<uint64_t>(x) << ", ";
+        os << "]";
+        return os;
+    }
+};
+
+#ifdef RAPIDFUZZ_DEDUCTION_GUIDES
+template <typename T>
+Range(T*, T*) -> Range<const T*>;
+
+template <typename T>
+Range(T&) -> Range<canonical_iterator_t<decltype(to_begin(std::declval<T&>()))>>;
+#endif
+
+template <typename T>
+class MutableRange {
+    T* _first;
+    size_t _size;
+
+public:
+    MutableRange(T* first, size_t size) : _first(first), _size(size)
+    {}
+
+    T* begin() const noexcept
+    {
+        return _first;
+    }
+    T* end() const noexcept
+    {
+        return _first + _size;
+    }
+    size_t size() const noexcept
+    {
+        return _size;
+    }
+    T& operator[](size_t n) const
+    {
+        return _first[n];
+    }
+};
+
+template <typename Iter>
+auto make_range(Iter first, Iter last) -> Range<canonical_iterator_t<Iter>>
+{
+    return Range<canonical_iterator_t<Iter>>(first, last);
+}
+
+#if defined(__cpp_lib_concepts) && defined(__cpp_concepts)
+/* iterators into contiguous storage (e.g. of std::vector or std::string) are converted to pointers */
+template <std::contiguous_iterator Iter>
+    requires(!std::is_pointer_v<Iter>)
+auto make_range(Iter first, Iter last)
+{
+    auto first_ptr = std::to_address(first);
+    using Ptr = canonical_iterator_t<decltype(first_ptr)>;
+    return Range<Ptr>(first_ptr, first_ptr + (last - first));
+}
+#endif
+
+template <typename T>
+auto make_range(T& x) -> Range<canonical_iterator_t<decltype(to_begin(x))>>
+{
+    return {to_begin(x), to_end(x)};
+}
+
+template <typename InputIt1, typename InputIt2>
+inline bool operator==(const Range<InputIt1>& a, const Range<InputIt2>& b)
+{
+    if (a.size() != b.size()) return false;
+
+    return std::equal(a.begin(), a.end(), b.begin());
+}
+
+template <typename InputIt1, typename InputIt2>
+inline bool operator!=(const Range<InputIt1>& a, const Range<InputIt2>& b)
+{
+    return !(a == b);
+}
+
+template <typename InputIt1, typename InputIt2>
+inline bool operator<(const Range<InputIt1>& a, const Range<InputIt2>& b)
+{
+    return (std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end()));
+}
+
+template <typename InputIt1, typename InputIt2>
+inline bool operator>(const Range<InputIt1>& a, const Range<InputIt2>& b)
+{
+    return b < a;
+}
+
+template <typename InputIt1, typename InputIt2>
+inline bool operator<=(const Range<InputIt1>& a, const Range<InputIt2>& b)
+{
+    return !(b < a);
+}
+
+template <typename InputIt1, typename InputIt2>
+inline bool operator>=(const Range<InputIt1>& a, const Range<InputIt2>& b)
+{
+    return !(a < b);
+}
+
+template <typename InputIt>
+using RangeVec = std::vector<Range<InputIt>>;
+
+} // namespace detail
+} // namespace rapidfuzz

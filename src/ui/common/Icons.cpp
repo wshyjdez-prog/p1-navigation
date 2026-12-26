@@ -2,7 +2,6 @@
 
 #include <QHash>
 #include <QPainterPath>
-#include <QPixmap>
 #include <QPolygonF>
 
 #include <cmath>
@@ -107,24 +106,6 @@ void paintIcon(QPainter& p, const QString& name, const QRectF& rect, const QColo
     if (it != icons().cend()) (*it)(p, ink);
     else dot(p, ink, 12, 12, 3);
     p.restore();
-}
-
-QIcon lineIcon(const QString& name, const QColor& ink, const QColor& disabled, double stroke) {
-    QIcon icon;
-    QColor off = disabled;
-    if (!off.isValid()) { off = ink; off.setAlpha(110); }
-    for (int size : {16, 20, 24, 32, 48}) {
-        for (const auto& [mode, colour] : {std::pair{QIcon::Normal, ink}, std::pair{QIcon::Disabled, off}}) {
-            QPixmap pixmap(size * 2, size * 2);
-            pixmap.setDevicePixelRatio(2);
-            pixmap.fill(Qt::transparent);
-            QPainter p(&pixmap);
-            paintIcon(p, name, QRectF(0, 0, size, size), colour, stroke);
-            p.end();
-            icon.addPixmap(pixmap, mode);
-        }
-    }
-    return icon;
 }
 
 QString placeIcon(const QString& category, const QString& kind) {

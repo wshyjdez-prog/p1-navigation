@@ -13,7 +13,6 @@
 #include <QJsonValue>
 #include <QSet>
 #include <QStringList>
-#include <QVariant>
 
 #include <algorithm>
 #include <cmath>
@@ -211,19 +210,6 @@ bool validateInfo(OfflinePackageInfo* info, StorageError* error) {
     return true;
 }
 
-bool isReservedName(const QString& segment) {
-    static const QSet<QString> reserved = {
-        QStringLiteral("CON"),  QStringLiteral("PRN"),  QStringLiteral("AUX"),
-        QStringLiteral("NUL"),  QStringLiteral("COM1"), QStringLiteral("COM2"),
-        QStringLiteral("COM3"), QStringLiteral("COM4"), QStringLiteral("COM5"),
-        QStringLiteral("COM6"), QStringLiteral("COM7"), QStringLiteral("COM8"),
-        QStringLiteral("COM9"), QStringLiteral("LPT1"), QStringLiteral("LPT2"),
-        QStringLiteral("LPT3"), QStringLiteral("LPT4"), QStringLiteral("LPT5"),
-        QStringLiteral("LPT6"), QStringLiteral("LPT7"), QStringLiteral("LPT8"),
-        QStringLiteral("LPT9")};
-    return reserved.contains(segment.section(QLatin1Char('.'), 0, 0).toUpper());
-}
-
 QString roleForFile(const QString& path, QString* mediaType) {
     const QString suffix = QFileInfo(path).suffix().toLower();
     if (suffix == QLatin1String("osmx")) {
@@ -269,14 +255,6 @@ bool hasHiddenSegment(const QString& relativePath) {
     return false;
 }
 
-Qt::CaseSensitivity pathCaseSensitivity() {
-#ifdef Q_OS_WIN
-    return Qt::CaseInsensitive;
-#else
-    return Qt::CaseSensitive;
-#endif
-}
-
 } // namespace
 
 bool OfflinePackage::isSafePackageId(const QString& id, QString* reason) {
@@ -295,7 +273,7 @@ bool OfflinePackage::isSafePackageId(const QString& id, QString* reason) {
         }
     }
     if (id.startsWith(QLatin1Char('.'))) return reject(QStringLiteral("ID 不能以点开头"));
-    if (isReservedName(id)) return reject(QStringLiteral("ID 是 Windows 保留名"));
+    if (isWindowsReservedName(id)) return reject(QStringLiteral("ID 是 Windows 保留名"));
     return true;
 }
 
@@ -455,6 +433,18 @@ bool OfflinePackage::parseManifest(const QByteArray& json, OfflinePackageInfo* i
             return false;
         }
         file.bytes = bytes;
+        // 差量只用来少下载；不合法的条目忽略，整份文件仍然可用。
+        for (const QJsonValue& item : object.value(QStringLiteral("deltas")).toArray()) {
+            const QJsonObject entry = item.toObject();
+            contracts::OfflineFileDelta delta;
+            delta.baseSha256 = entry.value(QStringLiteral("from")).toString().toLower();
+            delta.path = entry.value(QStringLiteral("path")).toString();
+            delta.sha256 = entry.value(QStringLiteral("sha256")).toString().toLower();
+            if (isHex64(delta.baseSha256) && isHex64(delta.sha256) && isSafeRelativePath(delta.path) &&
+                readJsonInteger(entry.value(QStringLiteral("bytes")), &delta.bytes) && delta.bytes > 0) {
+                file.deltas.append(delta);
+            }
+        }
         info->files.append(file);
     }
     return validateInfo(info, error);
@@ -593,6 +583,14 @@ QByteArray OfflinePackage::serializeManifest(const OfflinePackageInfo& info) {
         object.insert(QStringLiteral("sha256"), file.sha256);
         if (!file.role.isEmpty()) object.insert(QStringLiteral("role"), file.role);
         if (!file.mediaType.isEmpty()) object.insert(QStringLiteral("mediaType"), file.mediaType);
+        QJsonArray deltas;
+        for (const contracts::OfflineFileDelta& delta : file.deltas) {
+            deltas.append(QJsonObject{{QStringLiteral("from"), delta.baseSha256},
+                                      {QStringLiteral("path"), delta.path},
+                                      {QStringLiteral("bytes"), static_cast<double>(delta.bytes)},
+                                      {QStringLiteral("sha256"), delta.sha256}});
+        }
+        if (!deltas.isEmpty()) object.insert(QStringLiteral("deltas"), deltas);
         files.append(object);
     }
     root.insert(QStringLiteral("files"), files);

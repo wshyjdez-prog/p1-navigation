@@ -180,7 +180,7 @@ Result run(const QString& executable,const QStringList& arguments,const QString&
                 ::execve(argumentData[0],argumentData,environ);
         }
         const auto error=errno;
-        ::write(execStatus.write,&error,sizeof error);
+        [[maybe_unused]] const auto sent=::write(execStatus.write,&error,sizeof error);
         ::_exit(126);
     }
     output.closeWrite();

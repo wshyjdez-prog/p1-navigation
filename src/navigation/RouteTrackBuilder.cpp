@@ -13,7 +13,6 @@
 #include "navigation/SphericalGeometry.h"
 
 #include <cmath>
-#include <cstdint>
 #include <utility>
 
 namespace p1::navigation {

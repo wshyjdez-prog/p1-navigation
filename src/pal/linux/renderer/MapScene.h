@@ -80,6 +80,5 @@ struct SceneValidation {
 SceneValidation validateScene(const MapScene& scene, const QSize& outputSize);
 QString baseCacheKey(const MapScene& scene, const QSize& outputSize);
 const char* toString(MapSource source);
-const char* toString(MarkerKind kind);
 
 } // namespace p1::renderer

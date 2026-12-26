@@ -32,7 +32,7 @@ CMake 目标：`p1_storage`（STATIC）、`p1-storage-cli`、`p1-storage-tests`�
 
 - 不解析 OSM/OSMX 数据；消费者拿到 `resourcePath()` 后交给现有 `OsmxParser` 或标准 OSM 导入缓存读取。
 - 本模块自身不联网：`LocalMirrorPackageSource` 只接受目录与 `file://`，传入 `http(s)://` 会返回 `InvalidArgument`。2026-12-24 起，从本组服务端下载由 `src/remote/HttpPackageSource` 实现（1 号，X07 方案 B），通过同一个 `PackageSourceReader` 接入；G7 协议交付后再增加一个实现。
-- 不做二进制 delta patch、压缩或加密；增量更新是**文件级**的（未变化文件本地复用，变化文件整文件传输，可断点续传）。
+- 不做整包压缩或加密。未变化的文件本地复用；变化的文件在来源提供差量时只传差量（第 4.5 节），否则整文件传输；都可断点续传。
 - 不做瓦片缓存淘汰、坐标转换、多进程安装锁。
 - 不提供 UI；页面由 1 号在用户页中调用本契约或 `AsyncStorageService`。
 
@@ -45,7 +45,7 @@ CMake 目标：`p1_storage`（STATIC）、`p1-storage-cli`、`p1-storage-tests`�
 ├── storage.db                             # SQLite 用户数据（WAL 产生 -wal/-shm）
 ├── offline/                               # 用户安装的离线包（可写）
 │   ├── <packageId>/                       # 已安装包（manifest.json + 文件）
-│   ├── .<packageId>.staging-<uuid>/       # 安装暂存，成功后原子改名，列表不可见
+│   ├── .<packageId>.staging-<uuid>/       # 安装暂存，成功后原子改名，列表不可见；下载更新时为 staging-<内容标识>-<uuid>
 │   ├── .<packageId>.backup-<uuid>/        # 覆盖安装的旧版本暂存，成功后删除
 │   └── .<packageId>.trash-<uuid>/         # 删除暂存
 └── imports/                               # 既有导入缓存（本模块不改动）
@@ -159,7 +159,8 @@ adapter->offline().installPackage(packageDir, options, callbacks, &error);
 
 - `removePackage(id)` 只允许删除用户安装包；bundled 包返回 `PermissionDenied`。删除先把目录改名为 `.trash-*`，再递归删除。
 - `verifyPackage(id)` 逐文件核对存在性、符号链接、长度和 SHA-256，返回问题列表；不会修改包。
-- `updateFromSource()` 对每个包有跨进程锁（`<cacheRoot>/downloads/.<id>.lock`）：另一个程序正在下载同一个包时返回 `Busy`。`installPackage()` 仍没有跨进程锁。
+- `updateFromSource()` 对每个包有跨进程锁（`<cacheRoot>/downloads/.<id>.lock`）：另一个程序正在下载同一个包时返回 `Busy`。2026-12-26 起 `installPackage()` 使用同一把锁。
+- **中途退出的恢复**（2026-12-26，1 号，请 2 号评审）：`open()` 时和下次安装、更新同一个包之前，在持有该包的锁时处理遗留目录。`staging-*` 中已收完的文件放回下载缓存（内容标识与缓存一致时）后删除；`backup-*` 在正式目录缺失时改名恢复旧版，否则删除；`trash-*` 删除。其他程序正在使用的包不处理。
 
 ### 4.4 G7 离线包下载、版本比对与增量更新
 
@@ -216,6 +217,23 @@ adapter->offline().updateFromSource(*source, "hubei-osmx", {}, callbacks, &plan,
 6. 成功后删除该包的 `downloads/` 缓存；取消/失败保留旧版本，暂存目录被清理。
 
 取消是协作式的：`StorageCallbacks::cancelled` 在每个数据块之间被检查，因此 `AsyncStorageService::cancel()` 能在几十毫秒内停止传输。
+
+### 4.5 差量更新（2026-12-26，1 号，请 2 号评审）
+
+地图包只有一个大文件，按文件比较时每次都要整份重下。来源可以为清单中的文件附带差量：
+
+```json
+{ "path": "data/map.sqlite", "bytes": 281186304, "sha256": "<新>",
+  "deltas": [ { "from": "<旧文件的 SHA-256>", "path": "deltas/<旧 SHA 前 16 位>.zst", "bytes": 4714137, "sha256": "<差量的>" } ] }
+```
+
+- 差量由 `p1-map-publish` 生成，只针对上一个发布版本；大于整份的一半时不提供。它不在 `files` 中列出，1.1.0 及以前的程序会忽略。
+- `planUpdate()` 发现本机文件的 SHA-256 与 `from` 相同时按差量计算 `transferBytes()`，`deltaSavedBytes` 是少传的字节数。
+- `updateFromSource()` 用 `readRange()` 读取差量，续传和核对与普通文件相同；再与旧文件合并到暂存目录，核对新文件的 SHA-256 后启用。
+- 差量不存在、已损坏或与本机文件不匹配时，自动改为整份下载，并写入日志。断网、取消、空间不足则停止，已下载的差量保留。
+- 整份文件已下载大半、剩下的比差量还小时，接着下载整份。
+- 合并时旧文件和新文件同时存在，磁盘需要能放下新文件；内存只需约 1 MB，其余是系统可回收的文件缓存。
+- 新的来源实现不必支持差量：清单里不带 `deltas` 即可。
 
 ### 4.5 异步调用（不阻塞 Qt UI）
 
@@ -330,7 +348,7 @@ add_subdirectory(src/pal/linux/storage)
 - `p1-storage-cli`：安装到 `bin`；
 - `p1-storage-tests`：仅在 `BUILD_TESTING` 下构建，CTest 名 `storage-adapter`。
 
-依赖沿用项目已有的 `find_package(SQLite3 REQUIRED GLOBAL)` 与 `SQLite::SQLite3`，不新增 Qt SQL 模块或数据库插件依赖。2026-12-01 起安装暂存新增 libarchive（Ubuntu `libarchive-dev`，noble 3.7.2，BSD-2，经 pkg-config 导入 `PkgConfig::LIBARCHIVE`）；统一虚拟机需执行 `sudo apt install -y libarchive-dev`。Qt 侧只用 `Qt6::Core`，目标版本 6.4.2 的 API 均在 Qt 6.0 可用；未使用 Qt 6.5+ 接口。2026-12-10 新增的下载/更新/异步层同样只用 `Qt6::Core`（`QIODevice`、`QThread`、`QCryptographicHash`），**没有引入 Qt Network、没有第三方库、没有网络访问**。
+依赖沿用项目已有的 `find_package(SQLite3 REQUIRED GLOBAL)` 与 `SQLite::SQLite3`，不新增 Qt SQL 模块或数据库插件依赖。2026-12-01 起安装暂存新增 libarchive（Ubuntu `libarchive-dev`，noble 3.7.2，BSD-2，经 pkg-config 导入 `PkgConfig::LIBARCHIVE`）；统一虚拟机需执行 `sudo apt install -y libarchive-dev`。2026-12-26 起差量更新新增 libzstd（Ubuntu `libzstd-dev`，1.5.5，BSD-3/GPL-2，需要 1.4.0 或更高），执行 `sudo apt install -y libzstd-dev`。Qt 侧只用 `Qt6::Core`，目标版本 6.4.2 的 API 均在 Qt 6.0 可用；未使用 Qt 6.5+ 接口。2026-12-10 新增的下载/更新/异步层同样只用 `Qt6::Core`（`QIODevice`、`QThread`、`QCryptographicHash`），**没有引入 Qt Network、没有第三方库、没有网络访问**。
 
 消费方（1 号应用装配、3/5 号数据读取）在目标上执行 `target_link_libraries(<目标> PRIVATE p1_storage)` 后即可包含 `contracts/StorageAdapter.h` 与 `pal/linux/storage/LinuxStorageAdapter.h`（异步接入再加 `pal/linux/storage/AsyncStorageService.h`）。`AsyncStorageService` 带 `Q_OBJECT`，消费方无需额外 moc 设置（AUTOMOC 已在根工程开启）。本模块不修改 `MainWindow`/页面/算法/渲染装配，避免越界。
 
@@ -413,7 +431,8 @@ cmake --install build --prefix /tmp/p1-install
 | Ubuntu/Qt 6.4.2 构建与 CTest（既有 20 项） | 未验证 | 无可用虚拟机；恢复后按 10.2 执行 |
 | 真实 `test.osmx` 打包/校验/安装 | 本机冒烟通过（2026-12-01） | 49,356,479 B；Windows 单次 0.77/0.40/0.65 s，非基准；未与 `OsmxParser` 消费联调，大包未提交 |
 | G7 的 HTTP/HTTPS 下载协议本体 | 待外部确认 | 本组自己的协议已由 `HttpPackageSource` 实现，见 [服务端接口](server-api.md) 第 3 节；它不代表完成 G7 对接 |
-| 二进制 delta patch / 压缩 / 加密 | 未实现 | 当前增量是文件级（未变化文件复用 + 变化文件整传 + 断点续传） |
+| 二进制差量 | 已实现（2026-12-26） | 第 4.5 节，`DEC-20261226-1-map-delta-01` |
+| 整包压缩 / 加密 | 未实现 | — |
 | 应用内用户页面接入 | 由 1 号负责 | 偏好/收藏/历史接口与 `AsyncStorageService` 已就绪，页面未接 |
 | 导入缓存改用 StorageAdapter | 未开始 | 现有 `imports/` 布局保持不变，避免破坏既有导入回归 |
 | 缓存淘汰/配额（含 `downloads/` 自动清理策略） | 未实现 | 仅提供 `clearDownloadCache()`，不做自动淘汰 |

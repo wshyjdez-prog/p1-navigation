@@ -110,7 +110,7 @@ if(P1_ALGORITHMS_BUILD_QT_ADAPTER)
         add_executable(p1_algorithms_route_planner_tests tests/RoutePlannerTests.cpp)
         set_target_properties(p1_algorithms_route_planner_tests PROPERTIES AUTOMOC ON CXX_EXTENSIONS OFF)
         target_link_libraries(p1_algorithms_route_planner_tests PRIVATE
-            p1_algorithms_route_planner Qt6::Test Qt6::Concurrent)
+            p1_algorithms_route_planner Qt6::Test)
         add_test(NAME member3-route-planner COMMAND p1_algorithms_route_planner_tests)
     endif()
 endif()

@@ -6,6 +6,7 @@
 #include <QByteArray>
 #include <QMetaType>
 #include <QString>
+#include <QStringList>
 
 namespace p1::app {
 
@@ -35,18 +36,25 @@ enum class VoiceCommandKind {
     DrivingMode,           // “行车模式”
     GeneralMode,           // “一般模式”
     DarkTheme,             // “夜间模式”
-    LightTheme             // “白天模式”
+    LightTheme,            // “白天模式”
+    RouteBetween           // “从武汉大学到黄鹤楼”：设置起终点并规划
 };
 
 struct VoiceCommand {
     VoiceCommandKind kind = VoiceCommandKind::None;
     QString argument;  // NavigateTo/SetStart/SetDestination 的地点、FindNearby 的类别或名称、SaveFavorite 的收藏名
     QString heard;     // 原始识别文本
+    QString destination = {};      // 只用于 RouteBetween，此时 argument 是起点
+    QStringList candidates = {};   // 识别给出的全部候选，见 chooseVoiceCommand()
 };
 
 // 识别文本 → 指令。容忍 ASR 的分词空格、句末标点、繁体输出与“请/帮我”等口语前缀。
 // 按 VoiceCommands.cpp 中的规则表从上到下匹配，先命中的生效。
 VoiceCommand parseVoiceCommand(const QString& text);
+// “不要停止导航”这类说法：不执行任何指令，也不看其他候选。
+bool isNegated(const QString& text);
+// 可能说到的短句，{} 换成地名；用作识别的词表，也用来按读音纠正。
+QStringList voicePhrases();
 QString voiceCommandName(VoiceCommandKind kind);
 // 接口中的意图名称，例如 "navigateToNearby"；None 为空。
 QString voiceIntentId(VoiceCommandKind kind);

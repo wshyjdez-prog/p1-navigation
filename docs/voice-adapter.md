@@ -1,6 +1,6 @@
 # LinuxVoiceAdapter 设计说明（第 3 次作业 · 1 号）
 
-最后更新：2026-11-23（Asia/Shanghai）。负责人：1 号。关联：`DEC-20261123-1-voice-backend-01`（后端组合对比，最终选定 **Piper 播报 + Vosk 识别**）、`NAVIT-20261123-1-voice-01`（Navit 对标）、X09（G10 语音：G10 未提供接口，按组员 1 要求以开源本地语音代替）。
+最后更新：2026-12-26（Asia/Shanghai）。负责人：1 号。关联：`DEC-20261226-1-voice-asr-01`（多候选、限定词表与读音容错）、`DEC-20261123-1-voice-backend-01`（后端组合对比，最终选定 **Piper 播报 + Vosk 识别**）、`NAVIT-20261123-1-voice-01`（Navit 对标）、X09（G10 语音：G10 未提供接口，按组员 1 要求以开源本地语音代替）。
 
 ## 1. 任务要求与实现范围
 
@@ -11,7 +11,7 @@
 | speak() 本地 TTS | `p1_voice_speak()` → Piper（VITS 神经网络，onnxruntime，常驻子进程）中文音色 zh_CN-huayan-medium | `voice-adapter` 测试 `[tts piper]` |
 | listen() 本地 ASR | `p1_voice_listen()` → Vosk 0.3.45（Kaldi）+ vosk-model-small-cn-0.22，流式、自带端点检测 | `voice-adapter` 测试 `[asr vosk]` |
 | 中文语言环境 | 只接受 `zh*` 语言；普通话音色与普通话识别模型 | `p1_voice_create` 拒绝 `en-US` |
-| 回调经 FFI 传回核心层 | 纯 C ABI `include/contracts/VoiceFfi.h`，`libp1_voice.so` 只导出 10 个 `p1_voice_*` 符号；纯 C 程序可直接使用 | `voice-ffi-c-smoke`（C99 程序）；`nm -D` |
+| 回调经 FFI 传回核心层 | 纯 C ABI `include/contracts/VoiceFfi.h`，`libp1_voice.so` 只导出 11 个 `p1_voice_*` 符号；纯 C 程序可直接使用 | `voice-ffi-c-smoke`（C99 程序）；`nm -D` |
 | 服务生命周期 | 异步初始化、按子系统报告就绪/失败、排队/打断/取消、destroy 回收线程与服务连接、销毁后不回调 | `[destroy while speaking *]`、`[destroy in callback]` |
 | MICROPHONE 权限 | 运行时探测音频服务与默认输入源；拒绝/无设备时以错误事件结束；应用内首次使用征得同意；Flatpak 声明 `--socket=pulseaudio` | `[microphone permission/device]`；`packaging/flatpak/` |
 | 离线数据包随应用分发 | 语音模型/音色安装到 `share/p1-navigation/voice`，适配器按 `<exe>/../share/...` 查找；`tools/fetch-voice-deps.sh` 按 SHA256 复现 | `cmake --install` 检查（见第 7 节） |
@@ -56,7 +56,18 @@ Qt 侧 `VoiceService` 在分发线程上只复制数据，再用 `QMetaObject::i
 
 ## 4. 识别流程
 
-一次 `listen()` 打开输入（麦克风 16 kHz 单声道，或测试 WAV 自动重采样）→ 每 100 ms 送入 Vosk → 有新的中间结果时发 `LISTEN_PARTIAL` → Kaldi 端点检测判定句末（或 `stop_listening()`、超时、WAV 结束）→ `LISTEN_RESULT`（去掉中文词间空格）。没有文本时以 `NO_SPEECH`/`TIMEOUT` 错误结束。`stop_listening()` 用于按住说话松开，`timeout_ms` 默认 10 s。
+一次 `listen()` 打开输入（麦克风 16 kHz 单声道，或测试 WAV 自动重采样）→ 每 100 ms 送入 Vosk → 有新的中间结果时发 `LISTEN_PARTIAL` → Kaldi 端点检测判定句末（或 `stop_listening()`、超时、WAV 结束）→ `LISTEN_RESULT`（去掉中文词间空格；`candidates` 为各个候选，以换行分隔，第一个与 `text` 相同）。没有文本时以 `NO_SPEECH`/`TIMEOUT` 错误结束。`stop_listening()` 用于按住说话松开，`timeout_ms` 默认 10 s。
+
+### 4.1 多候选与限定词表（2026-12-26）
+
+两个识别器使用同一个模型，同时听同一段声音：
+
+- 自由识别：什么都能识别，给出最多 5 个候选；是否说完由它判断。
+- 限定识别：只认识 `p1_voice_set_vocabulary(adapter, phrases, places)` 给出的固定短句和附近 3,000 个地名，结果放在第 2 位。含模型不认识的字的地名会跳过；自由识别没有听到声音时不采用。
+
+之后由 `VoiceInterpreter` 选择：先取听得懂、并且地图上有同名地点的候选；没有时按读音查找（`VoiceSound.*`：cpp-pinyin 转成不带声调的拼音，rapidfuzz-cpp 比较，相似度至少 88）。听到的与找到的读音不同，就先问用户。
+
+安卓端 `VoskEars.kt` 做法相同。
 
 ## 5. 导航桥接
 
@@ -98,8 +109,8 @@ Qt 侧 `VoiceService` 在分发线程上只复制数据，再用 `QMetaObject::i
 | CTest | 内容 |
 | --- | --- |
 | `voice-ffi-c-smoke` | C99 程序经 FFI 创建→Piper 播报→等待回调→销毁 |
-| `voice-adapter` | 101 项检查：播报/初始化前排队/打断/排队取消/参数；识别/静音/忙/取消；识别模型缺失时降级（播报仍可用）；回调内销毁被拒；播报中销毁（约 20 ms，销毁后零回调）；两实例并存；未知后端；音频服务不可达；在识别结果回调中立即再次 listen（3 次，回归测试） |
-| `voice-bridge` | 22 条指令解析、播报文本格式、引导去重/暂停/偏航打断/重算重置/关闭播报、“暂停/停止导航”语音经 Vosk 识别后驱动控制器、剩余距离回答、服务 stop/restart、默认后端 |
+| `voice-adapter` | 125 项检查：多候选、限定词表；播报/初始化前排队/打断/排队取消/参数；识别/静音/忙/取消；识别模型缺失时降级（播报仍可用）；回调内销毁被拒；播报中销毁（约 20 ms，销毁后零回调）；两实例并存；未知后端；音频服务不可达；在识别结果回调中立即再次 listen（3 次，回归测试） |
+| `voice-bridge` | 74 条例句解析、多候选选择、按读音找地名、否定的话、播报文本格式、引导去重/暂停/偏航打断/重算重置/关闭播报、“暂停/停止导航”语音经 Vosk 识别后驱动控制器、剩余距离回答、服务 stop/restart、默认后端 |
 
 **限制**：统一虚拟机（Hyper-V）没有声卡，PipeWire 只有 `auto_null` 输出与其监视源。播放实际送到空设备（按实时推进），但**真实扬声器听感与真实麦克风识别未验证**；ASR 质量用 TTS 合成的语音测得，不能代表真人语音，需在有麦克风的机器上补测。
 

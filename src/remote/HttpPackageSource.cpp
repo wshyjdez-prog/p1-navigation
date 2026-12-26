@@ -11,7 +11,6 @@
 #include <QTimer>
 
 #include <algorithm>
-#include <functional>
 
 namespace p1::remote {
 using contracts::StorageError;
@@ -109,7 +108,16 @@ qint64 HttpPackageSource::readRange(const QString& packageId, const QString& rel
     if (error) error->clear();
     contracts::OfflinePackageInfo info;
     if (!packageInfo(packageId, &info, error)) return -1;
-    const auto& entry = info.files.first();
+    // 地图本身，或列表中提供的某个差量；两者的续传与核对方式相同。
+    contracts::OfflineFileInfo entry = info.files.first();
+    QString resource = QStringLiteral("file");
+    for (const auto& delta : info.files.first().deltas) {
+        if (delta.path != relativePath) continue;
+        entry.path = delta.path;
+        entry.bytes = delta.bytes;
+        entry.sha256 = delta.sha256;
+        resource = delta.path;
+    }
     if (!destination || relativePath != entry.path || offset < 0 || offset > entry.bytes) {
         fail(error, StorageErrorCode::InvalidArgument, QStringLiteral("下载参数不正确"), relativePath);
         return -1;
@@ -117,7 +125,7 @@ qint64 HttpPackageSource::readRange(const QString& packageId, const QString& rel
     if (offset == entry.bytes) return 0;
 
     const QByteArray etag = '"' + entry.sha256.toLatin1() + '"';
-    QNetworkRequest request = client_->networkRequest(QStringLiteral("/datasets/%1/file").arg(packageId));
+    QNetworkRequest request = client_->networkRequest(QStringLiteral("/datasets/%1/%2").arg(packageId, resource));
     if (offset > 0) {
         request.setRawHeader("Range", "bytes=" + QByteArray::number(offset) + "-");
         request.setRawHeader("If-Range", etag);
