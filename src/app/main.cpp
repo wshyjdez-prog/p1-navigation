@@ -64,7 +64,7 @@ int main(int argc, char* argv[]) {
 #endif
     QApplication::setStyle("Fusion");
     QCoreApplication::setApplicationName("p1-navigation");
-    QCoreApplication::setApplicationVersion(QStringLiteral("1.1.0"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("1.2.0"));
     QCoreApplication::setOrganizationName("P1Linux");
     QCommandLineParser args;
     args.setApplicationDescription("P1 Linux navigation · offline road map, A* and FMM workflow");

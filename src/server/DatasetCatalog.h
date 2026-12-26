@@ -40,7 +40,7 @@ public:
     DatasetCatalog(const DatasetCatalog&) = delete;
     DatasetCatalog& operator=(const DatasetCatalog&) = delete;
 
-    // 当前列表，按编号排序。超过 1 秒重新扫描目录；新文件先核对大小和 SHA-256 再提供。
+    // 当前列表，按编号排序。超过 1 秒重新扫描目录，没有请求时每 2 秒扫描一次；新文件先核对大小和 SHA-256 再提供。
     // 核对要读完整个文件，在后台线程进行：这里最多等 0.5 秒，没有核对完就先返回原来的列表。
     // 只有第一次调用会一直等到核对完成。线程安全。
     Snapshot datasets();
@@ -64,10 +64,10 @@ private:
 
     QString root_;
     std::function<void(const QString&)> problem_;
-    std::mutex mutex_;                  // 保护 current_、scannedAt_、scanning_；核对文件时不持有
+    std::mutex mutex_;                  // 保护 current_、scannedAt_、startedAt_、scanning_；核对文件时不持有
     std::condition_variable wake_, scanned_;
     Snapshot current_;
-    std::chrono::steady_clock::time_point scannedAt_{};
+    std::chrono::steady_clock::time_point scannedAt_{}, startedAt_{};  // 上次扫描结束、最近一次扫描开始
     bool scanning_ = false;             // 后台正在扫描，或即将开始
     std::atomic_bool stopping_{false};
     QHash<QString, QString> verified_;  // 文件身份 → 已核对的 SHA-256；只在后台线程使用

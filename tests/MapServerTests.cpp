@@ -547,6 +547,22 @@ private slots:
         QVERIFY2(problems.isEmpty(), qPrintable(problems.join(";")));
     }
 
+    // 没有请求时也会核对新放进来的地图，第一个来取列表的人就能看到。
+    void newMapsAreCheckedWithoutRequests() {
+        QVERIFY(publish("city", "2026.12.24", small_));
+        QStringList problems;
+        std::mutex lock;
+        server::DatasetCatalog catalog(dataDir(), [&](const QString& text) { const std::lock_guard<std::mutex> guard(lock); problems += text; });
+        QCOMPARE(catalog.datasets()->size(), 1);
+        QVERIFY(publish("other", "2026.12.24", small_));
+        QFile map(dataDir() + "/other/data/map.sqlite");  // 内容被改过，大小不变
+        QVERIFY(map.setPermissions(QFile::ReadOwner | QFile::WriteOwner) && map.open(QIODevice::ReadWrite) && map.seek(map.size() - 1) && map.write("#", 1) == 1);
+        map.close();
+        const auto reported = [&] { const std::lock_guard<std::mutex> guard(lock); return problems.join(';'); };
+        QTRY_VERIFY_WITH_TIMEOUT(reported().contains("other"), 6000);
+        QCOMPARE(catalog.datasets()->size(), 1);
+    }
+
     void publishingDoesNotDisturbRunningDownload() {
         QVERIFY(publish("city", "2026.12.24", large_));
         QVERIFY(start());

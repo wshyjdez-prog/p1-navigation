@@ -51,20 +51,27 @@ DatasetCatalog::~DatasetCatalog() {
 DatasetCatalog::Snapshot DatasetCatalog::datasets() {
     std::unique_lock<std::mutex> lock(mutex_);
     const auto finished = [this] { return !scanning_; };
-    if (!scanning_ && (!current_ || std::chrono::steady_clock::now() - scannedAt_ >= std::chrono::seconds(1))) {
+    const auto now = std::chrono::steady_clock::now();
+    const bool old = now - scannedAt_ >= std::chrono::seconds(1);
+    if (!scanning_ && (!current_ || old)) {
         scanning_ = true;
+        startedAt_ = now;
         wake_.notify_all();
-        // 平时扫描只要几毫秒，稍等就能看到刚发布的地图。
-        if (current_) scanned_.wait_for(lock, std::chrono::milliseconds(500), finished);
     }
+    // 平时扫描只要几毫秒，稍等就能看到刚发布的地图。
     if (!current_) scanned_.wait(lock, finished);
+    else if (old) scanned_.wait_until(lock, startedAt_ + std::chrono::milliseconds(500), finished);
     return current_;
 }
 
 void DatasetCatalog::work() {
     std::unique_lock<std::mutex> lock(mutex_);
     for (;;) {
-        wake_.wait(lock, [this] { return stopping_ || scanning_; });
+        // 没有请求时也定期查看：否则新地图等到有人请求才开始核对，那个人看到的还是旧列表。
+        if (!wake_.wait_for(lock, std::chrono::seconds(2), [this] { return stopping_ || scanning_; })) {
+            scanning_ = true;
+            startedAt_ = std::chrono::steady_clock::now();
+        }
         if (stopping_) return;
         lock.unlock();
         auto list = scan();
