@@ -1,6 +1,7 @@
 #include "ui/common/NavBar.h"
 
 #include "ui/common/Icons.h"
+#include "ui/common/Panel.h"
 #include "ui/common/Theme.h"
 
 #include <QLinearGradient>
@@ -10,7 +11,7 @@
 namespace p1::ui {
 namespace {
 QFont sized(QFont font, int pixels, bool bold) { font.setPixelSize(pixels); font.setBold(bold); return font; }
-constexpr int kIcon = 24, kIconGap = 11;
+constexpr int kIcon = 24, kIconGap = 11, kDisc = 40;
 }
 
 NavButton::NavButton(const QString& icon, const QString& text, QWidget* parent) : QPushButton(text, parent), iconName_(icon) {
@@ -20,8 +21,10 @@ NavButton::NavButton(const QString& icon, const QString& text, QWidget* parent) 
     setFocusPolicy(Qt::TabFocus);
     setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
 }
+int NavButton::padding() const { return compact_ ? 14 : disc_ ? 20 : 27; }
+int NavButton::iconRoom() const { return disc_ ? kDisc : kIcon; }
 QSize NavButton::sizeHint() const {
-    int width = kIcon + kIconGap + QFontMetrics(sized(font(), 17, true)).horizontalAdvance(text()) + 2 * (compact_ ? 14 : 27);
+    int width = iconRoom() + kIconGap + QFontMetrics(sized(font(), 17, true)).horizontalAdvance(text()) + 2 * padding();
     if (!detail_.isEmpty()) width += 10 + QFontMetrics(sized(font(), 15, false)).horizontalAdvance(detail_);
     return {width, NavBar::kHeight};
 }
@@ -31,25 +34,30 @@ void NavButton::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     const bool on = isChecked(), hover = isEnabled() && underMouse();
-    if (on) {
-        QLinearGradient fill(0, 0, 0, height());
-        fill.setColorAt(0, QColor(c.chromeActive));
-        QColor low(c.chromeActive);
-        low.setAlpha(70);
-        fill.setColorAt(1, low);
-        p.fillRect(rect(), fill);
-        p.fillRect(QRectF(12, 0, width() - 24, 3), QColor(c.chromeAccent));
-    } else if (hover) p.fillRect(rect(), QColor(255, 255, 255, 16));
-    if (hasFocus()) { p.setPen(QPen(QColor(c.chromeAccent), 1.5)); p.setBrush(Qt::NoBrush); p.drawRect(QRectF(rect()).adjusted(4, 6, -4, -6)); }
+    const QRectF pill = QRectF(rect()).adjusted(3, 14, -3, -14);
+    if (on || hover) {
+        QColor edge(c.chromeAccent);
+        edge.setAlpha(170);
+        p.setPen(on ? QPen(edge, 1.5) : QPen(Qt::NoPen));
+        p.setBrush(on ? QColor(c.chromeActive) : QColor(255, 255, 255, 20));
+        p.drawPath(shapePath(pill, kPill));
+    }
+    if (hasFocus()) { p.setPen(QPen(QColor(c.chromeAccent), 2.5)); p.setBrush(Qt::NoBrush); p.drawPath(shapePath(pill, kPill)); }
     QColor icon(on || accented_ ? c.chromeAccent : c.chromeMuted), words(on || accented_ || !detail_.isEmpty() ? c.chromeText : c.chromeMuted);
     if (!isEnabled()) { icon.setAlpha(110); words.setAlpha(110); }
     const auto title = sized(font(), 17, true), small = sized(font(), 15, false);
-    const int padding = compact_ ? 14 : 27, room = width() - 2 * padding - kIcon - kIconGap;
+    const int padding = this->padding(), room = width() - 2 * padding - iconRoom() - kIconGap;
     const QString shown = QFontMetrics(title).elidedText(text(), Qt::ElideRight, room);
     const int w = QFontMetrics(title).horizontalAdvance(shown);
-    double x = detail_.isEmpty() ? (width() - kIcon - kIconGap - w) / 2. : padding + 5;
-    paintIcon(p, iconName_, QRectF(x, height() / 2. - kIcon / 2., kIcon, kIcon), icon, 1.9);
-    x += kIcon + kIconGap;
+    double x = detail_.isEmpty() ? (width() - iconRoom() - kIconGap - w) / 2. : padding;
+    const QPointF middle(x + iconRoom() / 2., height() / 2.);
+    if (disc_) {
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(c.chromeActive));
+        p.drawEllipse(middle, kDisc / 2., kDisc / 2.);
+    }
+    paintIcon(p, iconName_, QRectF(middle.x() - kIcon / 2., middle.y() - kIcon / 2., kIcon, kIcon), icon, 1.9);
+    x += iconRoom() + kIconGap;
     p.setFont(title);
     p.setPen(words);
     p.drawText(QRectF(x, 0, w + 4, height()), Qt::AlignLeft | Qt::AlignVCenter, shown);
@@ -65,15 +73,17 @@ NavBar::NavBar(QWidget* parent) : QWidget(parent), row_(new QHBoxLayout(this)), 
     row_->setContentsMargins(0, 0, 14, 0);
     row_->setSpacing(0);
     place_->setObjectName("currentMap");
+    place_->setDisc(true);
     place_->setDetail(QStringLiteral(" "));
     place_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    place_->setMaximumWidth(330);
-    row_->addWidget(place_, 3);
-    row_->addStretch(2);
+    place_->setMaximumWidth(350);
+    row_->addWidget(place_, 4);
+    row_->addStretch(1);
     row_->addSpacing(18);
     assistant_->setObjectName("voiceAssistant");
     assistant_->setCheckable(true);
     assistant_->setAccented(true);
+    assistant_->setDisc(true);
     row_->addWidget(assistant_);
 }
 void NavBar::add(NavButton* button) {

@@ -226,7 +226,7 @@ void ImportPage::buildUi() {
     auto* rightContent = new QWidget;
     auto* right = new QVBoxLayout(rightContent);
     right->setContentsMargins(6, 0, 6, 12);
-    right->setSpacing(24);
+    right->setSpacing(20);
 
     auto* metrics = new QHBoxLayout;
     metrics->setSpacing(16);
@@ -294,19 +294,20 @@ void ImportPage::buildUi() {
     logView_->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     logView_->setAccessibleName(QStringLiteral("导入日志"));
     logView_->setPlaceholderText(QStringLiteral("导入开始后在此显示阶段、统计与错误信息。"));
-    logView_->setMinimumHeight(180);
+    logView_->setMinimumHeight(148);
     logView_->setFrameShape(QFrame::NoFrame);
     detailsTabs_->addTab(logView_, "当前导入信息");
     logCard->body()->addWidget(detailsTabs_, 1);
     right->addWidget(logCard, 1);
 
-    columns->addWidget(rightContent, 1);
+    datasetList_->setMinimumHeight(96);
+    columns->addWidget(ui::scrollable(rightContent), 1);  // 小窗口放不下时滚动，列表和按钮不压扁
 
     auto applyLogStyle = [this] {
         const auto& colors = theme_.colors();
         logView_->setStyleSheet(QStringLiteral(
                                     "QPlainTextEdit { background: %1; color: %2; border: 1px solid %3;"
-                                    " border-radius: 8px; padding: 8px; }")
+                                    " border-radius: 14px; padding: 8px; }")
                                     .arg(colors.raised)
                                     .arg(colors.text)
                                     .arg(colors.border));

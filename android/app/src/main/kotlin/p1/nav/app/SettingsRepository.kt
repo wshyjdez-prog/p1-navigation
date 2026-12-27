@@ -64,6 +64,8 @@ class SettingsRepository(context: Context, private val vault: TokenVault) : Sett
             token = saved.getString("token", null)?.let(vault::open).orEmpty(),
             datasetId = saved.getString("dataset", null),
             dark = saved.getBoolean("dark", default.dark),
+            lightTheme = saved.getString("lightTheme", null) ?: default.lightTheme,
+            darkTheme = saved.getString("darkTheme", null) ?: default.darkTheme,
             guidance = saved.getBoolean("guidance", default.guidance),
             // 1.0.0 只保存了是否行车。
             routeMode = saved.getString("routeMode", null)?.takeIf { it in RouteModes.titles }
@@ -83,6 +85,8 @@ class SettingsRepository(context: Context, private val vault: TokenVault) : Sett
             if (new.token != old.token) if (new.token.isEmpty()) remove("token") else putString("token", vault.seal(new.token))
             putString("dataset", new.datasetId)
             putBoolean("dark", new.dark)
+            putString("lightTheme", new.lightTheme)
+            putString("darkTheme", new.darkTheme)
             putBoolean("guidance", new.guidance)
             putString("routeMode", new.routeMode)
             putBoolean("simulate", new.simulate)

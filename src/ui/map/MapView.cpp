@@ -296,7 +296,14 @@ public:
         cancel_=menu_->addAction("取消当前计算");connect(cancel_,&QAction::triggered,flow_,&app::NavigationWorkflow::cancel);
         menu_->addSeparator();onlyMap_=menu_->addAction("仅显示地图　Ctrl+M");onlyMap_->setCheckable(true);
         connect(onlyMap_,&QAction::triggered,this,&MapPage::toggleMapOnlyRequested);
-        connect(menu_->addAction("切换明暗主题"),&QAction::triggered,this,[this]{theme_.setDark(!theme_.isDark());});
+        auto* themeMenu=menu_->addMenu("界面主题");themeMenu->setObjectName("mapThemeMenu");
+        auto* themeGroup=new QActionGroup(this);
+        for(const auto& info:themes()) {
+            auto* action=themeMenu->addAction(info.name);action->setObjectName("mapTheme_"+info.id);action->setData(info.id);action->setCheckable(true);themeGroup->addAction(action);
+            connect(action,&QAction::triggered,this,[this,id=info.id]{theme_.select(id);});
+        }
+        connect(themeMenu,&QMenu::aboutToShow,this,[this,themeGroup]{for(auto* a:themeGroup->actions())a->setChecked(a->data().toString()==theme_.current().id);});
+        for(auto* menu:{layerMenu_,menu_,datasets_,routeMode,algorithmMenu,clarity,themeMenu})roundMenu(menu);
         connect(menu_,&QMenu::aboutToShow,this,[this]{onlyMap_->setChecked(window()->property("mapOnly").toBool());refreshDatasets();updateTrackActions();});
         connect(place_->plan,&QPushButton::clicked,this,&MapPage::planFromCard);
         auto* planShortcut=new QShortcut(QKeySequence("Ctrl+Return"),this);planShortcut->setContext(Qt::WidgetWithChildrenShortcut);
@@ -353,7 +360,11 @@ public:
             canvas_->setProperty("tileCacheHits",stats.hits);canvas_->setProperty("parentTiles",stats.parents);
             schedule();
         });
-        connect(&theme_,&Theme::changed,this,[this]{pyramidBase_={};if(stage()==Stage::Route) refreshRoutes();schedule();regionTimer_.start();});
+        connect(&theme_,&Theme::changed,this,[this]{
+            // 底图只分浅色和深色：同类主题之间切换时留着已画好的底图，不闪烁。
+            if(baseDark_!=theme_.isDark()) {baseDark_=theme_.isDark();pyramidBase_={};}
+            if(stage()==Stage::Route) refreshRoutes();
+            schedule();regionTimer_.start();});
         debounce_.setSingleShot(true);debounce_.setInterval(30);connect(&debounce_,&QTimer::timeout,this,&MapPage::render);
         regionTimer_.setSingleShot(true);regionTimer_.setInterval(180);connect(&regionTimer_,&QTimer::timeout,this,&MapPage::loadVisible);
         clock_.start();followTimer_.setInterval(33);followTimer_.setTimerType(Qt::PreciseTimer);connect(&followTimer_,&QTimer::timeout,this,&MapPage::followStep);
@@ -503,7 +514,7 @@ private:
         locate_=locatePanel_->add("locate",QStringLiteral("定位到我的位置"));locate_->setObjectName("locateMeButton");locate_->setAccented(true);
         locate_->setToolTip("定位到我的位置（系统定位不可用时用 IP 定位，城市级）");connect(locate_,&QPushButton::clicked,this,&MapPage::locateMe);
         // Shown in 3D navigation after the map was moved away from the vehicle.
-        recenter_=new CutButton(QStringLiteral("回到车辆"),canvas_);recenter_->setObjectName("recenterVehicle");recenter_->setIconName("navigate");
+        recenter_=new ActionButton(QStringLiteral("回到车辆"),canvas_);recenter_->setObjectName("recenterVehicle");recenter_->setIconName("navigate");
         recenter_->setToolTip("回到车辆位置并继续跟随");connect(recenter_,&QPushButton::clicked,this,&MapPage::startFollow);
         toast_=new Toast(canvas_);confirm_=new ConfirmBar(canvas_);empty_=new EmptyMapCard(canvas_);
         for(QWidget* w:std::initializer_list<QWidget*>{results_,place_,routes_,guide_,speed_,lanes_,road_,recenter_,toast_,confirm_,empty_}) w->hide();
@@ -1191,7 +1202,7 @@ private:
         if(!map_) return;
         const QPointF point=geoPoint({double(position.x())/canvas_->width(),double(position.y())/canvas_->height()});
         if(std::abs(point.x())>180||std::abs(point.y())>85) return;
-        auto* menu=new QMenu(canvas_);menu->setObjectName("mapPointMenu");menu->setAttribute(Qt::WA_DeleteOnClose);
+        auto* menu=new QMenu(canvas_);menu->setObjectName("mapPointMenu");roundMenu(menu);menu->setAttribute(Qt::WA_DeleteOnClose);
         auto* start=menu->addAction("设为起点");start->setObjectName("setMapStart");
         auto* end=menu->addAction("设为终点");end->setObjectName("setMapEnd");
         auto* track=menu->addAction(QString("设为轨迹点（第 %1 个）").arg(flow_->trackPoints().size()+1));track->setObjectName("setTrackPoint");
@@ -1272,7 +1283,7 @@ private:
         choosePlace({poi.longitude,poi.latitude},poi.name,placeAddress(poi));
     }
     void showPoiMenu(int i) {
-        auto* menu=new QMenu(canvas_);menu->setObjectName("poiMenu");menu->setAttribute(Qt::WA_DeleteOnClose);
+        auto* menu=new QMenu(canvas_);menu->setObjectName("poiMenu");roundMenu(menu);menu->setAttribute(Qt::WA_DeleteOnClose);
         auto* go=menu->addAction("到这去");go->setObjectName("poiGoHere");
         const QPointF target(pois_[i].poi.longitude,pois_[i].poi.latitude);const auto name=pois_[i].poi.name;
         const auto address=placeAddress(pois_[i].poi);
@@ -1476,7 +1487,7 @@ private:
         // The CPU path starts again from the current base map.
         cache_=tile_=QImage();key_.clear();tileKey_.clear();schedule();
     }
-    Theme& theme_;app::NavigationWorkflow* flow_;QString directory_;
+    Theme& theme_;bool baseDark_=theme_.isDark();app::NavigationWorkflow* flow_;QString directory_;
     MapCanvas* canvas_;bool navigateAfterPlan_=false,replanWhenReady_=false;QMenu *menu_,*datasets_;QAction *gpuAction_=nullptr,*onlyMap_,*cancel_,*exportTrack_=nullptr,*matchTrack_=nullptr,*clearTrack_=nullptr;
     static constexpr double kMinTilt=20,kStartTilt=54; // degrees; the flat map is the untilted view
     static constexpr double kLevelSlack=.1;            // keeps the view from changing back and forth at the limit
@@ -1499,7 +1510,7 @@ private:
     // Panels over the map, children of the canvas; the trip bar sits below it.
     BrandChip* brand_=nullptr;SearchBox* search_=nullptr;ResultsPanel* results_=nullptr;PlaceCard* place_=nullptr;RoutePanel* routes_=nullptr;
     GuidanceCard* guide_=nullptr;SpeedCard* speed_=nullptr;LanePanel* lanes_=nullptr;RoadChip* road_=nullptr;Toast* toast_=nullptr;ConfirmBar* confirm_=nullptr;EmptyMapCard* empty_=nullptr;
-    CompassButton* compass_=nullptr;ToolPanel *layersPanel_=nullptr,*zoomPanel_=nullptr,*locatePanel_=nullptr;CutButton* recenter_=nullptr;TripBar* trip_=nullptr;
+    CompassButton* compass_=nullptr;ToolPanel *layersPanel_=nullptr,*zoomPanel_=nullptr,*locatePanel_=nullptr;ActionButton* recenter_=nullptr;TripBar* trip_=nullptr;
     bool resultsOpen_=false,adjusting_=false,bare_=false,restoring_=false,announced_=false,quiet_=false,slowLoading_=false,fitted_=false;
     QString searched_,spoken_,voiceStatus_,quietStatus_,shownToast_;QRectF fitTarget_;QTimer searchDelay_,spokenTimer_,toastDelay_;
     std::optional<NamedPlace> destination_,departure_;QVector<QPointF> favorites_;double multiplier_=1;

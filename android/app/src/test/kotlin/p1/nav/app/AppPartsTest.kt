@@ -39,7 +39,7 @@ class AppPartsTest {
 
     @Test fun settingsArePersistedAndTokenIsSealed() {
         val first = SettingsRepository(context, Reverse)
-        first.update { it.copy(address = "https://a.example", token = "my-secret-token", dark = true, simulate = true, routeMode = RouteModes.FEWER_SIGNALS, guidance = false, datasetId = "hubei", favorites = listOf(Favorite("家", GeoPoint(30.0, 114.0)))) }
+        first.update { it.copy(address = "https://a.example", token = "my-secret-token", dark = true, lightTheme = "forest", darkTheme = "ink", simulate = true, routeMode = RouteModes.FEWER_SIGNALS, guidance = false, datasetId = "hubei", favorites = listOf(Favorite("家", GeoPoint(30.0, 114.0)))) }
         assertEquals(first.settings.value, SettingsRepository(context, Reverse).settings.value)
         val stored = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
         assertFalse(stored.all.values.any { "my-secret-token" in it.toString() })

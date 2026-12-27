@@ -78,7 +78,7 @@ int main(int argc, char* argv[]) {
     auto* userData = new p1::app::UserDataService({}, &app);
     const double storageMs = startup.nsecsElapsed() / 1e6;
     p1::ui::Theme theme;
-    theme.setDark(userData->boolPreference(p1::app::UserDataService::kScopeApp, p1::app::UserDataService::kThemeDark, false));
+    p1::app::restoreTheme(theme, *userData);
     theme.apply(app);
     p1::app::MainWindow window(theme, nullptr, {}, userData);
     const double windowMs = startup.nsecsElapsed() / 1e6;
@@ -100,6 +100,8 @@ int main(int argc, char* argv[]) {
         auto capture = [&window,directory](const QString& name) {
             return window.grab().save(QDir(directory).filePath(name+".png"));
         };
+        // 截图会切换主题，结束时换回用户原来的选择。
+        const QStringList used{theme.lastUsed(!theme.isDark()).id, theme.current().id};
         // 每步：切换页面/主题 → 等布局与样式稳定 → 截图；语音页按需启动服务，留出加载识别模型的时间。
         struct Shot { int delayMs; std::function<void()> prepare; QString name; };
         auto shots = std::make_shared<std::vector<Shot>>(std::vector<Shot>{
@@ -119,10 +121,13 @@ int main(int argc, char* argv[]) {
 #endif
             {250, [&window] { window.setCurrentPage("import"); }, "import-dark"},
             {250, [&window, &theme] { theme.setDark(false); window.resize(1024, 720); }, "import-compact"},
+            {250, [&window] { window.setCurrentPage("settings"); }, "settings-compact"},
         });
+        for (const auto& info : p1::ui::themes())
+            shots->push_back({400, [&window, &theme, id = info.id] { window.resize(1440, 900); theme.select(id); }, "settings-theme-" + info.id});
         auto next = std::make_shared<std::function<void(std::size_t, bool)>>();
-        *next = [&window, &app, capture, shots, next](std::size_t i, bool ok) {
-            if (i == shots->size()) { app.exit(ok ? 0 : 3); return; }
+        *next = [&window, &app, &theme, used, capture, shots, next](std::size_t i, bool ok) {
+            if (i == shots->size()) { for (const auto& id : used) theme.select(id); app.exit(ok ? 0 : 3); return; }
             (*shots)[i].prepare();
             QTimer::singleShot((*shots)[i].delayMs, &window, [capture, shots, next, i, ok] {
                 const bool saved = capture((*shots)[i].name);

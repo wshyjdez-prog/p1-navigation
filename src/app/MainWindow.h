@@ -26,6 +26,8 @@ struct ImportResult;
 class VoiceNavigationBridge;
 struct VoiceCommand;
 struct VoiceSituation;
+// 按保存的偏好恢复主题；建窗前调用一次，窗口不会先用默认主题绘制。
+void restoreTheme(ui::Theme& theme, const UserDataService& saved);
 class MainWindow final : public QMainWindow {
     Q_OBJECT
 public:

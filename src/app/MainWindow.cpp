@@ -16,7 +16,7 @@
 #endif
 #include "ui/common/Components.h"
 #include "ui/common/NavBar.h"
-#include "ui/common/Theme.h"
+#include "ui/common/ThemePicker.h"
 #include "ui/map/MapOverlays.h"
 #include "ui/map/MapPage.h"
 #include "ui/map/SimulatedDrive.h"
@@ -46,13 +46,19 @@
 
 namespace p1::app {
 using namespace ui;
+void restoreTheme(Theme& theme, const UserDataService& saved) {
+    const auto name=[&](const char* key,bool dark){return saved.preference(UserDataService::kScopeApp,key,theme.lastUsed(dark).id);};
+    theme.restore(name(UserDataService::kThemeLightName,false),name(UserDataService::kThemeDarkName,true),
+                  saved.boolPreference(UserDataService::kScopeApp,UserDataService::kThemeDark,theme.isDark()));
+}
+
 MainWindow::MainWindow(Theme& theme, QWidget* parent, const QString& importCacheDirectory, UserDataService* userData)
     : QMainWindow(parent), theme_(theme), userData_(userData ? userData : new UserDataService({}, this)) {
     // 构造分段计时（--startup-report 输出 windowTrace，用于定位启动耗时；开销为几次时钟读取）。
     QElapsedTimer clock; clock.start(); double last=0;
     auto trace=[this,&clock,&last](const char* phase){const double now=clock.nsecsElapsed()/1e6;constructionTrace_.append({QString::fromLatin1(phase),now-last});last=now;};
     // 偏好在建页面前应用，避免先按默认主题绘制再切换（main.cpp 已在建窗前应用时这里是空操作）。
-    theme_.setDark(userData_->boolPreference(UserDataService::kScopeApp, UserDataService::kThemeDark, theme_.isDark()));
+    restoreTheme(theme_,*userData_);
     setWindowTitle("P1 导航 · Linux");
     setObjectName("p1MainWindow");
     setMinimumSize(1024,720);
@@ -261,7 +267,7 @@ QPushButton* MainWindow::addNavigation(const QString& id, const QString& text, c
         auto* entry = new NavButton(icon,text);
         bar_->add(entry); primary_.append(id); result = entry;
     } else {
-        auto* entry = new CutButton(text,this);  // makeSettings() 放进“数据与工具”
+        auto* entry = new ActionButton(text,this);  // makeSettings() 放进“数据与工具”
         entry->setIconName(icon); entry->hide(); result = entry;
     }
     result->setObjectName("nav_" + id);
@@ -363,7 +369,7 @@ void MainWindow::nameEndpoint(bool start,QPointF geo,const QString& name) {
 void MainWindow::refreshNavigation() {
     themeButton_->setChecked(theme_.isDark());
     themeButton_->setIconName(theme_.isDark()?"sun":"moon");
-    themeButton_->setToolTip(theme_.isDark()?QStringLiteral("切换为浅色主题"):QStringLiteral("切换为深色主题"));
+    themeButton_->setToolTip((theme_.isDark()?QStringLiteral("切换为浅色主题：%1"):QStringLiteral("切换为深色主题：%1")).arg(theme_.lastUsed(!theme_.isDark()).name));
     const auto map=workflow_?workflow_->map():nullptr;
     static const QRegularExpression fileType(QStringLiteral("(\\.(osm|osmx|pbf|gz|bz2|xml|sqlite))+$"),QRegularExpression::CaseInsensitiveOption);
     bar_->place()->setText(map?QString(map->info().name).remove(fileType):QStringLiteral("未打开地图"));
@@ -712,25 +718,17 @@ QWidget* MainWindow::makeSettings() {
     const bool persistent = userData_->available();
     auto* appearance = new Card(theme_);
     appearance->body()->addWidget(label("外观与启动", "sectionTitle"));
-    appearance->body()->addWidget(label("浅色适合白天，深色适合夜间行车。底部导航栏在两种主题下相同。", "secondary"));
-    auto* form = new QFormLayout;
-    form->setSpacing(16);
-    auto* mode = new QComboBox;
-    mode->setObjectName("themeCombo"); mode->setAccessibleName("界面主题");
-    mode->addItems({"浅色","深色"});
-    mode->setCurrentIndex(theme_.isDark()?1:0);
-    form->addRow("界面主题",mode);
+    appearance->body()->addWidget(label("点一下立即换主题。页面右上角的日月按钮和语音“夜间模式”“白天模式”，在最近用过的浅色和深色主题之间切换。地图底图只分浅色和深色。", "secondary"));
+    appearance->body()->addWidget(new ThemePicker(theme_));
     auto* restore = new QCheckBox("启动时恢复上次使用的地图与区域");
     restore->setObjectName("restoreMapCheck");
     restore->setChecked(userData_->boolPreference(UserDataService::kScopeApp,UserDataService::kRestoreLastMap,true));
-    form->addRow("启动",restore);
-    appearance->body()->addLayout(form);
+    appearance->body()->addWidget(restore);
     appearance->body()->addWidget(persistent ? badge("✓  偏好保存在本机 SQLite，重启后保留","success")
                                              : badge("!  本地数据不可用：偏好仅在本次会话中保留","warning"));
-    connect(mode,&QComboBox::currentIndexChanged,this,[this](int index){ theme_.setDark(index==1); });
-    connect(&theme_,&Theme::changed,mode,[this,mode]{
-        const QSignalBlocker block(mode); mode->setCurrentIndex(theme_.isDark()?1:0);
+    connect(&theme_,&Theme::changed,appearance,[this]{
         userData_->setBoolPreference(UserDataService::kScopeApp,UserDataService::kThemeDark,theme_.isDark());
+        userData_->setPreference(UserDataService::kScopeApp,theme_.isDark()?UserDataService::kThemeDarkName:UserDataService::kThemeLightName,theme_.current().id);
     });
     connect(restore,&QCheckBox::toggled,this,[this](bool on){
         userData_->setBoolPreference(UserDataService::kScopeApp,UserDataService::kRestoreLastMap,on);});

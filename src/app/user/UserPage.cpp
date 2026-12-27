@@ -74,7 +74,7 @@ QListWidget* rowList(const QString& id, const QString& name) {
     return list;
 }
 QPushButton* action(QHBoxLayout* row, const QString& id, const QString& text, const char* icon, const char* variant = "") {
-    auto* b = new CutButton(text);
+    auto* b = new ActionButton(text);
     b->setObjectName(id);
     b->setIconName(icon);
     if (*variant) b->setProperty("variant", variant);

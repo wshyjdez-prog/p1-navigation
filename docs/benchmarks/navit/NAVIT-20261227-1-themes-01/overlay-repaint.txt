@@ -1,0 +1,14 @@
+改版前 median 9.51 ms  P95 11.24 ms  n=500
+改版后 median 2.69 ms  P95 4.03 ms  n=500
+改版前 median 9.48 ms  P95 11.25 ms  n=500
+改版后 median 2.66 ms  P95 4.10 ms  n=500
+改版前 median 9.47 ms  P95 11.07 ms  n=500
+改版后 median 2.66 ms  P95 3.57 ms  n=500
+改版前 median 9.55 ms  P95 11.63 ms  n=500
+改版后 median 2.67 ms  P95 3.96 ms  n=500
+改版前 median 9.51 ms  P95 11.11 ms  n=500
+改版后 median 2.67 ms  P95 3.82 ms  n=500
+
+逐个浮层的中位耗时（ms，各 200 次）
+改版前  brand 0.96  guide 2.14  speed 1.20  lanes 1.53  road 0.70  zoom 1.00  locate 0.66
+改版后  brand 0.11  guide 0.66  speed 0.24  lanes 0.45  road 0.06  zoom 0.05  locate 0.05

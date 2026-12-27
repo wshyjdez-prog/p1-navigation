@@ -92,28 +92,28 @@ internal fun measured(text: String, unit: TextUnit, color: Color = Color.Unspeci
 // ---- 选好一个地点 ----
 
 @Composable
-private fun PlacePanel(state: NavigatorState, settings: Settings, navigator: Navigator, actions: MapActions) = Panel(Modifier.fillMaxWidth()) {
+private fun ColumnScope.PlacePanel(state: NavigatorState, settings: Settings, navigator: Navigator, actions: MapActions) = Panel(Modifier.fillMaxWidth().weight(1f, fill = false)) {
     val c = LocalP1Colors.current
     val destination = state.destination
     val place = destination ?: state.start ?: return@Panel
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(painterResource(if (destination != null) R.drawable.ic_arrive else R.drawable.ic_route), null, Modifier.size(20.dp), if (destination != null) Chrome.pin else c.primary)
-        Text(if (destination != null) "目的地" else "起点", Modifier.weight(1f).padding(start = 8.dp), c.secondary, style = Type.body)
-        StarButton(place, settings.favorites, navigator)
-        PlainIconButton(R.drawable.ic_close, "清除起终点和路线", Modifier.offset(x = 8.dp), onClick = navigator::clearRoute)
+    val ink = if (destination != null) PinColor else c.primary
+    // 屏幕放不下时上面的内容可以滚动，按钮始终完整。
+    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(30.dp).background(ink.copy(alpha = 0.14f), Shapes.pill), Alignment.Center) { Icon(painterResource(if (destination != null) R.drawable.ic_arrive else R.drawable.ic_route), null, Modifier.size(18.dp), ink) }
+            Text(if (destination != null) "目的地" else "起点", Modifier.weight(1f).padding(start = 10.dp), c.secondary, style = Type.body)
+            StarButton(place, settings.favorites, navigator)
+            PlainIconButton(R.drawable.ic_close, "清除起终点和路线", Modifier.offset(x = 8.dp), onClick = navigator::clearRoute)
+        }
+        Text(place.name, style = Type.place, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        val away = state.here?.let { "距我的位置 ${distanceText(distanceMeters(it.at, place.at))}" }
+        val about = listOfNotNull(place.detail.ifEmpty { null }, away.takeIf { !place.isHere })
+        if (about.isNotEmpty()) Text(about.joinToString(" · "), Modifier.padding(top = 2.dp), c.secondary, style = Type.body)
+        HorizontalDivider(Modifier.padding(vertical = 12.dp), color = c.border)
+        Text(if (destination != null) "选择从哪里出发，也可以长按地图选择起点" else "接下来选择终点，也可以长按地图", Modifier.padding(bottom = 10.dp), c.secondary, style = Type.caption)
     }
-    Text(place.name, style = Type.place, maxLines = 2, overflow = TextOverflow.Ellipsis)
-    val away = state.here?.let { "距我的位置 ${distanceText(distanceMeters(it.at, place.at))}" }
-    val about = listOfNotNull(place.detail.ifEmpty { null }, away.takeIf { !place.isHere })
-    if (about.isNotEmpty()) Text(about.joinToString(" · "), Modifier.padding(top = 2.dp), c.secondary, style = Type.body)
-    HorizontalDivider(Modifier.padding(vertical = 12.dp), color = c.border)
-    if (destination != null) {
-        Text("选择从哪里出发，也可以长按地图选择起点", Modifier.padding(bottom = 10.dp), c.secondary, style = Type.caption)
-        PrimaryButton(if (state.locating) "正在定位…" else "从我的位置出发", Modifier.fillMaxWidth(), enabled = !state.locating, icon = R.drawable.ic_locate, onClick = actions.locate)
-    } else {
-        Text("接下来选择终点，也可以长按地图", Modifier.padding(bottom = 10.dp), c.secondary, style = Type.caption)
-        PrimaryButton("搜索目的地", Modifier.fillMaxWidth(), icon = R.drawable.ic_search, onClick = actions.openSearch)
-    }
+    if (destination != null) PrimaryButton(if (state.locating) "正在定位…" else "从我的位置出发", Modifier.fillMaxWidth(), enabled = !state.locating, icon = R.drawable.ic_locate, onClick = actions.locate)
+    else PrimaryButton("搜索目的地", Modifier.fillMaxWidth(), icon = R.drawable.ic_search, onClick = actions.openSearch)
 }
 
 @Composable
@@ -230,8 +230,8 @@ private fun RouteCard(choice: RouteChoice, selected: Boolean, recommended: Boole
     val spoken = listOfNotNull(choice.title, "推荐".takeIf { recommended }, seconds?.let { "约 ${durationText(it)}" }, distanceText(route.distanceMeters), lights).joinToString("，")
     Box(modifier) {
         Column(
-            Modifier.fillMaxWidth().fillMaxHeight().clip(Cut.choice).background(if (selected) colour.copy(alpha = if (c.dark) 0.2f else 0.11f) else c.raised)
-                .border(if (selected) 2.dp else 1.dp, if (selected) colour else c.border, Cut.choice)
+            Modifier.fillMaxWidth().fillMaxHeight().clip(Shapes.tile).background(if (selected) colour.copy(alpha = if (c.dark) 0.2f else 0.11f) else c.raised)
+                .border(if (selected) 2.dp else 1.dp, if (selected) colour else c.border, Shapes.tile)
                 .selectable(selected, role = Role.RadioButton, onClick = choose).semantics { contentDescription = spoken }.padding(start = 11.dp, end = 6.dp, top = 11.dp, bottom = 9.dp),
         ) {
             Text(choice.title, color = colour, style = Type.label.copy(fontSize = 13.sp, lineHeight = 18.sp))
@@ -240,6 +240,6 @@ private fun RouteCard(choice: RouteChoice, selected: Boolean, recommended: Boole
             Text(distanceText(route.distanceMeters), color = c.text, style = Type.body, maxLines = 1)
             if (lights != null) Text(lights, color = c.secondary, style = Type.caption, maxLines = 1)
         }
-        if (recommended) Text("推荐", Modifier.offset(x = 10.dp, y = (-8).dp).background(colour, Cut.tag).padding(horizontal = 6.dp).decorative(), if (c.dark) c.onPrimary else Color.White, style = Type.nav.copy(fontSize = 10.sp))
+        if (recommended) Text("推荐", Modifier.offset(x = 10.dp, y = (-8).dp).background(colour, Shapes.pill).padding(horizontal = 6.dp).decorative(), if (c.dark) c.onPrimary else Color.White, style = Type.nav.copy(fontSize = 10.sp))
     }
 }

@@ -114,6 +114,9 @@ endforeach()
 qt_add_resources(P1_UI_RESOURCES resources/ui/ui.qrc)
 add_library(p1_ui_common STATIC ${P1_UI_RESOURCES}
     src/ui/common/Theme.cpp
+    src/ui/common/ThemePalettes.cpp
+    src/ui/common/ThemePicker.cpp
+    src/ui/common/ThemePicker.h
     src/ui/common/Icons.cpp
     src/ui/common/Icons.h
     src/ui/common/NavBar.cpp

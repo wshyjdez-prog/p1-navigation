@@ -146,3 +146,4 @@ project.md / decision_log.md / ai_log.md 的引用与下一步：
 - 2026-12-18：[1 号第四次启动性能与用户系统](benchmarks/navit/NAVIT-20261218-1-startup-user-01.md)，NAVIT-20261218-1-startup-user-01：同一工具测启动到窗口可见，本组中位 158.8 ms、Navit 51.1 ms，新版相对 fa29d9c 不退化；恢复湖北地图常驻内存高于 Navit（工作量不同，改进计划转 2/3/5 号）；Navit 地图绘完与书签受阻、冷缓存未测。
 - 2026-12-26：[离线地图差量更新](benchmarks/navit/NAVIT-20261226-1-map-delta-01.md)，NAVIT-20261226-1-map-delta-01：湖北更新一次由 281.2 MB 降到 4.7 MB（选定 B2），限速 50 Mbit/s 时由 47.8 s 降到 4.0 s，不限速时约 2.9 s 不变；Navit 0.5.7 含联网取图代码但未启用，受阻未测，未发现差量更新，不适用。
 - 2026-12-26：[语音识别与地名容错](benchmarks/navit/NAVIT-20261226-1-voice-asr-01.md)，NAVIT-20261226-1-voice-asr-01：选定 A 并接入，合成语音 728 段做对由 43.5% 提高到 96.8%；真人语音未测；Navit 0.5.7 无语音识别，不适用。
+- 2026-12-27：[圆角界面与七套主题](benchmarks/navit/NAVIT-20261227-1-themes-01.md)，NAVIT-20261227-1-themes-01：形状与主题没有等价任务，不适用；导航浮层重画一次的中位耗时由 9.5 ms 降到 2.7 ms（2 倍像素密度、离屏）；整帧耗时受阻未测。

@@ -2,6 +2,7 @@
 #include "ui/common/Theme.h"
 
 #include <QContextMenuEvent>
+#include <QLineF>
 #include <QLinearGradient>
 #include <QMouseEvent>
 #include <QPainter>
@@ -10,23 +11,27 @@
 #include <algorithm>
 
 namespace p1::ui {
-QPainterPath cutPath(const QRectF& r, double tr, double bl, double radius) {
-    const double most = std::min(r.width(), r.height()) / 2;
-    tr = std::min(tr, most); bl = std::min(bl, most); radius = std::min(radius, most);
-    QPainterPath path(QPointF(r.left() + radius, r.top()));
-    if (tr > 0) { path.lineTo(r.right() - tr, r.top()); path.lineTo(r.right(), r.top() + tr); }
-    else { path.lineTo(r.right() - radius, r.top()); path.quadTo(r.right(), r.top(), r.right(), r.top() + radius); }
-    path.lineTo(r.right(), r.bottom() - radius);
-    path.quadTo(r.right(), r.bottom(), r.right() - radius, r.bottom());
-    if (bl > 0) { path.lineTo(r.left() + bl, r.bottom()); path.lineTo(r.left(), r.bottom() - bl); }
-    else { path.lineTo(r.left() + radius, r.bottom()); path.quadTo(r.left(), r.bottom(), r.left(), r.bottom() - radius); }
-    path.lineTo(r.left(), r.top() + radius);
-    path.quadTo(r.left(), r.top(), r.left() + radius, r.top());
+QPainterPath shapePath(const QRectF& r, const Shape& shape) {
+    QPainterPath path;
+    const double most = std::min(r.width(), r.height()) / 2, radius = std::min(shape.radius, most), cut = std::min(shape.cut, most);
+    if (cut <= 0) { path.addRoundedRect(r, radius, radius); return path; }
+    // 六个顶点都磨圆，斜切两端磨得少一些；reach 为圆弧离顶点的距离。
+    struct Corner { QPointF at; double reach; };
+    const double soft = std::min(radius, cut * .4);
+    const Corner corners[] = {{r.topLeft(), radius}, {{r.right() - cut, r.top()}, soft}, {{r.right(), r.top() + cut}, soft},
+        {r.bottomRight(), radius}, {{r.left() + cut, r.bottom()}, soft}, {{r.left(), r.bottom() - cut}, soft}};
+    const auto towards = [](QPointF from, QPointF to, double length) { QLineF line(from, to); line.setLength(length); return line.p2(); };
+    for (int i = 0; i < 6; ++i) {
+        const auto& corner = corners[i];
+        const QPointF in = towards(corner.at, corners[(i + 5) % 6].at, corner.reach);
+        if (i == 0) path.moveTo(in); else path.lineTo(in);
+        path.quadTo(corner.at, towards(corner.at, corners[(i + 1) % 6].at, corner.reach));
+    }
     path.closeSubpath();
     return path;
 }
 
-void paintPanelShadow(QPainter& p, const QRectF& rect, double tr, double bl, bool dark) {
+void paintPanelShadow(QPainter& p, const QRectF& rect, const Shape& shape, bool dark) {
     p.save();
     p.setPen(Qt::NoPen);
     // 由外到内叠加的淡色轮廓，近似模糊半径 kPanelShadow 的阴影。
@@ -34,7 +39,7 @@ void paintPanelShadow(QPainter& p, const QRectF& rect, double tr, double bl, boo
     for (int i = 0; i < steps; ++i) {
         const double grow = (kPanelShadow - 3) * (1 - double(i) / steps);
         p.setBrush(QColor(12, 34, 58, dark ? 13 : 8));
-        p.drawPath(cutPath(rect.adjusted(-grow, -grow + 3, grow, grow + 2), tr + grow * .6, bl + grow * .6, 4 + grow));
+        p.drawPath(shapePath(rect.adjusted(-grow, -grow + 3, grow, grow + 2), {shape.radius + grow, shape.cut > 0 ? shape.cut + grow * .6 : 0}));
     }
     p.restore();
 }
@@ -44,12 +49,30 @@ Panel::Panel(PanelTone tone, QWidget* parent) : QWidget(parent), tone_(tone) {
 }
 
 void Panel::paintEvent(QPaintEvent*) {
+    // 地图每更新一帧，上面的浮层都要重画，而底和阴影占其中大半：大小、轮廓或主题变了才重新画。
+    const double ratio = devicePixelRatioF();
+    const QSize pixels = (QSizeF(size()) * ratio).toSize();
+    if (ground_.size() != pixels || groundColors_ != &themeColors()) {
+        ground_ = QPixmap(pixels);
+        ground_.setDevicePixelRatio(ratio);
+        ground_.fill(Qt::transparent);
+        groundColors_ = &themeColors();
+        QPainter p(&ground_);
+        drawGround(p);
+    }
+    QPainter(this).drawPixmap(0, 0, ground_);
+}
+void Panel::hideEvent(QHideEvent* e) {
+    ground_ = {};
+    QWidget::hideEvent(e);
+}
+
+void Panel::drawGround(QPainter& p) const {
     const auto& c = themeColors();
-    QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     const QRectF r = body();
-    paintPanelShadow(p, r, topRight_, bottomLeft_, tone_ == PanelTone::Dark);
-    const auto path = cutPath(r, topRight_, bottomLeft_);
+    paintPanelShadow(p, r, shape_, tone_ == PanelTone::Dark);
+    const auto path = shapePath(r, shape_);
     if (tone_ == PanelTone::Dark) {
         QLinearGradient fill(r.topLeft(), r.bottomRight());
         fill.setColorAt(0, QColor(c.chromeFrom));
@@ -62,9 +85,8 @@ void Panel::paintEvent(QPaintEvent*) {
         p.setBrush(fill);
         p.setPen(QPen(QColor(c.panelEdge), 1));
     }
-    if (outline_.isValid()) p.setPen(QPen(outline_, 2));
+    if (focusRing_) p.setPen(QPen(QColor(c.focus), 2));
     p.drawPath(path);
-    if (accentHeight_ > 0) p.fillRect(QRectF(r.left(), r.top() + accentTop_, 4, accentHeight_), accent_);
 }
 void Panel::mousePressEvent(QMouseEvent* e) { e->accept(); }
 void Panel::mouseReleaseEvent(QMouseEvent* e) { e->accept(); }

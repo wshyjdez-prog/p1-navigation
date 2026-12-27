@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -23,21 +24,28 @@ import kotlin.math.sin
 
 /** 应用标志：双色箭头。 */
 @Composable
-fun ArrowMark(size: Dp) = Canvas(Modifier.size(size)) {
+fun ArrowMark(size: Dp) {
+    val left = Chrome.accent
+    val right = Chrome.actionFrom.lighter(0.2f)
+    Canvas(Modifier.size(size)) {
     val s = this.size.width
     val tip = Offset(s * 0.5f, 0f)
     val notch = Offset(s * 0.5f, s * 0.77f)
-    drawPath(Path().apply { moveTo(tip.x, tip.y); lineTo(notch.x, notch.y); lineTo(s * 0.06f, s); close() }, Color(0xFF8EDBFA))
-    drawPath(Path().apply { moveTo(tip.x, tip.y); lineTo(s * 0.94f, s); lineTo(notch.x, notch.y); close() }, Color(0xFF2F8BEE))
+    drawPath(Path().apply { moveTo(tip.x, tip.y); lineTo(notch.x, notch.y); lineTo(s * 0.06f, s); close() }, left)
+    drawPath(Path().apply { moveTo(tip.x, tip.y); lineTo(s * 0.94f, s); lineTo(notch.x, notch.y); close() }, right)
+}
 }
 
 /** 定位信号，0 到 4 格。 */
 @Composable
-fun SignalBars(bars: Int) = Canvas(Modifier.size(18.dp, 13.dp)) {
-    val step = size.width / 4
-    for (i in 0 until 4) {
-        val h = size.height * (0.34f + 0.22f * i)
-        drawRect(if (i < bars) Chrome.accent else Chrome.muted.copy(alpha = 0.4f), Offset(i * step, size.height - h), Size(step * 0.62f, h))
+fun SignalBars(bars: Int) {
+    val chrome = Chrome
+    Canvas(Modifier.size(18.dp, 13.dp)) {
+        val step = size.width / 4
+        for (i in 0 until 4) {
+            val h = size.height * (0.34f + 0.22f * i)
+            drawRoundRect(if (i < bars) chrome.accent else chrome.muted.copy(alpha = 0.4f), Offset(i * step, size.height - h), Size(step * 0.62f, h), CornerRadius(step * 0.3f))
+        }
     }
 }
 
@@ -52,18 +60,34 @@ fun EndMarks(modifier: Modifier = Modifier) {
         val r = 5.dp.toPx()
         drawLine(c.control, Offset(x, top + r + 2.dp.toPx()), Offset(x, bottom - r - 2.dp.toPx()), 1.5.dp.toPx())
         drawCircle(c.routeFastest, r, Offset(x, top), style = Stroke(2.5.dp.toPx()))
-        drawRect(Chrome.pin, Offset(x - r, bottom - r), Size(2 * r, 2 * r))
+        drawRoundRect(PinColor, Offset(x - r, bottom - r), Size(2 * r, 2 * r), CornerRadius(r * 0.5f))
     }
 }
 
 /** 接近转弯的进度：一排短线。 */
 @Composable
-fun ApproachDashes(progress: Float, modifier: Modifier = Modifier) = Canvas(modifier) {
-    val count = 20
-    val step = size.width / count
-    for (i in 0 until count) {
-        val y = size.height / 2
-        drawLine(if (i < progress * count) Chrome.accent else Chrome.muted.copy(alpha = 0.35f), Offset(i * step + step * 0.14f, y), Offset(i * step + step * 0.78f, y), size.height, StrokeCap.Round)
+fun ApproachDashes(progress: Float, modifier: Modifier = Modifier) {
+    val chrome = Chrome
+    Canvas(modifier) {
+        val count = 20
+        val step = size.width / count
+        for (i in 0 until count) {
+            val y = size.height / 2
+            drawLine(if (i < progress * count) chrome.accent else chrome.muted.copy(alpha = 0.35f), Offset(i * step + step * 0.14f, y), Offset(i * step + step * 0.78f, y), size.height, StrokeCap.Round)
+        }
+    }
+}
+
+/** 车速表盘：一圈刻度，弧长为车速与限速之比；没有限速时只有底圈。 */
+@Composable
+fun SpeedRing(ratio: Float?, modifier: Modifier = Modifier) {
+    val c = LocalP1Colors.current
+    Canvas(modifier) {
+        val stroke = Stroke(4.dp.toPx(), cap = StrokeCap.Round)
+        val inset = stroke.width / 2
+        val box = Size(size.width - stroke.width, size.height - stroke.width)
+        drawArc(c.selected, 135f, 270f, false, Offset(inset, inset), box, style = stroke)
+        if (ratio != null && ratio > 0) drawArc(if (ratio > 1) c.error else c.primary, 135f, 270f * ratio.coerceAtMost(1f), false, Offset(inset, inset), box, style = stroke)
     }
 }
 

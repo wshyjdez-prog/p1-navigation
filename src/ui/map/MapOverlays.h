@@ -147,7 +147,7 @@ class SpeedCard final : public Panel {
 public:
     explicit SpeedCard(QWidget* parent);
     void setSpeed(std::optional<double> kmh, int limit);  // limit 0 = 未标注
-    int widthNeeded() const { return limit_ > 0 ? 210 : 104; }
+    int widthNeeded() const { return limit_ > 0 ? 178 : 92; }
 
 protected:
     void paintEvent(QPaintEvent* event) override;

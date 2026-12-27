@@ -582,6 +582,8 @@ class Navigator(
 
     fun setDark(dark: Boolean) = store.update { it.copy(dark = dark) }
 
+    fun setTheme(id: String, dark: Boolean) = store.update { if (dark) it.copy(dark = true, darkTheme = id) else it.copy(dark = false, lightTheme = id) }
+
     fun setGuidance(on: Boolean) {
         store.update { it.copy(guidance = on) }
         if (!on) speaker.stop()

@@ -103,10 +103,10 @@ void nameBubble(QPainter& p, QPointF tip, double above, const QString& text, QSi
     const double w = fm.horizontalAdvance(shown) + 36;
     QRectF box(tip.x() - w / 2, tip.y() - above - 38, w, 38);
     box.moveLeft(std::clamp(box.left(), 4., std::max(4., size.width() - w - 4)));
-    paintPanelShadow(p, box, 8, 8, dark);
+    paintPanelShadow(p, box, kPill, dark);
     p.setPen(QPen(QColor(c.panelEdge), 1));
     p.setBrush(QColor(c.panel));
-    p.drawPath(cutPath(box, 8, 8));
+    p.drawPath(shapePath(box, kPill));
     p.setPen(QColor(c.text));
     p.drawText(box, Qt::AlignCenter, shown);
 }
@@ -161,7 +161,7 @@ void routeBubbles(QPainter& p, const MapContent& c, const MapCamera& camera) {
         p.setFont(sized(p.font(), 15, true));
         const QFontMetricsF fm(p.font());
         const auto parts = label.split('|');
-        const double a = fm.horizontalAdvance(parts.value(0)), b = fm.horizontalAdvance(parts.value(1)), w = a + b + 62;
+        const double a = fm.horizontalAdvance(parts.value(0)), b = fm.horizontalAdvance(parts.value(1)), w = a + b + 70;
         std::optional<QRectF> spot;
         for (const QPointF& shift : {QPointF(0, -58), QPointF(0, 58), QPointF(110, -48), QPointF(-110, -48), QPointF(120, 44), QPointF(-120, 44)}) {
             QRectF box(at->x() + shift.x() - w / 2, at->y() + shift.y() - 20, w, 40);
@@ -171,25 +171,27 @@ void routeBubbles(QPainter& p, const MapContent& c, const MapCamera& camera) {
         }
         if (!spot) return;
         used.append(*spot);
-        const QPointF foot(std::clamp(at->x(), spot->left() + 12, spot->right() - 12), at->y() < spot->center().y() ? spot->top() : spot->bottom());
+        const QPointF foot(std::clamp(at->x(), spot->left() + 20, spot->right() - 20), at->y() < spot->center().y() ? spot->top() : spot->bottom());
         p.setPen(QPen(colour, 1.6));
         p.drawLine(foot, *at);
         p.setBrush(Qt::white);
         p.drawEllipse(*at, 3.6, 3.6);
-        paintPanelShadow(p, *spot, 8, 8, c.dark);
+        paintPanelShadow(p, *spot, kPill, c.dark);
         p.setPen(QPen(chosen ? colour.darker(112) : QColor(t.panelEdge), 1));
         p.setBrush(chosen ? (c.dark ? colour.darker(145) : colour) : QColor(t.panel));  // 深色下压暗，保证白字可读
-        p.drawPath(cutPath(*spot, 8, 8));
+        p.drawPath(shapePath(*spot, kPill));
         const QColor ink = chosen ? QColor(Qt::white) : QColor(t.text);
-        p.fillRect(QRectF(spot->left() + 11, spot->center().y() - 8, 4, 16), chosen ? QColor(255, 255, 255, 190) : colour);
+        p.setPen(Qt::NoPen);
+        p.setBrush(chosen ? QColor(255, 255, 255, 215) : colour);
+        p.drawEllipse(QPointF(spot->left() + 18, spot->center().y()), 5, 5);
         p.setPen(ink);
-        p.drawText(QRectF(spot->left() + 23, spot->top(), a + 4, 40), Qt::AlignVCenter, parts.value(0));
+        p.drawText(QRectF(spot->left() + 30, spot->top(), a + 4, 40), Qt::AlignVCenter, parts.value(0));
         QColor rule = ink;
         rule.setAlpha(80);
         p.setPen(rule);
-        p.drawLine(QPointF(spot->left() + 34 + a, spot->center().y() - 8), QPointF(spot->left() + 34 + a, spot->center().y() + 8));
+        p.drawLine(QPointF(spot->left() + 41 + a, spot->center().y() - 8), QPointF(spot->left() + 41 + a, spot->center().y() + 8));
         p.setPen(ink);
-        p.drawText(QRectF(spot->left() + 45 + a, spot->top(), b + 4, 40), Qt::AlignVCenter, parts.value(1));
+        p.drawText(QRectF(spot->left() + 52 + a, spot->top(), b + 4, 40), Qt::AlignVCenter, parts.value(1));
     };
     draw(lines[0], apartFrom(0), c.routeLabel, c.routeColour.value_or(c.colors.route), true);
     for (int i = 0; i < c.others.size(); ++i) draw(lines[i + 1], apartFrom(i + 1), c.others[i].label, c.others[i].colour, false);

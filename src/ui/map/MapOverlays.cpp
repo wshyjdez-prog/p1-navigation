@@ -39,6 +39,18 @@ QWidget* rule(QWidget* parent) {
     line->setStyleSheet("background:rgba(120,140,160,60);border:none;");
     return line;
 }
+// 图标下面的圆形底色。
+void disc(QPainter& p, QPointF centre, double radius, const QColor& fill) {
+    p.setPen(Qt::NoPen);
+    p.setBrush(fill);
+    p.drawEllipse(centre, radius, radius);
+}
+QLinearGradient actionFill(const QRectF& r) {
+    QLinearGradient fill(r.topLeft(), r.bottomRight());
+    fill.setColorAt(0, QColor(themeColors().actionFrom));
+    fill.setColorAt(1, QColor(themeColors().actionTo));
+    return fill;
+}
 // 标签在宽度内省略，完整文字放在提示里。
 class ElidedLabel final : public QLabel {
 public:
@@ -164,7 +176,7 @@ void paintLane(QPainter& p, const QString& directions, const QRectF& rect, const
 BrandChip::BrandChip(QWidget* parent) : Panel(PanelTone::Dark, parent), source_(overlayText(QStringLiteral("未定位"), 13, true, "chrome", this)) {
     setObjectName("brandChip");
     source_->setObjectName("navigationSource");
-    setCuts(13, 13);
+    setShape(kPill);
     connect(&clock_, &QTimer::timeout, this, qOverload<>(&QWidget::update));
     clock_.start(5000);
 }
@@ -184,7 +196,7 @@ void BrandChip::paintEvent(QPaintEvent* e) {
     p.setRenderHint(QPainter::Antialiasing);
     const QRectF r = body();
     const double y = r.center().y();
-    paintArrowMark(p, {r.left() + 28, y + 1}, 26, QColor("#8EDBFA"), QColor("#2F8BEE"));
+    paintArrowMark(p, {r.left() + 28, y + 1}, 26, QColor(c.chromeAccent), QColor(c.actionFrom).lighter(125));
     put(p, r.left() + 49, y, QStringLiteral("P1 导航"), 17, true, QColor(c.chromeText));
     p.setPen(QPen(QColor(255, 255, 255, 60), 1));
     p.drawLine(QPointF(r.left() + 132, y - 12), QPointF(r.left() + 132, y + 12));
@@ -195,15 +207,16 @@ void BrandChip::paintEvent(QPaintEvent* e) {
         QColor ink(c.chromeAccent);
         if (i >= bars_) ink = QColor(255, 255, 255, 60);
         p.setBrush(ink);
-        p.drawRect(QRectF(r.left() + 215 + 5.5 * i, y + 7.5 - h, 3.2, h));
+        p.drawRoundedRect(QRectF(r.left() + 215 + 5.5 * i, y + 7.5 - h, 3.4, h), 1.5, 1.5);
     }
 }
 
 SearchBox::SearchBox(QWidget* parent) : Panel(PanelTone::Light, parent), input(new QLineEdit), voice(new IconButton("mic", QStringLiteral("语音控制"), IconButton::Tone::Panel)),
     clear(new IconButton("close", QStringLiteral("清除搜索和目的地"), IconButton::Tone::Panel)) {
     setObjectName("poiSearchBar");
+    setShape(kPill);
     auto* row = new QHBoxLayout(this);
-    row->setContentsMargins(S + 58, S, S + 8, S);
+    row->setContentsMargins(S + 66, S, S + 8, S);
     row->setSpacing(4);
     input->setObjectName("poiSearchInput");
     input->setPlaceholderText(QStringLiteral("搜索目的地"));
@@ -226,29 +239,28 @@ void SearchBox::refresh() {
     update();
 }
 bool SearchBox::eventFilter(QObject* watched, QEvent* e) {
-    if (watched == input && (e->type() == QEvent::FocusIn || e->type() == QEvent::FocusOut)) setOutline(e->type() == QEvent::FocusIn ? QColor(themeColors().focus) : QColor());
+    if (watched == input && (e->type() == QEvent::FocusIn || e->type() == QEvent::FocusOut)) setFocusRing(e->type() == QEvent::FocusIn);
     return Panel::eventFilter(watched, e);
 }
 void SearchBox::paintEvent(QPaintEvent* e) {
     Panel::paintEvent(e);
     const auto& c = themeColors();
     QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
     const QRectF r = body();
-    paintIcon(p, "search", QRectF(r.left() + 19, r.center().y() - 12, 24, 24), QColor(c.primary), 2.1);
-    if (clear->isVisibleTo(this) || voice->isVisibleTo(this)) {
-        p.setPen(QColor(c.border));
-        p.drawLine(QPointF(r.right() - 63, r.center().y() - 13), QPointF(r.right() - 63, r.center().y() + 13));
-    }
+    const QPointF centre(r.left() + r.height() / 2, r.center().y());
+    disc(p, centre, r.height() / 2 - 9, QColor(c.selected));
+    paintIcon(p, "search", QRectF(centre.x() - 12, centre.y() - 12, 24, 24), QColor(c.primary), 2.1);
 }
 
 ResultsPanel::ResultsPanel(QWidget* parent) : Panel(PanelTone::Light, parent), list(new QListWidget),
     order_(overlayText({}, 13, false, "muted")), empty_(overlayText({}, 14, false, "muted")) {
     setObjectName("poiResultsPanel");
     auto* column = new QVBoxLayout(this);
-    column->setContentsMargins(S + 1, S + 14, S + 1, S + 12);
+    column->setContentsMargins(S + 7, S + 16, S + 7, S + 9);
     column->setSpacing(8);
     auto* head = new QHBoxLayout;
-    head->setContentsMargins(19, 0, 19, 0);
+    head->setContentsMargins(15, 0, 15, 0);
     head->addWidget(overlayText(QStringLiteral("搜索结果"), 13, true, "muted"));
     head->addStretch();
     head->addWidget(order_);
@@ -261,7 +273,7 @@ ResultsPanel::ResultsPanel(QWidget* parent) : Panel(PanelTone::Light, parent), l
     list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     column->addWidget(list, 1);
-    empty_->setContentsMargins(19, 6, 19, 6);
+    empty_->setContentsMargins(15, 6, 15, 6);
     empty_->setWordWrap(true);
     column->addWidget(empty_);
 }
@@ -282,12 +294,11 @@ PlaceCard::PlaceCard(QWidget* parent) : Panel(PanelTone::Light, parent), adjust(
     star(new IconButton("star", QStringLiteral("收藏此地点"), IconButton::Tone::Panel)), title_(overlayText(QStringLiteral("目的地"), 14, false, "muted")),
     name_(elided(24, true)), address_(elided(14, false, "muted")), distance_(elided(14, true)) {
     setObjectName("placeCard");
-    setAccent(QColor(themeColors().primary), 24, 39);
     auto* column = new QVBoxLayout(this);
     column->setContentsMargins(S + 22, S + 10, S + 21, S + 22);
     column->setSpacing(0);
     auto* head = new QHBoxLayout;
-    head->setContentsMargins(28, 0, 0, 0);
+    head->setContentsMargins(42, 0, 0, 0);
     head->addWidget(title_);
     head->addStretch();
     star->setObjectName("favoritePlace");
@@ -307,14 +318,14 @@ PlaceCard::PlaceCard(QWidget* parent) : Panel(PanelTone::Light, parent), adjust(
     row->addWidget(distance_, 1);
     adjust->setObjectName("adjustPlace");
     adjust->setProperty("variant", "link");
-    static_cast<CutButton*>(adjust)->setIconName("locate");
+    static_cast<ActionButton*>(adjust)->setIconName("locate");
     row->addWidget(adjust);
     column->addSpacing(4);
     column->addLayout(row);
     column->addSpacing(6);
     plan->setObjectName("calculateRoute");
     plan->setMinimumHeight(54);
-    static_cast<CutButton*>(plan)->setIconName("route");
+    static_cast<ActionButton*>(plan)->setIconName("route");
     column->addWidget(plan);
 }
 void PlaceCard::setPlace(const QString& name, const QString& address, const QString& distance) {
@@ -332,14 +343,20 @@ void PlaceCard::setFavorite(bool on) {
     star->setToolTip(on ? QStringLiteral("已收藏") : QStringLiteral("收藏此地点"));
 }
 void PlaceCard::setPlanning(bool busy) {
-    static_cast<CutButton*>(plan)->setBusy(busy);
+    static_cast<ActionButton*>(plan)->setBusy(busy);
     plan->setText(busy ? QStringLiteral("正在规划路线") : QStringLiteral("开始规划"));
     adjust->setEnabled(!busy);
 }
 void PlaceCard::paintEvent(QPaintEvent* e) {
     Panel::paintEvent(e);
     QPainter p(this);
-    paintIcon(p, "flag", QRectF(S + 21, S + 22, 20, 20), QColor(themeColors().pin), 2);
+    p.setRenderHint(QPainter::Antialiasing);
+    const QColor ink(themeColors().pin);
+    QColor tint = ink;
+    tint.setAlpha(34);
+    const QPointF centre(S + 38, S + 32);
+    disc(p, centre, 16, tint);
+    paintIcon(p, "flag", QRectF(centre.x() - 9, centre.y() - 9, 18, 18), ink, 2);
 }
 
 RouteCard::RouteCard(QWidget* parent) : QPushButton(parent) {
@@ -370,22 +387,21 @@ void RouteCard::paintEvent(QPaintEvent*) {
         tint.setAlpha(on ? 28 : 12);
         p.setBrush(tint);
         p.setPen(on ? QPen(choice_.colour, 1.4) : QPen(Qt::NoPen));
-        const auto path = cutPath(r, 10, 10, 4);
-        p.drawPath(path);
-        if (on) { p.save(); p.setClipPath(path); p.fillRect(QRectF(r.left(), r.top() + 8, 4.5, r.height() - 24), choice_.colour); p.restore(); }
+        p.drawPath(shapePath(r, kTile));
+        if (on) { p.setPen(Qt::NoPen); p.setBrush(choice_.colour); p.drawRoundedRect(QRectF(r.left() + 7, r.top() + 14, 4, r.height() - 28), 2, 2); }
     }
-    if (hasFocus()) { p.setBrush(Qt::NoBrush); p.setPen(QPen(QColor(c.focus), 2)); p.drawPath(cutPath(r.adjusted(2, 2, -2, -2), 9, 9, 4)); }
+    if (hasFocus()) { p.setBrush(Qt::NoBrush); p.setPen(QPen(QColor(c.focus), 2)); p.drawPath(shapePath(r.adjusted(2, 2, -2, -2), {kTile.radius - 2})); }
     const bool compact = r.height() < 90;
     const double x = r.left() + 19, first = r.top() + (compact ? 16 : 20), last = r.top() + (compact ? 64 : 78);
     p.setPen(Qt::NoPen);
     p.setBrush(choice_.colour);
-    p.drawRoundedRect(QRectF(x, first - 2, 19, 5), 2, 2);
+    p.drawRoundedRect(QRectF(x, first - 2, 19, 5), 2.5, 2.5);
     const double title = put(p, x + 28, first, choice_.title, 15, true, choice_.colour);
     if (choice_.recommended) {
         const QRectF badge(x + 28 + title + 16, first - 11, 46, 22);
         p.setPen(Qt::NoPen);
         p.setBrush(choice_.colour);
-        p.drawPath(cutPath(badge, 5, 5, 2));
+        p.drawPath(shapePath(badge, kPill));
         p.setFont(sized(p.font(), 12, true));
         p.setPen(themeIsDark() ? QColor(c.onPrimary) : QColor(Qt::white));
         p.drawText(badge, Qt::AlignCenter, QStringLiteral("推荐"));
@@ -462,7 +478,7 @@ RoutePanel::RoutePanel(QWidget* parent) : Panel(PanelTone::Light, parent), back(
     foot->setContentsMargins(7, 4, 7, 0);
     start->setObjectName("navigationStart");
     start->setMinimumHeight(54);
-    static_cast<CutButton*>(start)->setIconName("navigate");
+    static_cast<ActionButton*>(start)->setIconName("navigate");
     foot->addWidget(start);
     column->addLayout(foot);
 }
@@ -480,17 +496,17 @@ void RoutePanel::paintEvent(QPaintEvent* e) {
     const double x = S + 31, a = from_->geometry().center().y() + .5, b = to_->geometry().center().y() + .5;
     p.setPen(QPen(QColor(c.control), 1.4));
     p.drawLine(QPointF(x, a + 8), QPointF(x, b - 7));
-    p.setPen(QPen(QColor(c.primary), 2.6));
+    p.setPen(QPen(mapColors(themeIsDark()).route, 2.6));  // 与地图上的起点圆环同色
     p.setBrush(QColor(c.raised));
     p.drawEllipse(QPointF(x, a), 5.5, 5.5);
     p.setPen(Qt::NoPen);
     p.setBrush(QColor(c.pin));
-    p.drawRoundedRect(QRectF(x - 5.5, b - 5.5, 11, 11), 1.5, 1.5);
+    p.drawRoundedRect(QRectF(x - 5.5, b - 5.5, 11, 11), 3, 3);
 }
 
 GuidanceCard::GuidanceCard(QWidget* parent) : Panel(PanelTone::Dark, parent), state_(elided(13, false, "chromeAccent")) {
     setObjectName("guidanceCard");
-    setCuts(19, 19);
+    setShape(kSign);
     state_->setParent(this);
     state_->setObjectName("navigationState");
 }
@@ -510,13 +526,10 @@ void GuidanceCard::paintEvent(QPaintEvent* e) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     const QRectF r = body(), box(r.left() + 12, r.top() + 12, 108, r.height() - 24);
-    QLinearGradient fill(box.topLeft(), box.bottomRight());
-    fill.setColorAt(0, QColor("#1F7BE2"));
-    fill.setColorAt(1, QColor("#0E52B4"));
     p.setPen(Qt::NoPen);
-    p.setBrush(fill);
-    p.drawPath(cutPath(box, 14, 14, 4));
-    paintTurn(p, kind_, QRectF(box.center().x() - 34, box.center().y() - 34, 68, 68), Qt::white, 3.1);
+    p.setBrush(actionFill(box));
+    p.drawPath(shapePath(box, kSignTile));
+    paintTurn(p, kind_, QRectF(box.center().x() - 34, box.center().y() - 34, 68, 68), QColor(c.onAction), 3.1);
     const double x = box.right() + 21, w = r.right() - 20 - x;
     const bool footer = state_->isVisibleTo(this);
     if (metres_) {
@@ -542,11 +555,11 @@ void GuidanceCard::paintEvent(QPaintEvent* e) {
     p.setPen(Qt::NoPen);
     for (int i = 0; i < dashes; ++i) {
         p.setBrush(i < std::lround(progress_ * dashes) ? QColor(c.chromeAccent) : QColor(255, 255, 255, 62));
-        p.drawRoundedRect(QRectF(x + i * step, r.bottom() - 26, step - 3.5, 3.6), 1.4, 1.4);
+        p.drawRoundedRect(QRectF(x + i * step, r.bottom() - 26, step - 3.5, 3.6), 1.8, 1.8);
     }
 }
 
-SpeedCard::SpeedCard(QWidget* parent) : Panel(PanelTone::Light, parent) { setObjectName("speedCard"); }
+SpeedCard::SpeedCard(QWidget* parent) : Panel(PanelTone::Light, parent) { setObjectName("speedCard"); setShape(kPill); }
 void SpeedCard::setSpeed(std::optional<double> kmh, int limit) {
     kmh_ = kmh; limit_ = limit;
     const QString speed = kmh ? QStringLiteral("车速 %1 km/h").arg(std::lround(*kmh)) : QStringLiteral("车速未知");
@@ -559,18 +572,28 @@ void SpeedCard::paintEvent(QPaintEvent* e) {
     const auto& c = themeColors();
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
-    const QRectF r = body(), left(r.left(), r.top(), 104, r.height());
+    // 圆表盘加圆限速牌；没有限速时只剩表盘，整张卡是一个圆。
+    const QRectF r = body();
     const bool over = kmh_ && limit_ > 0 && *kmh_ > limit_ + .5;
-    p.setFont(sized(font(), 37, true));
+    const double half = r.height() / 2, radius = half - 7;
+    const QPointF dial(r.left() + half, r.center().y());
+    const QRectF ring(dial.x() - radius, dial.y() - radius, 2 * radius, 2 * radius);
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(QColor(c.selected), 5, Qt::SolidLine, Qt::RoundCap));
+    p.drawArc(ring, 225 * 16, -270 * 16);
+    if (kmh_ && limit_ > 0 && *kmh_ >= 1) {
+        // 弧长为车速与限速之比，超速时整圈变红。
+        p.setPen(QPen(QColor(over ? c.error : c.primary), 5, Qt::SolidLine, Qt::RoundCap));
+        p.drawArc(ring, 225 * 16, -int(270 * 16 * std::min(1., *kmh_ / limit_)));
+    }
+    p.setFont(sized(font(), 32, true));
     p.setPen(QColor(over ? c.error : c.text));
-    p.drawText(left.adjusted(0, 8, 0, -28), Qt::AlignCenter, kmh_ ? QString::number(std::lround(*kmh_)) : QStringLiteral("--"));
-    p.setFont(sized(font(), 14, true));
+    p.drawText(QRectF(dial.x() - half, dial.y() - 28, 2 * half, 44), Qt::AlignCenter, kmh_ ? QString::number(std::lround(*kmh_)) : QStringLiteral("--"));
+    p.setFont(sized(font(), 12, true));
     p.setPen(QColor(c.secondary));
-    p.drawText(left.adjusted(0, 54, 0, -8), Qt::AlignCenter, QStringLiteral("km/h"));
+    p.drawText(QRectF(dial.x() - half, dial.y() + 15, 2 * half, 18), Qt::AlignCenter, QStringLiteral("km/h"));
     if (limit_ <= 0) return;
-    p.setPen(QColor(c.border));
-    p.drawLine(QPointF(r.left() + 106, r.top() + 16), QPointF(r.left() + 106, r.bottom() - 16));
-    const QPointF centre(r.left() + 158, r.center().y());
+    const QPointF centre(r.right() - half, r.center().y());
     p.setPen(QPen(QColor("#D74B3D"), 6));
     p.setBrush(Qt::white);
     p.drawEllipse(centre, 30, 30);
@@ -579,10 +602,11 @@ void SpeedCard::paintEvent(QPaintEvent* e) {
     p.drawText(QRectF(centre.x() - 30, centre.y() - 30, 60, 60), Qt::AlignCenter, QString::number(limit_));
 }
 
-LanePanel::LanePanel(QWidget* parent) : Panel(PanelTone::Dark, parent) { setObjectName("lanePanel"); setCuts(14, 14); }
+LanePanel::LanePanel(QWidget* parent) : Panel(PanelTone::Dark, parent) { setObjectName("lanePanel"); setShape(kSign); }
 void LanePanel::setLanes(const QStringList& lanes, GuidanceKind kind) { lanes_ = lanes; kind_ = kind; setProperty("laneCount", int(lanes.size())); update(); }
 void LanePanel::paintEvent(QPaintEvent* e) {
     Panel::paintEvent(e);
+    const auto& c = themeColors();
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     const QRectF r = body();
@@ -590,22 +614,19 @@ void LanePanel::paintEvent(QPaintEvent* e) {
         const QRectF cell(r.left() + 10 + 60 * i, r.top() + 9, 60, r.height() - 18);
         const bool use = app::guidance::laneServes(lanes_[i], kind_);
         if (use) {
-            QLinearGradient fill(cell.topLeft(), cell.bottomRight());
-            fill.setColorAt(0, QColor("#2281EA"));
-            fill.setColorAt(1, QColor("#1160CF"));
             p.setPen(Qt::NoPen);
-            p.setBrush(fill);
-            p.drawPath(cutPath(cell.adjusted(4, 0, -4, 0), 9, 9, 3));
+            p.setBrush(actionFill(cell));
+            p.drawPath(shapePath(cell.adjusted(4, 0, -4, 0), kTile));
         }
         if (i > 0) {
             p.setPen(QPen(QColor(255, 255, 255, 70), 1.4, Qt::DashLine));
             p.drawLine(QPointF(cell.left(), cell.top() + 6), QPointF(cell.left(), cell.bottom() - 6));
         }
-        paintLane(p, lanes_[i], QRectF(cell.center().x() - 18, cell.center().y() - 19, 36, 38), use ? QColor(Qt::white) : QColor("#B6C3D0"), 2.7);
+        paintLane(p, lanes_[i], QRectF(cell.center().x() - 18, cell.center().y() - 19, 36, 38), QColor(use ? c.onAction : c.chromeMuted), 2.7);
     }
 }
 
-RoadChip::RoadChip(QWidget* parent) : Panel(PanelTone::Light, parent) { setObjectName("roadChip"); setCuts(11, 11); }
+RoadChip::RoadChip(QWidget* parent) : Panel(PanelTone::Light, parent) { setObjectName("roadChip"); setShape(kPill); }
 void RoadChip::setRoad(const QString& name) { if (name_ == name) return; name_ = name; setAccessibleName(QStringLiteral("当前道路：") + name); setProperty("road", name); update(); }
 int RoadChip::widthNeeded() const { return std::min(320, int(QFontMetricsF(sized(font(), 18, true)).horizontalAdvance(name_)) + 76); }
 void RoadChip::paintEvent(QPaintEvent* e) {
@@ -621,7 +642,7 @@ void RoadChip::paintEvent(QPaintEvent* e) {
 
 Toast::Toast(QWidget* parent) : Panel(PanelTone::Dark, parent), text_(overlayText({}, 16, true, "chrome", this)) {
     setObjectName("mapToast");
-    setCuts(12, 12);
+    setShape({26});  // 一行时是胶囊，多行时是圆角
     text_->setObjectName("mapToastText");
     text_->setWordWrap(true);
 }
@@ -673,7 +694,7 @@ void CompassButton::paintEvent(QPaintEvent*) {
 }
 
 ToolPanel::ToolPanel(QWidget* parent) : Panel(PanelTone::Light, parent), layout_(new QVBoxLayout(this)) {
-    setCuts(11, 11);
+    setShape(kPill);
     layout_->setContentsMargins(S, S, S, S);
     layout_->setSpacing(0);
 }
@@ -690,7 +711,7 @@ void ToolPanel::paintEvent(QPaintEvent* e) {
     QPainter p(this);
     p.setPen(QColor(themeColors().border));
     const QRectF r = body();
-    for (int i = 1; i < count_; ++i) p.drawLine(QPointF(r.left() + 9, r.top() + 57 * i), QPointF(r.right() - 9, r.top() + 57 * i));
+    for (int i = 1; i < count_; ++i) p.drawLine(QPointF(r.left() + 14, r.top() + 57 * i), QPointF(r.right() - 14, r.top() + 57 * i));
 }
 
 TripBar::TripBar(QWidget* parent) : QWidget(parent),
@@ -700,7 +721,7 @@ TripBar::TripBar(QWidget* parent) : QWidget(parent),
     setObjectName("tripBar");
     setFixedHeight(92);
     auto* row = new QHBoxLayout(this);
-    row->setContentsMargins(74, 3, 27, 0);
+    row->setContentsMargins(82, 3, 27, 0);
     row->setSpacing(6);
     name_->setObjectName("tripDestination");
     name_->setMinimumWidth(80);
@@ -767,13 +788,17 @@ void TripBar::paintEvent(QPaintEvent*) {
     fill.setColorAt(0, QColor(c.chromeFrom));
     fill.setColorAt(1, QColor(c.chromeTo));
     p.fillRect(rect(), fill);
-    p.fillRect(QRectF(0, 0, width(), 3.5), QColor("#637C92"));
+    QColor track(c.chromeMuted);
+    track.setAlpha(110);
+    p.fillRect(QRectF(0, 0, width(), 3.5), track);
     const double x = width() * done_;
-    p.fillRect(QRectF(0, 0, x, 3.5), QColor("#6CD7FB"));
-    p.setPen(QPen(QColor("#6CD7FB"), 2));
+    p.fillRect(QRectF(0, 0, x, 3.5), QColor(c.chromeAccent));
+    p.setPen(QPen(QColor(c.chromeAccent), 2));
     p.setBrush(Qt::white);
     p.drawEllipse(QPointF(std::clamp(x, 5., width() - 5.), 4.5), 3.6, 3.6);
-    paintIcon(p, "flag", QRectF(32, height() / 2. - 10, 24, 24), QColor(c.chromeAccent), 2);
+    const QPointF flag(47, height() / 2. + 2);
+    disc(p, flag, 21, QColor(c.chromeActive));
+    paintIcon(p, "flag", QRectF(flag.x() - 11, flag.y() - 11, 22, 22), QColor(c.chromeAccent), 2);
     p.setPen(QColor(255, 255, 255, 46));
     for (const QWidget* at : {static_cast<QWidget*>(distance_.value), static_cast<QWidget*>(pause)}) {
         const double line = (at->isVisibleTo(this) ? at->x() : overview->x()) - 18;
@@ -783,8 +808,9 @@ void TripBar::paintEvent(QPaintEvent*) {
 
 ConfirmBar::ConfirmBar(QWidget* parent) : Panel(PanelTone::Light, parent), no(button(QStringLiteral("取消"))), yes(button(QStringLiteral("确认"), true)), text_(overlayText({}, 15, true)) {
     setObjectName("voiceConfirm");
+    setShape(kPill);
     auto* row = new QHBoxLayout(this);
-    row->setContentsMargins(S + 20, S + 11, S + 14, S + 11);
+    row->setContentsMargins(S + 28, S + 11, S + 12, S + 11);
     row->setSpacing(10);
     text_->setObjectName("voiceConfirmText");
     row->addWidget(text_);
@@ -812,11 +838,11 @@ EmptyMapCard::EmptyMapCard(QWidget* parent) : Panel(PanelTone::Light, parent), d
     column->addWidget(text);
     column->addSpacing(6);
     download->setObjectName("emptyMapDownload");
-    static_cast<CutButton*>(download)->setIconName("download");
+    static_cast<ActionButton*>(download)->setIconName("download");
     import->setObjectName("emptyMapImport");
-    static_cast<CutButton*>(import)->setIconName("upload");
+    static_cast<ActionButton*>(import)->setIconName("upload");
     choose->setObjectName("emptyMapChoose");
-    static_cast<CutButton*>(choose)->setIconName("map");
+    static_cast<ActionButton*>(choose)->setIconName("map");
     for (auto* b : {download, import, choose}) column->addWidget(b);
 }
 }  // namespace p1::ui

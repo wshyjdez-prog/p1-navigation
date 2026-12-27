@@ -1,6 +1,7 @@
 #include "app/MainWindow.h"
 #include "app/ImportPage.h"
 #include "ui/common/Theme.h"
+#include "ui/map/MapOverlays.h"
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -8,6 +9,7 @@
 #include <QDir>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QPointer>
 #include <QProgressBar>
 #include <QPushButton>
@@ -17,7 +19,10 @@
 #include <QTemporaryFile>
 #include <QTemporaryDir>
 #include <QListWidget>
+#include <QWindow>
 #include <QtTest>
+
+#include <cmath>
 
 class UiTests : public QObject {
     Q_OBJECT
@@ -74,12 +79,24 @@ private slots:
         progress->setValue(63);
         QTest::mouseClick(window_->findChild<QAbstractButton*>("themeButton"),Qt::LeftButton);
         QVERIFY(theme_->isDark());
-        QCOMPARE(window_->findChild<QComboBox*>("themeCombo")->currentIndex(),1);
+        QVERIFY(window_->findChild<QPushButton*>("theme_night")->isChecked());
         QCOMPARE(window_->currentPageId(),QString("components"));
         QTest::mouseClick(window_->findChild<QPushButton*>("nav_settings"),Qt::LeftButton);
         QCOMPARE(window_->currentPageId(),QString("settings"));
-        window_->findChild<QComboBox*>("themeCombo")->setCurrentIndex(0);
+        QTest::mouseClick(window_->findChild<QPushButton*>("theme_sakura"),Qt::LeftButton);
         QVERIFY(!theme_->isDark());
+        QCOMPARE(theme_->current().id,QString("sakura"));
+        // 日月按钮在最近用过的浅色和深色主题之间切换。
+        auto* toggle = window_->findChild<QAbstractButton*>("themeButton");
+        QTest::mouseClick(toggle,Qt::LeftButton);
+        QCOMPARE(theme_->current().id,QString("night"));
+        theme_->select("ink");
+        QTest::mouseClick(toggle,Qt::LeftButton);
+        QCOMPARE(theme_->current().id,QString("sakura"));
+        QTest::mouseClick(toggle,Qt::LeftButton);
+        QCOMPARE(theme_->current().id,QString("ink"));
+        theme_->select("unknown");
+        QCOMPARE(theme_->current().id,QString("ink"));
         QVERIFY(window_->setCurrentPage("components"));
         QCOMPARE(input->text(),QString("校园数据"));
         QCOMPARE(progress->value(),63);
@@ -89,6 +106,86 @@ private slots:
         QCOMPARE(window_->findChild<QProgressBar*>("demoProgress")->maximum(),0);
         unknown->setChecked(false);
         QCOMPARE(window_->findChild<QProgressBar*>("demoProgress")->value(),63);
+    }
+
+    // 每套主题的文字对比度至少 4.5:1，控件边界和焦点框至少 3:1（design.md 第 3 节）。
+    void themesAreReadable() {
+        const auto light = [](const QString& name) {
+            const QColor c(name);
+            const auto part = [](double v) { return v<=.04045 ? v/12.92 : std::pow((v+.055)/1.055,2.4); };
+            return .2126*part(c.redF())+.7152*part(c.greenF())+.0722*part(c.blueF());
+        };
+        QSet<QString> ids;
+        for (const auto& info : p1::ui::themes()) {
+            ids.insert(info.id);
+            const auto& c = info.colors;
+            const auto check = [&](const char* what,double least,const QStringList& inks,const QStringList& grounds) {
+                for (const auto& ink : inks) for (const auto& ground : grounds) {
+                    const double a = light(ink), b = light(ground), ratio = (std::max(a,b)+.05)/(std::min(a,b)+.05);
+                    QVERIFY2(ratio>=least,qPrintable(QString("%1 %2: %3 on %4 = %5").arg(info.id,what,ink,ground).arg(ratio)));
+                }
+            };
+            const QStringList grounds{c.canvas,c.surface,c.raised,c.panel};
+            check("text",4.5,{c.text,c.secondary,c.primary},grounds+QStringList{c.hover,c.selected});
+            check("placeholder",4.5,{c.placeholder},{c.raised,c.panel});
+            check("status",4.5,{c.info,c.success,c.warning,c.error},{c.canvas,c.surface,c.raised});
+            for (const auto& [ink,ground] : {std::pair{c.info,c.infoBg},{c.success,c.successBg},{c.warning,c.warningBg},{c.error,c.errorBg},{c.onPrimary,c.primary}})
+                check("badge",4.5,{ink},{ground});
+            check("action",4.5,{c.onAction},{c.actionFrom,c.actionTo});
+            check("chrome",4.5,{c.chromeText,c.chromeMuted,c.chromeAccent},{c.chromeFrom,c.chromeTo,c.chromeActive});
+            check("edge",3,{c.control,c.focus},grounds);
+        }
+        QCOMPARE(ids.size(),p1::ui::themes().size());
+    }
+
+    void searchBoxFollowsTheThemeAndItsSize() {
+        // 面板的底画好后会留着复用：换主题、获得焦点、改大小后都要重画。
+        QWidget host;
+        p1::ui::SearchBox box(&host);
+        box.place({20,20,360,64});
+        const auto at = [&](double x) { return box.grab().toImage().pixelColor(int(box.body().left()+x),box.height()/2); };
+        const auto near = [](QColor a,const QString& name) {
+            const QColor b(name);
+            return std::abs(a.red()-b.red())<12&&std::abs(a.green()-b.green())<12&&std::abs(a.blue()-b.blue())<12;
+        };
+        for (const auto& info : p1::ui::themes()) {
+            theme_->select(info.id);
+            QFocusEvent in(QEvent::FocusIn), out(QEvent::FocusOut);
+            QCoreApplication::sendEvent(box.input,&out);
+            QVERIFY2(!near(at(0),info.colors.focus),qPrintable(info.id));
+            QCoreApplication::sendEvent(box.input,&in);
+            for (const auto& other : p1::ui::themes()) {
+                theme_->select(other.id);
+                QVERIFY2(near(at(0),other.colors.focus),qPrintable(info.id+"->"+other.id));
+                QVERIFY2(near(at(5),other.colors.panel),qPrintable(info.id+"->"+other.id));
+            }
+        }
+        box.place({20,20,420,64});
+        QVERIFY(near(at(box.body().width()-1),p1::ui::themeColors().focus));
+    }
+
+    void submenusBelongToTheMenuAbove() {
+        // Wayland 要求子菜单的窗口挂在上一级菜单上，否则可能错位或被提前关掉。
+        window_->show();
+        auto* layers = window_->findChild<QMenu*>("mapLayerMenu");
+        auto* more = window_->findChild<QMenu*>("mapMainMenu");
+        auto* themes = window_->findChild<QMenu*>("mapThemeMenu");
+        auto* maps = window_->findChild<QMenu*>("mapDatasetsMenu");
+        QVERIFY(layers && more && themes && maps);
+        layers->popup({20,20});
+        QCOMPARE(layers->windowHandle()->transientParent(),window_->windowHandle());
+        more->popup({60,60});
+        QCOMPARE(more->windowHandle()->transientParent(),layers->windowHandle());
+        maps->popup({90,90});
+        QCOMPARE(maps->windowHandle()->transientParent(),more->windowHandle());
+        maps->close();
+        themes->popup({90,90});
+        QCOMPARE(themes->windowHandle()->transientParent(),more->windowHandle());
+        for (auto* menu : {themes,more,layers}) menu->close();
+        // “选择已导入地图”也会从底栏单独弹出。
+        maps->popup({20,20});
+        QCOMPARE(maps->windowHandle()->transientParent(),window_->windowHandle());
+        maps->close();
     }
 
     void disabledRoutesDoNotChangePage() {

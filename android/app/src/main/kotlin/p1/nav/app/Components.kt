@@ -32,8 +32,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -53,16 +55,16 @@ fun largeText() = LocalDensity.current.fontScale > 1.25f
 
 /** 地图上的浅色浮层，用于选择和阅读。 */
 @Composable
-fun Panel(modifier: Modifier = Modifier, padding: Dp = 16.dp, shape: Shape = Cut.panel, content: @Composable ColumnScope.() -> Unit) {
+fun Panel(modifier: Modifier = Modifier, padding: Dp = 16.dp, shape: Shape = Shapes.sheet, content: @Composable ColumnScope.() -> Unit) {
     val c = LocalP1Colors.current
     Column(modifier.shadow(8.dp, shape).background(c.panel, shape).border(1.dp, c.panelEdge, shape).padding(padding)) {
         CompositionLocalProvider(LocalContentColor provides c.text) { content() }
     }
 }
 
-/** 地图上的深蓝色浮层，用于转向和播报。 */
+/** 地图上的深色浮层，用于转向和播报。 */
 @Composable
-fun ChromePanel(modifier: Modifier = Modifier, padding: Dp = 12.dp, shape: Shape = Cut.panel, content: @Composable ColumnScope.() -> Unit) {
+fun ChromePanel(modifier: Modifier = Modifier, padding: Dp = 12.dp, shape: Shape = Shapes.sheet, content: @Composable ColumnScope.() -> Unit) {
     Column(modifier.shadow(8.dp, shape).background(Chrome.fill, shape).border(1.dp, Chrome.edge, shape).padding(padding)) {
         CompositionLocalProvider(LocalContentColor provides Chrome.text) { content() }
     }
@@ -72,7 +74,7 @@ fun ChromePanel(modifier: Modifier = Modifier, padding: Dp = 12.dp, shape: Shape
 @Composable
 fun P1Card(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     val c = LocalP1Colors.current
-    Column(modifier.fillMaxWidth().background(c.surface, Cut.card).border(1.dp, c.border, Cut.card).padding(16.dp)) {
+    Column(modifier.fillMaxWidth().background(c.surface, Shapes.sheet).border(1.dp, c.border, Shapes.sheet).padding(16.dp)) {
         CompositionLocalProvider(LocalContentColor provides c.text) { content() }
     }
 }
@@ -93,8 +95,8 @@ fun CardTitle(text: String, @DrawableRes icon: Int, detail: String? = null) {
 @Composable
 fun PrimaryButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, @DrawableRes icon: Int? = null, height: Dp = 50.dp, onClick: () -> Unit) {
     val c = LocalP1Colors.current
-    val fill = if (enabled) Modifier.background(Chrome.action, Cut.button) else Modifier.background(c.control.copy(alpha = 0.22f), Cut.button)
-    ButtonBody(text, icon, if (enabled) Color.White else c.disabled, modifier.heightIn(min = height).clip(Cut.button).then(fill).clickable(enabled, role = Role.Button, onClick = onClick))
+    val fill = if (enabled) Modifier.background(Chrome.action, Shapes.pill) else Modifier.background(c.control.copy(alpha = 0.22f), Shapes.pill)
+    ButtonBody(text, icon, if (enabled) Chrome.onAction else c.disabled, modifier.heightIn(min = height).clip(Shapes.pill).then(fill).clickable(enabled, role = Role.Button, onClick = onClick))
 }
 
 @Composable
@@ -103,15 +105,15 @@ fun SecondaryButton(text: String, modifier: Modifier = Modifier, enabled: Boolea
     val ink = if (!enabled) c.disabled else if (danger) c.error else c.text
     ButtonBody(
         text, icon, ink,
-        modifier.heightIn(min = 48.dp).clip(Cut.button).background(c.raised).border(1.dp, if (danger) c.error else c.control, Cut.button).clickable(enabled, role = Role.Button, onClick = onClick),
+        modifier.heightIn(min = 48.dp).clip(Shapes.pill).background(c.raised).border(1.dp, if (danger) c.error else c.control, Shapes.pill).clickable(enabled, role = Role.Button, onClick = onClick),
     )
 }
 
-/** 深蓝色条上的描边按钮。 */
+/** 深色条上的描边按钮。 */
 @Composable
 fun ChromeButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) = ButtonBody(
     text, null, Chrome.text,
-    modifier.heightIn(min = 48.dp).clip(Cut.button).background(Color(0x1F7FE3F0)).border(1.dp, Color(0x8C7FE3F0), Cut.button).clickable(role = Role.Button, onClick = onClick),
+    modifier.heightIn(min = 48.dp).clip(Shapes.pill).background(Chrome.accent.copy(alpha = 0.12f)).border(1.dp, Chrome.accent.copy(alpha = 0.55f), Shapes.pill).clickable(role = Role.Button, onClick = onClick),
 )
 
 @Composable
@@ -125,19 +127,19 @@ private fun ButtonBody(text: String, @DrawableRes icon: Int?, ink: Color, modifi
     Text(text, color = ink, style = Type.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
-/** 地图右侧的工具按钮。[on] 不为 null 时是开关；[available] 为 false 时仍可点，用来说明原因。 */
+/** 地图右侧的圆形工具按钮。[on] 不为 null 时是开关；[available] 为 false 时仍可点，用来说明原因。 */
 @Composable
 fun ToolButton(@DrawableRes icon: Int, name: String, modifier: Modifier = Modifier, on: Boolean? = null, available: Boolean = true, onClick: () -> Unit) {
     val c = LocalP1Colors.current
-    val shape = modifier.size(50.dp).shadow(6.dp, Cut.tool).then(if (on == true) Modifier.background(Chrome.action, Cut.tool) else Modifier.background(c.panel, Cut.tool)).border(1.dp, c.panelEdge, Cut.tool).clip(Cut.tool)
+    val shape = modifier.size(50.dp).shadow(6.dp, Shapes.pill).then(if (on == true) Modifier.background(Chrome.action, Shapes.pill) else Modifier.background(c.panel, Shapes.pill)).border(1.dp, c.panelEdge, Shapes.pill).clip(Shapes.pill)
     Box(if (on == null) shape.clickable(role = Role.Button, onClick = onClick) else shape.toggleable(on, role = Role.Switch) { onClick() }, Alignment.Center) {
-        Icon(painterResource(icon), name, Modifier.size(24.dp), if (on == true) Color.White else if (available) c.primary else c.disabled)
+        Icon(painterResource(icon), name, Modifier.size(24.dp), if (on == true) Chrome.onAction else if (available) c.primary else c.disabled)
     }
 }
 
 @Composable
 fun PlainIconButton(@DrawableRes icon: Int, name: String, modifier: Modifier = Modifier, tint: Color = LocalP1Colors.current.secondary, onClick: () -> Unit) {
-    Box(modifier.size(48.dp).clip(Cut.field).clickable(role = Role.Button, onClick = onClick), Alignment.Center) { Icon(painterResource(icon), name, Modifier.size(22.dp), tint) }
+    Box(modifier.size(48.dp).clip(Shapes.pill).clickable(role = Role.Button, onClick = onClick), Alignment.Center) { Icon(painterResource(icon), name, Modifier.size(22.dp), tint) }
 }
 
 /** 可以选中的小标签，例如搜索类别。 */
@@ -146,8 +148,8 @@ fun Choice(text: String, selected: Boolean, modifier: Modifier = Modifier, @Draw
     val c = LocalP1Colors.current
     val ink = if (selected) c.primary else c.text
     Row(
-        modifier.minimumInteractiveComponentSize().heightIn(min = 38.dp).clip(Cut.field).background(if (selected) c.selected else c.raised)
-            .border(if (selected) 1.5.dp else 1.dp, if (selected) c.primary else c.control, Cut.field).selectable(selected, role = Role.RadioButton, onClick = onClick).padding(horizontal = 12.dp, vertical = 6.dp),
+        modifier.minimumInteractiveComponentSize().heightIn(min = 38.dp).clip(Shapes.pill).background(if (selected) c.selected else c.raised)
+            .border(if (selected) 1.5.dp else 1.dp, if (selected) c.primary else c.control, Shapes.pill).selectable(selected, role = Role.RadioButton, onClick = onClick).padding(horizontal = 14.dp, vertical = 6.dp),
         Arrangement.Center, Alignment.CenterVertically,
     ) {
         if (icon != null) Icon(painterResource(icon), null, Modifier.padding(end = 6.dp).size(18.dp), if (selected) c.primary else c.secondary)
@@ -159,10 +161,10 @@ fun Choice(text: String, selected: Boolean, modifier: Modifier = Modifier, @Draw
 @Composable
 fun Switcher(options: List<String>, selected: Int, modifier: Modifier = Modifier, onSelect: (Int) -> Unit) {
     val c = LocalP1Colors.current
-    Row(modifier.minimumInteractiveComponentSize().height(if (largeText()) 48.dp else 38.dp).clip(Cut.field).background(c.raised).border(1.dp, c.control, Cut.field)) {
+    Row(modifier.minimumInteractiveComponentSize().height(if (largeText()) 48.dp else 38.dp).clip(Shapes.pill).background(c.raised).border(1.dp, c.control, Shapes.pill).padding(3.dp)) {
         options.forEachIndexed { i, text ->
             Box(
-                Modifier.fillMaxHeight().background(if (i == selected) c.selected else Color.Transparent).selectable(i == selected, role = Role.RadioButton) { onSelect(i) }.padding(horizontal = 10.dp),
+                Modifier.fillMaxHeight().clip(Shapes.pill).background(if (i == selected) c.selected else Color.Transparent).selectable(i == selected, role = Role.RadioButton) { onSelect(i) }.padding(horizontal = 10.dp),
                 Alignment.Center,
             ) { Text(text, color = if (i == selected) c.primary else c.secondary, style = Type.body, maxLines = 1) }
         }
@@ -171,7 +173,7 @@ fun Switcher(options: List<String>, selected: Int, modifier: Modifier = Modifier
 
 @Composable
 fun Tag(text: String, color: Color, background: Color, modifier: Modifier = Modifier) {
-    Text(text, modifier.background(background, Cut.tag).padding(horizontal = 8.dp, vertical = 3.dp), color, style = Type.caption)
+    Text(text, modifier.background(background, Shapes.pill).padding(horizontal = 10.dp, vertical = 3.dp), color, style = Type.caption)
 }
 
 /** 整行都能点的开关。 */
@@ -203,18 +205,19 @@ fun NavBar(tab: Tab, listening: Boolean, open: (Tab) -> Unit, listen: () -> Unit
         }
         Box(Modifier.align(Alignment.CenterVertically).size(1.dp, 28.dp).background(Chrome.edge))
         BarItem(
-            if (listening) "说完了" else "语音助手", R.drawable.ic_mic, if (listening) Color.White else Chrome.accent, Chrome.text,
-            Modifier.weight(1.1f).then(if (listening) Modifier.background(Chrome.action) else Modifier).clickable(role = Role.Button, onClick = listen).semantics { contentDescription = if (listening) "结束语音输入" else "语音控制" },
+            if (listening) "说完了" else "语音助手", R.drawable.ic_mic, if (listening) Chrome.onAction else Chrome.accent, Chrome.text,
+            Modifier.weight(1.1f).clickable(role = Role.Button, onClick = listen).semantics { contentDescription = if (listening) "结束语音输入" else "语音控制" },
+            true, if (listening) Chrome.action else SolidColor(Chrome.active),
         )
     }
 }
 
+/** 图标垫一块胶囊底：选中的页面和语音助手。 */
 @Composable
-private fun BarItem(title: String, @DrawableRes icon: Int, tint: Color, ink: Color, modifier: Modifier, selected: Boolean = false) = Box(modifier.fillMaxHeight().background(if (selected) Chrome.active else Color.Transparent)) {
-    if (selected) Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(3.dp).background(Chrome.accent))
+private fun BarItem(title: String, @DrawableRes icon: Int, tint: Color, ink: Color, modifier: Modifier, marked: Boolean, mark: Brush = SolidColor(Chrome.active)) = Box(modifier.fillMaxHeight()) {
     Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(painterResource(icon), null, Modifier.size(22.dp), tint)
-        Text(title, Modifier.padding(top = 3.dp), ink, style = Type.nav, maxLines = 1)
+        Box(Modifier.size(56.dp, 30.dp).then(if (marked) Modifier.background(mark, Shapes.pill) else Modifier), Alignment.Center) { Icon(painterResource(icon), null, Modifier.size(22.dp), tint) }
+        Text(title, Modifier.padding(top = 2.dp), ink, style = Type.nav, maxLines = 1)
     }
 }
 
@@ -236,7 +239,7 @@ fun PageHeader(title: String, detail: String, dark: Boolean, setDark: (Boolean) 
 fun EmptyState(@DrawableRes icon: Int, title: String, detail: String, modifier: Modifier = Modifier) {
     val c = LocalP1Colors.current
     Column(modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(64.dp).background(c.selected, Cut.card), Alignment.Center) { Icon(painterResource(icon), null, Modifier.size(30.dp), c.primary) }
+        Box(Modifier.size(68.dp).background(c.selected, Shapes.pill), Alignment.Center) { Icon(painterResource(icon), null, Modifier.size(30.dp), c.primary) }
         Text(title, Modifier.padding(top = 16.dp), c.text, style = Type.cardTitle, textAlign = TextAlign.Center)
         Text(detail, Modifier.padding(top = 6.dp), c.secondary, style = Type.body, textAlign = TextAlign.Center)
     }
@@ -262,5 +265,5 @@ fun placeIcon(kind: String): Int = when {
 @Composable
 fun PlaceIcon(@DrawableRes icon: Int, modifier: Modifier = Modifier) {
     val c = LocalP1Colors.current
-    Box(modifier.size(40.dp).background(c.selected, Cut.field), Alignment.Center) { Icon(painterResource(icon), null, Modifier.size(22.dp), c.primary) }
+    Box(modifier.size(40.dp).background(c.selected, Shapes.pill), Alignment.Center) { Icon(painterResource(icon), null, Modifier.size(22.dp), c.primary) }
 }

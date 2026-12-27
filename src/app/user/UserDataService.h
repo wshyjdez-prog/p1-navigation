@@ -39,6 +39,8 @@ public:
     static constexpr const char* kScopeApp = "app";
     static constexpr const char* kScopeNavigation = "navigation";
     static constexpr const char* kThemeDark = "theme.dark";              // "1" / "0"
+    static constexpr const char* kThemeLightName = "theme.lightName";    // 最近用过的浅色主题，ui::ThemeInfo::id
+    static constexpr const char* kThemeDarkName = "theme.darkName";      // 最近用过的深色主题
     static constexpr const char* kRestoreLastMap = "startup.restoreMap"; // "1" / "0"
     static constexpr const char* kLastDataset = "startup.lastDataset";   // 导入缓存路径
     static constexpr const char* kMapServer = "offline.server";          // 上次连接成功的地图服务器地址（不含令牌）

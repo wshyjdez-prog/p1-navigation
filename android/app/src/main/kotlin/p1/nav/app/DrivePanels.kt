@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -54,7 +55,7 @@ import kotlin.math.roundToInt
 internal fun TurnCard(state: NavigatorState, drive: Drive) {
     val next = drive.next
     val waiting = if (drive.preparing) "正在准备导航…" else "请沿路线行驶"
-    ChromePanel(Modifier.fillMaxWidth(), padding = 10.dp) {
+    ChromePanel(Modifier.fillMaxWidth(), padding = 10.dp, shape = Shapes.sign) {
         Row(
             Modifier.clearAndSetSemantics {
                 contentDescription = next?.let { it.displayText.ifEmpty { it.instruction } } ?: waiting
@@ -62,8 +63,8 @@ internal fun TurnCard(state: NavigatorState, drive: Drive) {
             },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(if (largeText()) 72.dp else 92.dp).background(Chrome.action, Cut.panel), Alignment.Center) {
-                Icon(painterResource(maneuverIcon(next?.type)), null, Modifier.size(if (largeText()) 44.dp else 56.dp), Color.White)
+            Box(Modifier.size(if (largeText()) 72.dp else 92.dp).background(Chrome.action, Shapes.signTile), Alignment.Center) {
+                Icon(painterResource(maneuverIcon(next?.type)), null, Modifier.size(if (largeText()) 44.dp else 56.dp), Chrome.onAction)
             }
             Column(Modifier.weight(1f).padding(start = 14.dp, end = 6.dp)) {
                 // 35 米内只说动作，与桌面端相同。
@@ -85,7 +86,7 @@ internal fun TurnCard(state: NavigatorState, drive: Drive) {
     }
 }
 
-/** 路口前的车道，从左到右；可以走的用蓝底。 */
+/** 路口前的车道，从左到右；可以走的用主色底。 */
 @Composable
 private fun Lanes(lanes: List<String>, maneuver: String) {
     val usable = lanes.map { laneServes(it, maneuver) }
@@ -93,8 +94,8 @@ private fun Lanes(lanes: List<String>, maneuver: String) {
     Row(Modifier.padding(top = 8.dp).fillMaxWidth().spoken(spoken), Arrangement.Center) {
         lanes.forEachIndexed { i, lane ->
             if (i > 0) Box(Modifier.padding(vertical = 6.dp).size(1.dp, 32.dp).background(Chrome.edge))
-            Box(Modifier.weight(1f, fill = false).widthIn(max = 52.dp).fillMaxWidth().height(44.dp).padding(horizontal = 3.dp).then(if (usable[i]) Modifier.background(Chrome.action, Cut.field) else Modifier), Alignment.Center) {
-                LaneArrows(lane, if (usable[i]) Color.White else Chrome.muted, Modifier.size(28.dp))
+            Box(Modifier.weight(1f, fill = false).widthIn(max = 52.dp).fillMaxWidth().height(44.dp).padding(horizontal = 3.dp).then(if (usable[i]) Modifier.background(Chrome.action, Shapes.tile) else Modifier), Alignment.Center) {
+                LaneArrows(lane, if (usable[i]) Chrome.onAction else Chrome.muted, Modifier.size(28.dp))
             }
         }
     }
@@ -104,28 +105,32 @@ private fun Lanes(lanes: List<String>, maneuver: String) {
 @Composable
 internal fun RoadChip(name: String, modifier: Modifier = Modifier) {
     val c = LocalP1Colors.current
-    Panel(modifier.spoken("当前道路：$name"), padding = 0.dp, shape = Cut.choice) {
-        Row(Modifier.heightIn(min = 36.dp).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Panel(modifier.spoken("当前道路：$name"), padding = 0.dp, shape = Shapes.pill) {
+        Row(Modifier.heightIn(min = 36.dp).padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(painterResource(R.drawable.ic_vehicle), null, Modifier.size(18.dp), c.primary)
             Text(name, Modifier.padding(start = 8.dp), style = Type.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
 
-/** 当前车速；道路标注了限速时显示限速牌。 */
+/** 当前车速的圆表盘；道路标注了限速时旁边有圆限速牌。 */
 @Composable
 internal fun SpeedCard(state: NavigatorState, drive: Drive) {
     val c = LocalP1Colors.current
     val speed = drive.position?.speedMps?.let { (it * 3.6).roundToInt() }
     val limit = drive.remainingMeters?.let { state.route?.limitAt(it) }
     val spoken = listOfNotNull("车速 ${speed ?: "未知"} 公里每小时", limit?.let { "限速 $it" }).joinToString("，")
-    Panel(Modifier.spoken(spoken), padding = 0.dp, shape = Cut.card) {
-        Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-            Column(Modifier.widthIn(min = 44.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(speed?.toString() ?: "—", style = Type.speed)
-                Text("km/h", color = c.secondary, style = Type.nav)
+    val size = if (largeText()) 80.dp else 66.dp
+    Panel(Modifier.spoken(spoken), padding = 5.dp, shape = Shapes.pill) {
+        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(size), Alignment.Center) {
+                SpeedRing(if (speed != null && limit != null) speed.toFloat() / limit else null, Modifier.fillMaxSize())
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(speed?.toString() ?: "—", color = if (speed != null && limit != null && speed > limit) c.error else c.text, style = Type.speed.copy(fontSize = 24.sp, lineHeight = 26.sp))
+                    Text("km/h", color = c.secondary, style = Type.nav.copy(fontSize = 10.sp, lineHeight = 12.sp))
+                }
             }
-            if (limit != null) Box(Modifier.size(if (largeText()) 62.dp else 48.dp).background(Color.White, CircleShape).border(5.dp, Color(0xFFD8402F), CircleShape), Alignment.Center) {
+            if (limit != null) Box(Modifier.padding(end = 4.dp).size(if (largeText()) 60.dp else 50.dp).background(Color.White, CircleShape).border(5.dp, Color(0xFFD8402F), CircleShape), Alignment.Center) {
                 Text("$limit", color = Color(0xFF10253D), style = Type.label.copy(fontSize = if (limit >= 100) 14.sp else 17.sp))
             }
         }
@@ -138,12 +143,12 @@ internal fun TripBar(state: NavigatorState, drive: Drive, settings: Settings, na
     val total = state.route?.distanceMeters
     val left = drive.remainingMeters
     Column(Modifier.fillMaxWidth().background(Chrome.bar)) {
-        Box(Modifier.fillMaxWidth().height(3.dp).background(Color(0x3DB9C7D6))) {
+        Box(Modifier.fillMaxWidth().height(3.dp).background(Chrome.muted.copy(alpha = 0.24f))) {
             if (total != null && left != null && total > 0) Box(Modifier.fillMaxWidth((1 - left / total).coerceIn(0.0, 1.0).toFloat()).fillMaxHeight().background(Chrome.accent))
         }
         Column(Modifier.navigationBarsPadding().padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(painterResource(R.drawable.ic_arrive), null, Modifier.size(20.dp), Chrome.accent)
+                Box(Modifier.size(36.dp).background(Chrome.active, Shapes.pill), Alignment.Center) { Icon(painterResource(R.drawable.ic_arrive), null, Modifier.size(20.dp), Chrome.accent) }
                 Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                     Text(state.destination?.name.orEmpty(), color = Chrome.text, style = Type.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val mode = listOfNotNull("模拟行驶".takeIf { drive.simulated }, "已暂停".takeIf { drive.paused })
@@ -187,13 +192,13 @@ private fun Metric(title: String, value: String?, modifier: Modifier) = Column(m
 /** 行程栏上的操作：图标加两个字。 */
 @Composable
 private fun DriveAction(title: String, name: String, modifier: Modifier, @DrawableRes icon: Int? = null, value: String = "", active: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
-    val ink = if (enabled) Chrome.text else Chrome.muted.copy(alpha = 0.5f)
+    val ink = if (active) Chrome.onAction else if (enabled) Chrome.text else Chrome.muted.copy(alpha = 0.5f)
     Column(
-        modifier.heightIn(min = 52.dp).clip(Cut.field).then(if (active) Modifier.background(Chrome.action) else Modifier).clickable(enabled, role = Role.Button, onClick = onClick).semantics { contentDescription = name },
+        modifier.heightIn(min = 52.dp).clip(Shapes.tile).then(if (active) Modifier.background(Chrome.action) else Modifier).clickable(enabled, role = Role.Button, onClick = onClick).semantics { contentDescription = name },
         Arrangement.Center, Alignment.CenterHorizontally,
     ) {
         if (icon != null) Icon(painterResource(icon), null, Modifier.size(22.dp), ink)
         else Box(Modifier.heightIn(min = 22.dp), Alignment.Center) { Text(value, color = Chrome.accent, style = Type.label) }
-        Text(title, color = if (enabled) (if (active) Color.White else Chrome.muted) else ink, style = Type.caption.copy(fontSize = 11.sp, lineHeight = 16.sp), maxLines = 1)
+        Text(title, color = if (enabled && !active) Chrome.muted else ink, style = Type.caption.copy(fontSize = 11.sp, lineHeight = 16.sp), maxLines = 1)
     }
 }

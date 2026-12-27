@@ -51,6 +51,9 @@ data class Settings(
     val token: String = "",
     val datasetId: String? = null,
     val dark: Boolean = false,
+    /** 最近用过的浅色和深色主题；日月按钮与语音在两者之间切换。 */
+    val lightTheme: String = "sky",
+    val darkTheme: String = "night",
     val guidance: Boolean = true,
     /** 见 [RouteModes]。 */
     val routeMode: String = RouteModes.SHORTEST,
@@ -58,6 +61,8 @@ data class Settings(
     val simulate: Boolean = false,
     val favorites: List<Favorite> = emptyList(),
 ) {
+    val theme get() = if (dark) darkTheme else lightTheme
+
     // 令牌不能随日志或崩溃信息输出。
     override fun toString() = "Settings(address=$address, datasetId=$datasetId)"
 }

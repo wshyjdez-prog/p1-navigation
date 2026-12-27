@@ -204,6 +204,19 @@ private slots:
         QVERIFY(!drive && !favorites && !userData);
     }
 
+    // 1.2.0 及更早的版本只保存了明暗；没有主题名称或名称无法识别时用该类的第一套。
+    void olderThemePreferenceStillWorks() {
+        app::UserDataService data;
+        QVERIFY(data.available());
+        QVERIFY(data.setBoolPreference(app::UserDataService::kScopeApp, app::UserDataService::kThemeDark, true));
+        ui::Theme theme;
+        app::restoreTheme(theme, data);
+        QCOMPARE(theme.current().id, QString("night"));
+        QVERIFY(data.setPreference(app::UserDataService::kScopeApp, app::UserDataService::kThemeDarkName, "removed"));
+        app::restoreTheme(theme, data);
+        QCOMPARE(theme.current().id, QString("night"));
+    }
+
     // 偏好经 SQLite 持久化：主题、路线模式、路径规划算法、语音引导、历史保留条数、启动恢复，重建窗口后仍在。
     void preferencesPersistAcrossRestart() {
         {
@@ -211,7 +224,8 @@ private slots:
             app::MainWindow window(theme, nullptr, dir_->filePath("cache"));
             QVERIFY(window.userData()->available());
             window.setCurrentPage("settings");
-            window.findChild<QComboBox*>("themeCombo")->setCurrentIndex(1);
+            theme.select("forest");
+            window.findChild<QPushButton*>("theme_violet")->click();
             window.findChild<QComboBox*>("routeModeCombo")->setCurrentIndex(1);
             QVERIFY(window.findChild<QAction*>("routeAlgorithmCh")->isChecked());
             window.findChild<QAction*>("routeAlgorithmBidirectional")->trigger();
@@ -225,7 +239,8 @@ private slots:
         ui::Theme theme;  // 新进程等价：新主题对象默认浅色
         QVERIFY(!theme.isDark());
         app::MainWindow window(theme, nullptr, dir_->filePath("cache"));
-        QVERIFY(theme.isDark());
+        QCOMPARE(theme.current().id, QString("violet"));
+        QCOMPARE(theme.lastUsed(false).id, QString("forest"));
         QCOMPARE(window.workflow()->routeMode(), app::RouteMode::Driving);
         QCOMPARE(window.findChild<QComboBox*>("routeModeCombo")->currentIndex(), 1);
         QCOMPARE(window.workflow()->routeAlgorithm(), app::RouteAlgorithm::BidirectionalAStar);

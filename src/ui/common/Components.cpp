@@ -3,11 +3,14 @@
 #include "ui/common/Panel.h"
 #include "ui/common/Theme.h"
 
+#include <QApplication>
 #include <QEvent>
 #include <QLinearGradient>
+#include <QMenu>
 #include <QPainter>
 #include <QScrollArea>
 #include <QTimerEvent>
+#include <QWindow>
 
 #include <cmath>
 
@@ -23,11 +26,11 @@ QLabel* label(const QString& text, const char* role, QWidget* parent) {
 QLabel* badge(const QString& text, const char* tone, QWidget* parent) {
     auto* result = label(text, "caption", parent);
     result->setProperty("badge", tone);
-    result->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Preferred);
+    result->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Maximum);
     return result;
 }
 QPushButton* button(const QString& text, bool primary, QWidget* parent) {
-    auto* result = new CutButton(text, parent);
+    auto* result = new ActionButton(text, parent);
     if (primary) result->setProperty("variant", "primary");
     return result;
 }
@@ -39,36 +42,48 @@ QWidget* scrollable(QWidget* content) {
     return scroll;
 }
 
-CutButton::CutButton(const QString& text, QWidget* parent) : QPushButton(text, parent) {
+void roundMenu(QMenu* menu) {
+    menu->setAttribute(Qt::WA_TranslucentBackground);
+    // Wayland 要求子菜单的窗口挂在上一级菜单上。同一个菜单有时是子菜单、有时单独弹出，所以每次弹出前再定。
+    QObject::connect(menu, &QMenu::aboutToShow, menu, [menu] {
+        const auto* above = QApplication::activePopupWidget();
+        if (!above || above == menu) above = menu->parentWidget() ? menu->parentWidget()->window() : nullptr;
+        if (!above) return;
+        menu->winId();  // 先建窗口才有 windowHandle()
+        menu->windowHandle()->setTransientParent(above->windowHandle());
+    });
+}
+
+ActionButton::ActionButton(const QString& text, QWidget* parent) : QPushButton(text, parent) {
     setMinimumHeight(44);
     setCursor(Qt::PointingHandCursor);
     setAttribute(Qt::WA_Hover);
 }
-void CutButton::setBusy(bool busy) {
+void ActionButton::setBusy(bool busy) {
     if (busy == (timer_ != 0)) return;
     if (busy) { phase_ = 0; timer_ = startTimer(30); }
     else { killTimer(timer_); timer_ = 0; }
     setCursor(busy ? Qt::ArrowCursor : Qt::PointingHandCursor);
     update();
 }
-void CutButton::timerEvent(QTimerEvent* e) {
+void ActionButton::timerEvent(QTimerEvent* e) {
     if (e->timerId() != timer_) return QPushButton::timerEvent(e);
     phase_ = std::fmod(phase_ + .02, 1.);
     update();
 }
-void CutButton::changeEvent(QEvent* e) {
+void ActionButton::changeEvent(QEvent* e) {
     QPushButton::changeEvent(e);
     if (e->type() == QEvent::EnabledChange) update();
 }
-QSize CutButton::sizeHint() const {
+QSize ActionButton::sizeHint() const {
     QFont f = font();
     f.setBold(true);
     const QFontMetrics fm(f);
     const bool picture = !iconName_.isEmpty() || !icon().isNull();
     const int width = fm.horizontalAdvance(text()) + (picture ? 20 + (text().isEmpty() ? 0 : 10) : 0) + (menu() ? 18 : 0);
-    return {width + (variant() == "link" ? 16 : 40), std::max(minimumHeight(), 44)};
+    return {width + (variant() == "link" ? 24 : 44), std::max(minimumHeight(), 44)};
 }
-void CutButton::paintEvent(QPaintEvent*) {
+void ActionButton::paintEvent(QPaintEvent*) {
     const auto& c = themeColors();
     const QString kind = variant();
     const bool primary = kind == "primary", danger = kind == "danger", link = kind == "link", chrome = kind == "chrome";
@@ -76,7 +91,7 @@ void CutButton::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     const QRectF r = QRectF(rect()).adjusted(1, 1, -1, -1);
-    const auto path = cutPath(r, 10, 10, 3);
+    const auto path = shapePath(r, kPill);
     QColor ink(c.text);
     if (timer_) {
         p.setPen(Qt::NoPen);
@@ -84,11 +99,11 @@ void CutButton::paintEvent(QPaintEvent*) {
         p.drawPath(path);
         ink = QColor(c.primary);
         // 往返移动的一段进度。
-        const double span = r.width() * .28, x = r.left() + 10 + (r.width() - 20 - span) * (1 - std::cos(phase_ * 2 * std::acos(-1.))) / 2;
+        const double span = r.width() * .28, x = r.left() + 20 + (r.width() - 40 - span) * (1 - std::cos(phase_ * 2 * std::acos(-1.))) / 2;
         p.setBrush(ink);
         p.drawRoundedRect(QRectF(x, r.bottom() - 6, span, 2.5), 1.2, 1.2);
     } else if (primary) {
-        ink = Qt::white;
+        ink = QColor(c.onAction);
         if (on) {
             QLinearGradient fill(r.topLeft(), r.topRight());
             QColor from(c.actionFrom), to(c.actionTo);
@@ -105,8 +120,10 @@ void CutButton::paintEvent(QPaintEvent*) {
         p.drawPath(path);
     } else if (chrome) {
         ink = QColor(on ? c.chromeText : c.chromeMuted);
+        QColor fill(c.chromeAccent);
+        fill.setAlpha(down ? 70 : hover ? 56 : 34);
         p.setPen(QPen(QColor(255, 255, 255, 90), 1));
-        p.setBrush(QColor(127, 227, 240, down ? 70 : hover ? 56 : 34));
+        p.setBrush(fill);
         p.drawPath(path);
     } else if (link || danger) {
         ink = on ? QColor(danger ? c.error : c.primary) : QColor(c.disabled);
@@ -119,8 +136,8 @@ void CutButton::paintEvent(QPaintEvent*) {
     }
     if (hasFocus()) {
         p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(primary && on ? QColor(255, 255, 255, 220) : QColor(chrome ? c.chromeAccent : c.focus), 2));
-        p.drawPath(cutPath(r.adjusted(primary ? 3 : 0, primary ? 3 : 0, primary ? -3 : 0, primary ? -3 : 0), 9, 9, 3));
+        p.setPen(QPen(QColor(primary && on ? c.onAction : chrome ? c.chromeAccent : c.focus), 2));
+        p.drawPath(shapePath(r.adjusted(primary ? 3 : 0, primary ? 3 : 0, primary ? -3 : 0, primary ? -3 : 0), kPill));
     }
     QFont f = font();
     f.setBold(true);
@@ -167,17 +184,17 @@ void IconButton::paintEvent(QPaintEvent*) {
     if (filled_) {
         p.setPen(Qt::NoPen);
         p.setBrush(QColor(c.actionFrom));
-        p.drawPath(cutPath(r, 8, 8, 3));
-        ink = Qt::white;
+        p.drawPath(shapePath(r, kPill));
+        ink = QColor(c.onAction);
     } else if (hover) {
         p.setPen(Qt::NoPen);
         p.setBrush(chrome ? QColor(255, 255, 255, isDown() ? 46 : 26) : QColor(isDown() ? c.selected : c.hover));
-        p.drawPath(cutPath(r, 8, 8, 3));
+        p.drawPath(shapePath(r, kPill));
     }
     if (hasFocus()) {
         p.setBrush(Qt::NoBrush);
         p.setPen(QPen(QColor(chrome ? c.chromeAccent : c.focus), 2));
-        p.drawPath(cutPath(r, 8, 8, 3));
+        p.drawPath(shapePath(r, kPill));
     }
     QFont f = font();
     f.setBold(true);
@@ -203,17 +220,24 @@ void RowDelegate::paint(QPainter* p, const QStyleOptionViewItem& option, const Q
     p->setRenderHint(QPainter::Antialiasing);
     const QRect r = option.rect;
     if (chosen || hover) {
-        p->fillRect(r, QColor(chosen ? c.selected : c.hover));
-        p->fillRect(QRect(r.left(), r.top(), 3, r.height()), QColor(c.primary));
+        p->setPen(Qt::NoPen);
+        p->setBrush(QColor(chosen ? c.selected : c.hover));
+        p->drawPath(shapePath(QRectF(r).adjusted(2, 2, -2, -2), kTile));
+        // 选中除了底色，左侧还有一根短条。
+        if (chosen) { p->setBrush(QColor(c.primary)); p->drawRoundedRect(QRectF(r.left() + 6, r.center().y() - 11, 4, 23), 2, 2); }
     } else if (index.row() + 1 < index.model()->rowCount()) {
         p->setPen(QColor(c.border));
-        p->drawLine(r.left() + 56, r.bottom(), r.right() - 14, r.bottom());
+        p->drawLine(r.left() + 66, r.bottom(), r.right() - 14, r.bottom());
     }
     const QString icon = index.data(kIconRole).toString(), meta = index.data(kMetaRole).toString();
     int left = r.left() + 16;
     if (!icon.isEmpty()) {
-        paintIcon(*p, icon, QRectF(left + 2, r.center().y() - 11, 22, 22), QColor(on ? c.primary : c.disabled));
-        left += 40;
+        const QPointF middle(left + 19, r.center().y() + .5);
+        p->setPen(Qt::NoPen);
+        p->setBrush(QColor(chosen ? c.raised : c.selected));
+        p->drawEllipse(middle, 19, 19);
+        paintIcon(*p, icon, QRectF(middle.x() - 10, middle.y() - 10, 20, 20), QColor(on ? c.primary : c.disabled));
+        left += 50;
     }
     int right = r.right() - 14;
     QFont small = option.font;
@@ -244,7 +268,7 @@ void RowDelegate::paint(QPainter* p, const QStyleOptionViewItem& option, const Q
     if (option.state & QStyle::State_HasFocus && chosen) {
         p->setBrush(Qt::NoBrush);
         p->setPen(QPen(QColor(c.focus), 1.5));
-        p->drawRect(QRectF(r).adjusted(1, 1, -1, -1));
+        p->drawPath(shapePath(QRectF(r).adjusted(2, 2, -2, -2), kTile));
     }
     p->restore();
 }
@@ -262,6 +286,6 @@ void Card::paintEvent(QPaintEvent*) {
     p.setRenderHint(QPainter::Antialiasing);
     p.setBrush(QColor(c.surface));
     p.setPen(QPen(QColor(c.border), 1));
-    p.drawPath(cutPath(QRectF(rect()).adjusted(.5, .5, -.5, -.5), 18, 18, 5));
+    p.drawPath(shapePath(QRectF(rect()).adjusted(.5, .5, -.5, -.5), kSheet));
 }
 }

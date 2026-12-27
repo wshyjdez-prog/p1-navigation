@@ -6,20 +6,24 @@
 #include <QStyledItemDelegate>
 #include <QVBoxLayout>
 
+class QMenu;
+
 namespace p1::ui {
 class Theme;
 QLabel* label(const QString& text, const char* role = "body", QWidget* parent = nullptr);
 QLabel* badge(const QString& text, const char* tone = "info", QWidget* parent = nullptr);
 QPushButton* button(const QString& text, bool primary = false, QWidget* parent = nullptr);
 QWidget* scrollable(QWidget* content);
+// 菜单是单独的窗口，圆角以外要透明；创建后立即调用。
+void roundMenu(QMenu* menu);
 
-// 切角按钮。外观取动态属性 variant：
-//   "primary" 蓝色渐变，每个区域最多一个；"danger" 错误色文字；"link" 只有品牌色文字；
+// 胶囊形按钮。外观取动态属性 variant：
+//   "primary" 主色渐变，每个区域最多一个；"danger" 错误色文字；"link" 只有品牌色文字；
 //   "chrome" 深色条上的描边按钮；未设置为普通描边按钮。
 // iconName 按主题与状态取色；setIcon() 设置的图标原样绘制。
-class CutButton : public QPushButton {
+class ActionButton : public QPushButton {
 public:
-    explicit CutButton(const QString& text = {}, QWidget* parent = nullptr);
+    explicit ActionButton(const QString& text = {}, QWidget* parent = nullptr);
     void setIconName(const QString& name) { iconName_ = name; updateGeometry(); update(); }
     // 在按钮下缘显示往返的进度条，并按禁用处理点击。
     void setBusy(bool busy);
@@ -40,7 +44,7 @@ private:
     double phase_ = 0;
 };
 
-// 只有图标（可带短文字）的按钮：深色条或浅色面板上使用，悬停时显示底色。
+// 只有图标（可带短文字）的按钮：深色条或浅色面板上使用，悬停时显示圆形底色。
 class IconButton : public QPushButton {
 public:
     enum class Tone { Panel, Chrome };

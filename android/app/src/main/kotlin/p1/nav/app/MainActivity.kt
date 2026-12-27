@@ -108,14 +108,14 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(settings.dark, searching) {
             val onDark = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
             val byTheme = if (settings.dark) onDark else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
-            // 除搜索页外，屏幕底部都是深蓝色条。
+            // 除搜索页外，屏幕底部都是深色条。
             enableEdgeToEdge(byTheme, if (searching) byTheme else onDark)
         }
         LaunchedEffect(state.drive != null) {
             if (state.drive != null && autoCity) chosenCity = true
             if (state.drive != null) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
-        P1Theme(settings.dark) {
+        P1Theme(themeOf(settings).colors) {
             // 地图一直保留在下面，从其他页面返回时不用重新载入。
             MapScreen(
                 state, settings, navigator,
@@ -138,7 +138,7 @@ class MainActivity : ComponentActivity() {
                             app.store.update { it.copy(address = address, token = token) }
                             navigator.connect()
                         },
-                        { navigator.openDataset(it); toMap() }, navigator::setGuidance, navigator::setSimulate, navigator::setDark, toMap,
+                        { navigator.openDataset(it); toMap() }, navigator::setGuidance, navigator::setSimulate, navigator::setDark, navigator::setTheme, toMap,
                     ),
                 )
                 // 语音的结果显示在地图上。
@@ -159,12 +159,12 @@ class MainActivity : ComponentActivity() {
         var name by remember { mutableStateOf("") }
         val place = Place("地图上的位置", at)
         fun act(action: () -> Unit): () -> Unit = { action(); close() }
-        ModalBottomSheet(close, shape = Cut.sheet, containerColor = c.surface) {
+        ModalBottomSheet(close, shape = Shapes.bottomSheet, containerColor = c.surface) {
             Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("地图上的位置", color = c.text, style = Type.place)
                 val wide = Modifier.fillMaxWidth()
                 if (naming) {
-                    OutlinedTextField(name, { name = it.take(40) }, wide, label = { Text("名称，例如“公司”") }, singleLine = true, shape = Cut.field)
+                    OutlinedTextField(name, { name = it.take(40) }, wide, label = { Text("名称，例如“公司”") }, singleLine = true, shape = Shapes.tile)
                     PrimaryButton("保存", wide, enabled = name.isNotBlank(), onClick = act { navigator.addFavorite(name.trim(), at); navigator.notify("已收藏为${name.trim()}") })
                 } else {
                     if (drive?.simulated == true) SecondaryButton("把模拟车辆移到这里", wide, icon = R.drawable.ic_vehicle, onClick = act { navigator.moveVehicle(at) })

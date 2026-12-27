@@ -275,7 +275,7 @@ internal fun markers(context: Context, colors: P1Colors): Map<String, Bitmap> {
         MapStyle.END to draw(40, 50) {
             val pin = path(6f, 3f, 30f, 3f, 37f, 10f, 37f, 34f, 27f, 34f, 20f, 47f, 13f, 34f, 3f, 34f, 3f, 6f)
             drawPath(pin, stroke(white, 4f))
-            drawPath(pin, fill(Chrome.pin.toArgb()))
+            drawPath(pin, fill(PinColor.toArgb()))
             val flag = stroke(white, 2.4f)
             drawPath(path(13f, 28f, 13f, 10f, 28f, 10f, 24.5f, 15f, 28f, 20f, 13f, 20f, close = false), flag)
         },
@@ -315,5 +315,3 @@ internal fun nameImage(id: String, colors: P1Colors, density: Float): Bitmap? {
     canvas.drawText(shown, halo, y, text.apply { color = (if (kind == "water") colors.waterName else colors.placeName).toArgb() })
     return image
 }
-
-private fun androidx.compose.ui.graphics.Color.lighter(by: Float) = copy(red = red + (1 - red) * by, green = green + (1 - green) * by, blue = blue + (1 - blue) * by)

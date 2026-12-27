@@ -160,10 +160,12 @@ private fun TopPanels(state: NavigatorState, actions: MapActions, navigator: Nav
 private fun SearchBar(state: NavigatorState, actions: MapActions) {
     val c = LocalP1Colors.current
     val ready = state.dataset != null
-    Panel(Modifier.fillMaxWidth(), padding = 0.dp) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).clip(Cut.panel).clickable(ready, role = Role.Button, onClick = actions.openSearch).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (state.link == Link.Connecting) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-            else Icon(painterResource(R.drawable.ic_search), null, Modifier.size(22.dp), if (ready) c.primary else c.disabled)
+    Panel(Modifier.fillMaxWidth(), padding = 0.dp, shape = Shapes.pill) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).clip(Shapes.pill).clickable(ready, role = Role.Button, onClick = actions.openSearch).padding(start = 8.dp, end = 10.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(38.dp).background(c.selected, Shapes.pill), Alignment.Center) {
+                if (state.link == Link.Connecting) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                else Icon(painterResource(R.drawable.ic_search), null, Modifier.size(20.dp), if (ready) c.primary else c.disabled)
+            }
             Text(
                 when {
                     ready -> "搜索地点或输入目的地"
@@ -171,7 +173,7 @@ private fun SearchBar(state: NavigatorState, actions: MapActions) {
                     state.link is Link.Failed -> "没有连接服务器"
                     else -> "请先在设置中选择城市"
                 },
-                Modifier.padding(start = 14.dp), c.secondary, style = Type.body.copy(fontSize = Type.label.fontSize), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                Modifier.padding(start = 10.dp), c.secondary, style = Type.body.copy(fontSize = Type.label.fontSize), maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -198,7 +200,7 @@ private fun StatusChip(state: NavigatorState, short: Boolean = false) {
         else -> 1
     }
     val name = state.dataset?.name
-    ChromePanel(Modifier.semantics(mergeDescendants = true) {}, 0.dp, Cut.choice) {
+    ChromePanel(Modifier.semantics(mergeDescendants = true) {}, 0.dp, Shapes.pill) {
         Row(Modifier.heightIn(min = 34.dp).padding(horizontal = 12.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
             if (!short) {
                 ArrowMark(16.dp)
@@ -239,7 +241,7 @@ private fun Attribution(state: NavigatorState, city: Boolean) {
     val buildings = dataset.vectorTiles?.attribution?.takeIf { city && it.isNotEmpty() }
     Text(
         listOfNotNull(dataset.attribution, "在线地图", buildings).joinToString(" · "),
-        Modifier.background(c.panel.copy(alpha = 0.82f), Cut.tag).padding(horizontal = 7.dp, vertical = 2.dp),
+        Modifier.background(c.panel.copy(alpha = 0.82f), Shapes.tile).padding(horizontal = 7.dp, vertical = 2.dp),
         c.secondary, style = Type.caption,
     )
 }
@@ -279,7 +281,7 @@ private fun Messages(state: NavigatorState, navigator: Navigator) {
                 if (live == null) PlainIconButton(R.drawable.ic_close, "关闭提示", tint = ink) { navigator.dismissNotice(notice!!.id) }
             }
         }
-        if (error) Column(Modifier.shadow(8.dp, Cut.panel).background(c.errorBg, Cut.panel).border(1.dp, c.error.copy(alpha = 0.35f), Cut.panel)) { body(c.error, c.error) } else ChromePanel(padding = 0.dp) { body(Chrome.text, Chrome.accent) }
+        if (error) Column(Modifier.shadow(8.dp, Shapes.sheet).background(c.errorBg, Shapes.sheet).border(1.dp, c.error.copy(alpha = 0.35f), Shapes.sheet)) { body(c.error, c.error) } else ChromePanel(padding = 0.dp) { body(Chrome.text, Chrome.accent) }
     }
     state.question?.let { question ->
         Panel(Modifier.fillMaxWidth()) {

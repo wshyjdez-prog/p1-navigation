@@ -94,7 +94,7 @@ fun SearchScreen(
     }
     Column(Modifier.fillMaxSize().background(c.canvas).safeDrawingPadding()) {
         Row(
-            Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp).fillMaxWidth().heightIn(min = 54.dp).shadow(4.dp, Cut.panel).background(c.panel, Cut.panel).border(1.dp, c.panelEdge, Cut.panel).padding(horizontal = 4.dp),
+            Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp).fillMaxWidth().heightIn(min = 54.dp).shadow(4.dp, Shapes.pill).background(c.panel, Shapes.pill).border(1.dp, c.panelEdge, Shapes.pill).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             PlainIconButton(R.drawable.ic_back, "返回地图", tint = c.text, onClick = close)
@@ -142,7 +142,7 @@ fun SearchScreen(
 private fun PlaceRow(place: Place, @DrawableRes icon: Int, detail: String, canSetStart: Boolean, use: (Place, Boolean) -> Unit) {
     val c = LocalP1Colors.current
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 68.dp).clip(Cut.choice).background(c.surface).border(1.dp, c.border, Cut.choice).clickable(role = Role.Button) { use(place, false) }.padding(start = 12.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+        Modifier.fillMaxWidth().heightIn(min = 68.dp).clip(Shapes.sheet).background(c.surface).border(1.dp, c.border, Shapes.sheet).clickable(role = Role.Button) { use(place, false) }.padding(start = 12.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
         Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
     ) {
         if (!largeText()) PlaceIcon(icon)

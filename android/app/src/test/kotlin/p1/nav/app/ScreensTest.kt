@@ -14,8 +14,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.SemanticsActions
@@ -147,7 +149,7 @@ class ScreensTest {
     private var toggled = 0
 
     private fun map(state: NavigatorState, settings: Settings = Settings(), following: Boolean = true, background: String? = null, city: Boolean = false): @Composable () -> Unit = {
-        P1Theme(settings.dark) {
+        P1Theme(themeOf(settings).colors) {
             MapScreen(state, settings, navigator, MapActions({}, {}, {}, {}, { opened += it }, {}, { toggled++ }) { l, t, b -> insets += Triple(l, t, b) }, following, city) { Backdrop(background, settings.dark) }
         }
     }
@@ -357,6 +359,9 @@ class ScreensTest {
         }
         show(map(planned))
         compose.onNodeWithText("开始导航").assertIsDisplayed()
+        show(map(online.copy(destination = planned.destination, here = fix)))
+        val leave = compose.onNodeWithText("从我的位置出发").fetchSemanticsNode()
+        assertTrue("${leave.boundsInRoot} ${leave.size}", leave.boundsInRoot.height >= 48 * 2) // 没有被面板截断
         show(map(driving))
         compose.onNodeWithText("结束导航").assertIsDisplayed()
         compose.onNodeWithText("暂停", useUnmergedTree = true).assertIsDisplayed()
@@ -380,7 +385,7 @@ class ScreensTest {
         var dark by mutableStateOf(false)
         val pois = listOf(Poi("1:1", "黄鹤楼", "景点", 30.5446, 114.3023, 1234.0), Poi("1:2", "黄鹤楼停车场", "停车场", 30.545, 114.303, 1300.0))
         compose.setContent {
-            P1Theme(dark) {
+            P1Theme(if (dark) DarkColors else LightColors) {
                 SearchScreen(listOf(Favorite("公司", here)), true, { q, c -> asked += q to c; if (q == "没有") PoiPage(emptyList()) else PoiPage(pois) }, {}, { chosen = it }) { closed = true }
             }
         }
@@ -408,13 +413,16 @@ class ScreensTest {
 
     @Test fun settingsScreen() {
         var saved: Pair<String, String>? = null
-        val actions = SettingsActions({ a, t -> saved = a to t }, {}, {}, {}, {}) {}
+        var theme: Pair<String, Boolean>? = null
+        val actions = SettingsActions({ a, t -> saved = a to t }, {}, {}, {}, {}, { id, dark -> theme = id to dark }) {}
         compose.setContent { shown() }
         for (dark in listOf(false, true)) {
             show { page(dark, Tab.SETTINGS) { SettingsScreen(online, Settings(token = "secret-token-value", dark = dark), "这台手机没有可用的中文语音合成", "1.0.0", actions) } }
             checkControls("设置")
             capture("settings-${if (dark) "dark" else "light"}")
         }
+        compose.onNodeWithContentDescription("墨金，深色主题").performScrollTo().performClick()
+        assertEquals("ink" to true, theme)
         // 令牌不以明文出现在界面上。
         val texts = compose.onAllNodes(SemanticsMatcher("全部") { true }).fetchSemanticsNodes().joinToString { it.config.getOrNull(SemanticsProperties.EditableText)?.text.orEmpty() }
         assertFalse(texts, "secret" in texts)
@@ -428,10 +436,42 @@ class ScreensTest {
         assertEquals("maps.example.com" to "secret-token-value", saved)
     }
 
+    /** 每套主题都能选到，切换明暗时回到最近用过的那一套；文字对比度至少 4.5:1。 */
+    @Test fun themes() {
+        assertEquals(Themes.size, Themes.map { it.id }.toSet().size)
+        val settings = Settings()
+        assertEquals(listOf("sky", "night"), listOf(themeOf(settings).id, themeOf(settings.copy(dark = true)).id))
+        assertEquals("sky", themeOf(settings.copy(lightTheme = "removed")).id)
+        navigator.setTheme("sakura", false)
+        navigator.setTheme("violet", true)
+        navigator.setDark(false)
+        assertEquals("sakura", themeOf(store.settings.value).id)
+        navigator.setDark(true)
+        assertEquals("violet", themeOf(store.settings.value).id)
+
+        fun contrast(a: Color, b: Color) = (maxOf(a.luminance(), b.luminance()) + 0.05f) / (minOf(a.luminance(), b.luminance()) + 0.05f)
+        compose.setContent { shown() }
+        for (theme in Themes) {
+            val c = theme.colors
+            val grounds = listOf(c.canvas, c.surface, c.raised, c.panel, c.selected)
+            val pairs = listOf(c.text, c.secondary, c.primary).flatMap { ink -> grounds.map { ink to it } } +
+                listOf(c.chrome.text, c.chrome.muted, c.chrome.accent).flatMap { ink -> listOf(c.chrome.from, c.chrome.to, c.chrome.active).map { ink to it } } +
+                listOf(c.onPrimary to c.primary, c.chrome.onAction to c.chrome.actionFrom, c.chrome.onAction to c.chrome.actionTo)
+            for ((ink, ground) in pairs) assertTrue("${theme.id} $ink $ground ${contrast(ink, ground)}", contrast(ink, ground) >= 4.5f)
+            val chosen = Settings(dark = c.dark, lightTheme = theme.id, darkTheme = theme.id)
+            show(map(driving, chosen, background = "drive"))
+            capture("theme-${theme.id}-drive")
+            show { page(c.dark, Tab.SETTINGS, c) { SettingsScreen(online, chosen, null, "1.0.0", SettingsActions({ _, _ -> }, {}, {}, {}, {}, { _, _ -> }) {}) } }
+            compose.onNodeWithContentDescription("${theme.title}，${if (c.dark) "深色" else "浅色"}主题").performScrollTo().assertIsSelected()
+            checkControls("主题 ${theme.title}")
+            capture("theme-${theme.id}-settings")
+        }
+    }
+
     private val noFavorite = FavoriteActions({}, {}, {}, {}) {}
 
     @Composable
-    private fun page(dark: Boolean, tab: Tab, content: @Composable ColumnScope.() -> Unit) = P1Theme(dark) {
+    private fun page(dark: Boolean, tab: Tab, colors: P1Colors = if (dark) DarkColors else LightColors, content: @Composable ColumnScope.() -> Unit) = P1Theme(colors) {
         Column(Modifier.fillMaxSize()) {
             content()
             NavBar(tab, false, {}) {}
