@@ -2,19 +2,19 @@
 
 **组名：Linux 端导航应用开发组（Linux PAL 适配）。**
 
-5 人使用 C++、Qt Widgets / OpenGL ES 和 CMake 开发 Linux 导航应用，集成 A*/HMM，完成渲染、语音、存储、定位四项 PAL 适配，并与 G6 联调。当前版本 1.3.0（第 4 次作业完整版 1.0.0 之后的更新）：数据导入、地图导航（A* 规划 + FMM 匹配 + 偏航重算）、本地中文语音、收藏/历史/偏好、离线数据包均已集成到同一程序。使用方法见 [用户手册](docs/user-manual.md)，接口见 [API 文档](docs/api.md)；各次作业的验收状态见下文与 [project.md](project.md)。
+5 人使用 C++、Qt Widgets / OpenGL ES 和 CMake 开发 Linux 导航应用，集成 A*/HMM，完成渲染、语音、存储、定位四项 PAL 适配，并与 G6 联调。当前版本 1.4.0（第 4 次作业完整版 1.0.0 之后的更新）：数据导入、地图导航（A* 规划 + FMM 匹配 + 偏航重算）、本地中文语音、收藏/历史/偏好、离线数据包均已集成到同一程序。使用方法见 [用户手册](docs/user-manual.md)，接口见 [API 文档](docs/api.md)；各次作业的验收状态见下文与 [project.md](project.md)。
 
 ## 下载
 
 | 客户端 | 下载 | 系统 |
 | --- | --- | --- |
-| Linux | [p1-navigation_1.3.0_ubuntu24.04_amd64.deb](https://github.com/wshyjdez-prog/p1-navigation/releases/download/v1.3.0/p1-navigation_1.3.0_ubuntu24.04_amd64.deb) | Ubuntu 24.04，64 位 x86 |
-| 安卓（预览版） | [p1-navigation_1.3.0_android_arm64-preview.apk](https://github.com/wshyjdez-prog/p1-navigation/releases/download/v1.3.0/p1-navigation_1.3.0_android_arm64-preview.apk) | 安卓 8 或更高，64 位 ARM |
+| Linux | [p1-navigation_1.4.0_ubuntu24.04_amd64.deb](https://github.com/wshyjdez-prog/p1-navigation/releases/download/v1.4.0/p1-navigation_1.4.0_ubuntu24.04_amd64.deb) | Ubuntu 24.04，64 位 x86 |
+| 安卓（预览版） | [p1-navigation_1.4.0_android_arm64-preview.apk](https://github.com/wshyjdez-prog/p1-navigation/releases/download/v1.4.0/p1-navigation_1.4.0_android_arm64-preview.apk) | 安卓 8 或更高，64 位 ARM |
 
 **Linux**：在下载目录运行下面的命令，之后从应用菜单打开“P1 导航”。安装包不含地图，请在“设置 → 数据与工具 → 数据导入”中导入 `.osm.pbf` 文件，或在“离线地图”中连接地图服务端下载。
 
 ```bash
-sudo apt install ./p1-navigation_1.3.0_ubuntu24.04_amd64.deb
+sudo apt install ./p1-navigation_1.4.0_ubuntu24.04_amd64.deb
 ```
 
 中文语音识别已包含。语音播报需要再下载约 90 MB；其中音色的许可证为“未知”，所以不随安装包提供：
