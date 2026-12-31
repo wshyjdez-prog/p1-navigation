@@ -66,7 +66,7 @@ int main(int argc, char* argv[]) {
 #endif
     QApplication::setStyle("Fusion");
     QCoreApplication::setApplicationName("p1-navigation");
-    QCoreApplication::setApplicationVersion(QStringLiteral("1.4.0"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("1.5.0"));
     QCoreApplication::setOrganizationName("P1Linux");
     // Qt 自带控件的文字，例如输入框右键菜单。系统没有安装 qt6-translations-l10n 时仍为英文。
     QTranslator chinese;

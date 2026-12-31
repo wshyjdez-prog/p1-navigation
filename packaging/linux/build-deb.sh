@@ -32,6 +32,8 @@ P
 strip --strip-unneeded "$app/libexec/fmm" "$app/libexec/ubodt_gen" "$app/lib/libFMMLIB.so"
 
 # 语音识别模型（X-ASR 为 Apache-2.0；SenseVoice-Small 为 FunASR 模型许可 1.1，须注明出处，见 third-party.txt）。播报音色许可不明，不打包，由用户运行安装脚本下载。
+# 先清空：上面的安装会把本机已装版本的语音目录拷进来，其中可能有旧模型和用户自己下载的音色。
+rm -rf "$app/share/p1-navigation/voice"
 mkdir -p "$app/share/p1-navigation/voice"
 cp -r "$repo/third_party/voice/resources/x-asr-zh-en-480ms" "$repo/third_party/voice/resources/sense-voice-small" "$app/share/p1-navigation/voice/"
 install -m 0755 "$repo/packaging/linux/p1-navigation-install-voice" "$app/bin/"
