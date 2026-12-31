@@ -18,6 +18,9 @@ class VoiceRules private constructor(private val file: File) {
 
     private val rules = file.rules.map { Compiled(it, it.pattern?.let(::Regex)) }
     private val removed = Regex(file.normalize.remove)
+    private val fillers = listOf(Regex(file.normalize.removeStart), Regex(file.normalize.removeEnd))
+    private val aroundPlace = listOf(Regex(file.place.removeStart), Regex(file.place.removeEnd))
+    private val notPlace = Regex(file.place.refuse)
     private val simplified = file.normalize.traditionalToSimplified.chunked(2).associate { it[0] to it[1] }
     private val onClient = file.intents.filter { it.runsOnClient }.map { it.id }.toSet()
 
@@ -31,43 +34,50 @@ class VoiceRules private constructor(private val file: File) {
     /** 从识别的各个候选中选出第一个听得懂的。否定的话（“不要停止导航”）不看其他候选。 */
     fun choose(candidates: List<String>): VoiceCommand {
         val first = candidates.firstOrNull() ?: return VoiceCommand(null, "", "")
-        val chosen = if (negated.containsMatchIn(normalize(first))) null else candidates.asSequence().map(::parse).firstOrNull { it.intent != null }
+        val chosen = if (negated.containsMatchIn(withoutFillers(first))) null else candidates.asSequence().map(::parse).firstOrNull { it.intent != null }
         return (chosen ?: VoiceCommand(null, "", first)).copy(candidates = candidates)
     }
 
     fun parse(text: String): VoiceCommand {
-        val s = normalize(text)
+        val s = withoutFillers(text)
         if (s.isEmpty() || negated.containsMatchIn(s)) return VoiceCommand(null, "", text)
         for (r in rules) {
             val rule = r.rule
-            if (rule.anyOf.any { it in s } || s in rule.equals) return VoiceCommand(rule.intent, "", text)
-            val match = r.pattern?.find(s) ?: continue
-            if (!rule.hasArgument) return VoiceCommand(rule.intent, "", text)
-            if (rule.hasDestination) return VoiceCommand(rule.intent, match.groupValues[1], text, match.groupValues[2])
-            val argument = match.groupValues.drop(1).firstOrNull { it.isNotEmpty() }.orEmpty()
-            val here = argument.length <= file.here.maxLength && file.here.anyOf.any { it in argument }
-            return if (rule.intentWhenHere != null && here) VoiceCommand(rule.intentWhenHere, "", text) else VoiceCommand(rule.intent, argument, text)
+            val match = r.pattern?.find(s)
+            if (match == null && rule.anyOf.none { it in s }) continue
+            val groups = match?.groupValues.orEmpty().drop(1)
+            val spoken = rule.argument ?: groups.firstOrNull { it.isNotEmpty() }.orEmpty()
+            val argument = if (rule.isPlace) placeName(spoken) else spoken
+            val destination = if (rule.hasDestination) placeName(groups[1]) else ""
+            val here = rule.intentWhenHere != null && argument.length <= file.here.maxLength && file.here.anyOf.any { it in argument }
+            if (here) return VoiceCommand(rule.intentWhenHere, "", text, destination)
+            if (rule.checkPlace && (notPlace.containsMatchIn(argument) || notPlace.containsMatchIn(destination))) continue
+            return VoiceCommand(rule.intent, argument, text, destination)
         }
         return VoiceCommand(null, "", text)
     }
 
     /** 对“要……吗？”的回答；整句就是“确认”“取消”这类词时才算，否则为 null。 */
-    fun answer(text: String): Boolean? = when (normalize(text)) {
-        in file.yes -> true
-        in file.no -> false
-        else -> null
+    fun answer(text: String): Boolean? {
+        for (said in listOf(withoutFillers(text), normalize(text))) {
+            if (said in file.yes) return true
+            if (said in file.no) return false
+        }
+        return null
     }
 
-    private fun normalize(text: String): String {
-        val s = removed.replace(text.map { simplified[it] ?: it }.joinToString(""), "")
-        return s.removePrefix(file.normalize.removeOnePrefix.firstOrNull { s.startsWith(it) }.orEmpty())
-    }
+    private fun normalize(text: String) = removed.replace(text.map { simplified[it] ?: it }.joinToString(""), "")
+    private fun withoutFillers(text: String) = fillers.fold(normalize(text)) { s, r -> r.replace(s, "") }
+    private fun placeName(text: String) = aroundPlace.fold(text) { s, r -> r.replace(s, "") }
 
     @Serializable
-    private data class File(val version: Int, val normalize: Normalize, val here: Here, val negated: String, val phrases: List<String>, val intents: List<Intent>, val rules: List<Rule>, val yes: List<String>, val no: List<String>)
+    private data class File(val version: Int, val normalize: Normalize, val place: Place, val here: Here, val negated: String, val phrases: List<String>, val intents: List<Intent>, val rules: List<Rule>, val yes: List<String>, val no: List<String>)
 
     @Serializable
-    private data class Normalize(val traditionalToSimplified: String, val remove: String, val removeOnePrefix: List<String>)
+    private data class Normalize(val traditionalToSimplified: String, val remove: String, val removeStart: String, val removeEnd: String)
+
+    @Serializable
+    private data class Place(val removeStart: String, val removeEnd: String, val refuse: String)
 
     @Serializable
     private data class Here(val anyOf: List<String>, val maxLength: Int)
@@ -79,9 +89,10 @@ class VoiceRules private constructor(private val file: File) {
     private data class Rule(
         val intent: String,
         val anyOf: List<String> = emptyList(),
-        val equals: List<String> = emptyList(),
         val pattern: String? = null,
-        val hasArgument: Boolean = false,
+        val argument: String? = null,
+        val isPlace: Boolean = false,
+        val checkPlace: Boolean = false,
         val hasDestination: Boolean = false,
         val intentWhenHere: String? = null,
     )
@@ -89,7 +100,7 @@ class VoiceRules private constructor(private val file: File) {
     companion object {
         fun parse(json: String): VoiceRules {
             val file = p1.nav.core.json.decodeFromString(File.serializer(), json)
-            require(file.version == 2) { "不支持的语音规则版本 ${file.version}" }
+            require(file.version == 3) { "不支持的语音规则版本 ${file.version}" }
             return VoiceRules(file)
         }
     }

@@ -24,7 +24,8 @@
  *  （text 以 "tts=" / "asr=" 开头）→ speak/listen ...；某子系统失败不影响另一个（降级）。
  *  → destroy：取消全部在途请求，先送达对应 *_CANCELLED 事件，再停止并回收线程、
  *  关闭音频与 TTS/ASR 服务；destroy 返回后保证不再有任何回调，user_data 可释放。
- *  初始化完成前提交的 speak/listen 会排队，初始化失败时以 ERROR 事件结束。
+ *  初始化完成前提交的 speak 会排队；listen 立即开始录音（LISTEN_STARTED 可能早于 asr 的
+ *  SERVICE_READY），模型就绪后再识别录到的声音。初始化失败时以 ERROR 事件结束。
  */
 #ifndef P1_CONTRACTS_VOICE_FFI_H
 #define P1_CONTRACTS_VOICE_FFI_H

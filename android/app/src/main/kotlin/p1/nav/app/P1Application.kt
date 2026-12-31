@@ -20,7 +20,7 @@ class P1Application : Application() {
     val speaker by lazy { SystemSpeaker(this) }
     val navigator by lazy {
         val rules = VoiceRules.parse(assets.open("command-rules.json").use { it.readBytes().decodeToString() })
-        Navigator(scope, store, rules, GpsFeed(this), speaker, VoskInput(this))
+        Navigator(scope, store, rules, GpsFeed(this), speaker, SherpaInput(this))
     }
 
     override fun onCreate() {

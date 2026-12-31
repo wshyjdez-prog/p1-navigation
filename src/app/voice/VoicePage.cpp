@@ -36,8 +36,8 @@ public:
         auto* service = new Card(theme);
         service->body()->addWidget(label("语音服务", "sectionTitle"));
         auto* form = new QFormLayout;
-        // 后端按 DEC-20261123-1-voice-backend-01 选定：Piper 播报 + Vosk 识别。
-        auto* engines = label("Piper（zh_CN-huayan）播报 · Vosk（普通话小模型）识别 · 全部离线", "body");
+        // 播报为 Piper（DEC-20261123-1-voice-backend-01），识别为 sherpa-onnx（DEC-20261231-1-voice-asr-01）。
+        auto* engines = label("Piper（zh_CN-huayan）播报 · X-ASR 与 SenseVoice-Small（sherpa-onnx）识别 · 全部离线", "body");
         engines->setObjectName("voiceEngines");
         form->addRow("语音引擎", engines);
         ttsState_ = label("未启动", "secondary");
@@ -183,7 +183,7 @@ protected:
     }
 
 private:
-    VoiceOptions selectedOptions() const { return voice_->options(); }  // 空后端名 = 库默认（Piper + Vosk）
+    VoiceOptions selectedOptions() const { return voice_->options(); }  // 空后端名 = 库默认（Piper + sherpa-onnx）
     void ensureStarted() {
         if (!voice_->running()) voice_->start(selectedOptions());
     }

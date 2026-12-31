@@ -1,0 +1,33 @@
+# 语音识别试验（DEC-20261231-1-voice-asr-01），独立构建，不进入正式程序：
+#   cmake -S trials/DEC-20261231-1-voice-asr -B <构建目录> -G Ninja -DCMAKE_BUILD_TYPE=Release
+# 依赖放在 third_party/voice/trial/DEC-20261231-1/（不进 Git）。
+cmake_minimum_required(VERSION 3.24)
+project(p1_voice_asr_trial VERSION 1.4.0 LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+get_filename_component(ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+set(TP "${ROOT}/third_party/voice")
+set(TRIAL "${TP}/trial/DEC-20261231-1")
+set(VOICE "${ROOT}/src/pal/linux/voice")
+set(VOSK "${TP}/vosk/vosk-linux-x86_64-0.3.45")
+find_package(PkgConfig REQUIRED)
+find_package(Threads REQUIRED)
+pkg_check_modules(PULSE REQUIRED IMPORTED_TARGET libpulse-simple libpulse)
+add_compile_options(-Wall -Wextra)
+include_directories("${ROOT}/src" "${ROOT}/include" "${VOSK}" "${TRIAL}/runtime/include")
+add_library(engines STATIC TrialFactory.cpp SherpaAsr.cpp "${VOICE}/backends/SherpaAsr.cpp" VoskAsr.cpp "${VOICE}/backends/PiperTts.cpp" "${VOICE}/AudioIo.cpp")
+target_compile_definitions(engines PRIVATE P1_TRIAL_MODELS="${TRIAL}/models" P1_VOSK_RESOURCES="${TP}/resources")
+target_link_libraries(engines PUBLIC PkgConfig::PULSE Threads::Threads "${VOSK}/libvosk.so"
+    "${TRIAL}/runtime/lib/libsherpa-onnx-c-api.so" "${TRIAL}/runtime/lib/libonnxruntime.so")
+# 可替换正式 libp1_voice.so.1 的版本，供现有的 p1-voice-commands-bench 使用（LD_LIBRARY_PATH 或 LD_PRELOAD）。
+add_library(p1_voice SHARED "${VOICE}/LinuxVoiceAdapter.cpp")
+set_target_properties(p1_voice PROPERTIES SOVERSION 1)
+target_compile_definitions(p1_voice PRIVATE P1_VOICE_DEV_RESOURCE_DIR="${TP}/resources")
+target_link_libraries(p1_voice PRIVATE engines)
+add_executable(asr-trial bench.cpp)
+target_link_libraries(asr-trial PRIVATE engines)
+target_compile_definitions(asr-trial PRIVATE P1_VOSK_RESOURCES="${TP}/resources")
+add_executable(asr-prepare prepare.cpp)
+target_link_libraries(asr-prepare PRIVATE engines)

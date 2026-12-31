@@ -1,0 +1,433 @@
+条件	编号	类别	原话	识别出的文字	结果	理解毫秒	指令	地点
+normal	0000	place	你帮我导航到湖北省移民局	你帮我导航到湖北省移民局	对	88.41	navigateTo	湖北省移民局
+normal	0005	place	导航李文亮医生之墓	导航里文亮一生之目 / 导航里文亮一生之木 / 导航里文亮一生之墓	对	11.89	navigateTo	李文亮医生之墓
+normal	0010	place	去蔡家田小学怎么走	去蔡家田小学怎么走	对	0.18	setDestination	蔡家田小学
+normal	0015	place	我想知道去保卫部有多远	我想知道去保温部有多远 / 我想知道区保卫部有多远	问对	0.65	setDestination	保卫部
+normal	0020	place	你知道楚山牛炒饭铺在什么地方吗	你知道楚山牛炒饭铺在什么地方吗	对	0.42	findNearby	楚山牛炒饭铺
+normal	0025	place	麻烦你送我去硚口区崇仁路小学	麻烦你送我去硚口区崇仁路小学 / 麻烦你送我去桥口区崇仁路小学	对	0.13	navigateTo	硚口区崇仁路小学
+normal	0030	place	请问可以带我去漢口里吗	请问可以带我去汉口里吗 / 请问可以带我去憨口里吗	对	0.12	navigateTo	漢口里
+normal	0035	place	查一下去蔡甸区太山小学的路线	查一下去蔡店去泰山小学的路线 / 查一下屈菜店去泰山小学的路线	对	3.57	setDestination	蔡甸区太山小学
+normal	0040	place	搜索珈叶造型	搜索加叶造型 / 搜索家夜造型	对	0.86	findNearby	珈叶造型
+normal	0045	place	我们去泡泡玛特	我们去泡泡玛特	对	0.15	navigateTo	泡泡玛特
+normal	0050	place	给我导航去庙山二小	给我导航去庙山二小 / 给我导航去妙山二小	对	0.13	navigateTo	庙山二小
+normal	0055	place	请问到创新研究院要多久	请问到创新研究约要多久 / 请问道创新研究院要多久	问对	1.27	setDestination	创新研究院
+normal	0060	place	帮我找一下堤角旧货市场	帮我找一下堤脚就获市成 / 帮我找一下滴脚旧货市场	问对	8.16	findNearby	堤角旧货市场
+normal	0065	place	现在导航去邮政储蓄吧	现在导航去邮政储蓄吧	对	0.22	navigateTo	邮政储蓄
+normal	0070	place	我要到弘毅大酒店去	我要到弘益大酒店去 / 我要到弘毅大酒店去	对	1.56	navigateTo	弘毅大酒店
+normal	0075	place	去百世邻里的路线	去百氏邻里的路线 / 去百世邻里的路线 / 去百士林里的路线	对	0.40	setDestination	百世邻里
+normal	0080	place	孙中山与宋庆龄在哪里呀	孙中山与宋清龄在哪里 / 孙中山与宋庆龄在哪里 / 孙仲善与宋清龄在哪里	对	0.33	findNearby	孙中山与宋庆龄
+normal	0085	nearby	哪里可以停车	哪里可以停车	对	3.40	findNearby	最近的停车场
+normal	0090	nearby	我想去加油	我想去加油	对	8.33	navigateToNearby	中国石化加油站
+normal	0095	nearby	离我最近的医院在哪里	离我最近的医院在哪里	对	7.36	findNearby	武汉市中医医院汉口院区
+normal	0100	command	把语音播报打开	把语音播报打开	对	0.04	voiceGuidanceOn	
+normal	0105	command	大概还要开多久	大概还要开多久	对	0.07	askRemaining	
+normal	0110	command	接着导航吧	借者导航吧 / 记者导航	对	0.15	resumeNavigation	
+normal	0115	command	帮我换条路吧	帮我换条路吧	对	0.02	reroute	
+normal	0120	other	最近天气怎么样	最近天气怎么样 / 最惊天气怎么样	对	0.07		
+normal	0125	other	明天要不要带伞	明天要不要带伞	对	0.03		
+normal	0130	other	我到家了	我到家了	对	0.02		
+normal	0135	other	我们去吃过那家店	我们去吃过哪家店 / 我们去吃过那家店	对	0.07		
+normal	0140	other	我要吃药	我要吃药	对	0.02		
+high	0001	place	能不能带我去万婴墓	能不能带我去万鹦母 / 能不能带我去万英亩	对	0.66	navigateTo	万婴墓
+high	0006	place	那就去梅园教工食堂吧	那就去梅园教公食堂吧 / 那就去梅园教工食堂吧	对	0.35	navigateTo	梅园教工食堂
+high	0011	place	重庆番茄鱼怎么走	重庆番茄鱼怎么走	对	0.10	setDestination	重庆番茄鱼
+high	0016	place	把终点改成东湖国家湿地公园	把重点改成东湖国家湿地公园 / 把重点改成洞湖国家湿地公园	对	0.08	setDestination	东湖国家湿地公园
+high	0021	place	你帮我导航到新湾路公交场站	你帮我导航到新万路宫交场站 / 你帮我导航到新外路工交场站 / 你帮我导航到新万路工交场站	对	1.85	navigateTo	新湾路公交场站
+high	0026	place	导航戴家巷公交场站	导航带家乡宫教场站 / 导航带家乡工教场站	对	1.13	navigateTo	戴家巷公交场站
+high	0031	place	去化隆牛肉拉面怎么走	去化龙牛肉拉面怎么走	对	0.72	setDestination	化隆牛肉拉面
+high	0036	place	我想知道去洪山区南望山小学有多远	我想知道去洪善区南望山小学有多远 / 我想知道屈鸿善去南望山小学有多远	对	3.59	setDestination	洪山区南望山小学
+high	0041	place	你知道小天使雕塑在什么地方吗	你知道小天使吊塑在什么地方吗 / 你知道小天使雕塑在什么地方吗	对	0.47	findNearby	小天使雕塑
+high	0046	place	麻烦你送我去东乡手抓羊肉	麻烦你送我去动乡手抓羊肉 / 麻烦你送我去东乡手抓羊肉 / 麻烦你送我去洞乡手抓羊肉	对	0.32	navigateTo	东乡手抓羊肉
+high	0051	place	请问可以带我去青菱街道办事处吗	请问可以带我去青林街道办事处吗 / 请问可以带我去青林街道办事出马 / 请问可以带我去青林街道办事出吗	对	1.76	navigateTo	青菱街道办事处
+high	0056	place	查一下去楼千里的路线	查一下去楼千里的路线	对	0.16	setDestination	楼千里
+high	0061	place	搜索蔡甸区体育局	搜索蔡甸区体育局 / 搜索菜店区体育局	对	0.14	findNearby	蔡甸区体育局
+high	0066	place	我们去醉江澜融味餐厅	我们去醉江兰荣味餐厅 / 我们去醉江澜融味餐厅 / 我们去醉江兰蓉味餐厅	对	3.32	navigateTo	醉江澜融味餐厅
+high	0071	place	给我导航去汇和城	给我导航去辉合城 / 给我导航区灰河城 / 给我导航区灰合成	对	0.96	navigateTo	汇和城
+high	0076	place	请问到湖北省科学图书馆要多久	请问到湖北省科学图书馆要多久	对	0.18	setDestination	湖北省科学图书馆
+high	0081	place	帮我找一下省供销社小学	帮我找一下省工校社小学 / 帮我找一下省供销社小学 / 帮我找一下省工校舍小学	对	3.38	findNearby	省供销社小学
+high	0086	nearby	我想上厕所	我想上厕所	对	3.30	findNearby	最近的厕所
+high	0091	nearby	附近哪儿有停车场呀	附近板马有停车场 / 父亲把马尔有停车场牙 / 傅菁把马尔有停车场牙	对	3.70	findNearby	最近的停车场
+high	0096	command	不用导航了	不用导航了	对	0.08	stopNavigation	
+high	0101	command	把地图放大一点	把地图放大一点	对	0.05	zoomIn	
+high	0106	command	我们什么时候能到	我们什么时候能到	对	0.03	askRemaining	
+high	0111	command	那我们出发吧	那我们出发吧	对	0.03	startNavigation	
+high	0116	command	看一下整条路线	看一下整条路线 / 看以下整条路线	对	0.04	routeOverview	
+high	0121	other	播放大明宫词	播放大明公词 / 播放大明宫词	对	0.06		
+high	0126	other	你在干什么呢	你在干什么呢	对	0.03		
+high	0131	other	雨还在继续下	雨还在继续下 / 雨还在积蓄下	对	0.05		
+high	0136	other	最近有什么新闻	最近有什么新闻	对	0.03		
+high	0141	other	别忘了带钥匙	别忘了带药时 / 别忘了带钥匙	对	0.00		
+low	0002	place	现在导航去花容酒店吧	现在导航区化融酒店吧	问对	1.70	navigateTo	花容酒店
+low	0007	place	我要到洪山区张家湾小学去	我要到洪山区丈家湾小学去 / 我要到洪山区张家湾小学去 / 我要到洪善区丈家湾小学去	对	3.44	navigateTo	洪山区张家湾小学
+low	0012	place	去钵钵鸡的路线	去波波既得路线 / 赤伯伯记得路线	无	0.16		
+low	0017	place	川味坊在哪里呀	串味房在哪里 / 串位房在哪里	对	0.73	findNearby	川味坊
+low	0022	place	能不能带我去台湾研究所	能不能带我去台湾研究所	对	0.16	navigateTo	台湾研究所
+low	0027	place	那就去梅园食堂吧	那就去梅园食堂吧	对	0.10	navigateTo	梅园食堂
+low	0032	place	舒艺造型怎么走	舒易造型怎么走 / 书艺造型怎么走	对	0.67	setDestination	舒艺造型
+low	0037	place	把终点改成体院社区警务室	把终点改成体院社区警务室	对	0.09	setDestination	体院社区警务室
+low	0042	place	你帮我导航到南苑超市	你帮我导航到南苑超市	对	0.11	navigateTo	南苑超市
+low	0047	place	导航铁板焦饭	导航铁板浇饭 / 导航铁板焦饭	对	0.25	navigateTo	铁板焦饭
+low	0052	place	去武昌廉政文化公园怎么走	去武昌连真文化公园怎么走	对	2.67	setDestination	武昌廉政文化公园
+low	0057	place	我想知道去武网俱乐部有多远	我想知道去武往俱乐部有多远 / 我想知道去舞往俱乐部有多远	对	0.62	setDestination	武网俱乐部
+low	0062	place	你知道二七街道办事处在什么地方吗	你知道二七街道办事处在什么地方吗	对	0.13	findNearby	二七街道办事处
+low	0067	place	麻烦你送我去湯湖公園	麻烦你送我去汤湖贡园 / 麻烦你送我去汤湖公园	对	0.33	navigateTo	湯湖公園
+low	0072	place	请问可以带我去武钢实验学校吗	请问可以带我去武钢实验学校吗	对	0.10	navigateTo	武钢实验学校
+low	0077	place	查一下去河之洲火车公园的路线	查一下曲河治州火车公园的路线 / 查一下屈和至州火车公园的路线	无	0.08		
+low	0082	place	搜索孙中山纪念碑	诉锁孙仲山纪念碑 / 素索孙仲善纪念碑	无	0.06		
+low	0087	nearby	车快没油了	车快没油了	对	7.16	findNearby	中国石化加油站
+low	0092	nearby	帮我看看周围有没有酒店	帮我看看周围有没有酒店	对	1.23	findNearby	江城明珠豪生大酒店
+low	0097	command	别导航了	别导航了	对	0.06	stopNavigation	
+low	0102	command	再放大一些	再放大一些	对	0.03	zoomIn	
+low	0107	command	这里是哪儿呀	这里生耳巴牙 / 这里是恩尔巴雅 / 这里是厄尔巴牙	无	0.11		
+low	0112	command	帮我换成夜间模式	帮我换成夜间模式 / 帮我换成叶剑模式	对	0.04	darkTheme	
+low	0117	command	把这个地方收藏一下	把这个地方收藏一下	对	0.02	saveFavorite	
+low	0122	other	我去上班了	我去上班了	对	0.03		
+low	0127	other	帮我找一首慢歌	帮我找一首慢歌	对	0.05		
+low	0132	other	不要去黄鹤楼	不要去黄鹤楼	对	0.00		
+low	0137	other	声音真好听	声音正好听	对	0.02		
+low	0142	other	到底怎么回事	到底怎么回事	对	0.03		
+normal	0001	place	能不能带我去万婴墓	能不能带我去万鹦母 / 能不能带我去万英亩	对	0.71	navigateTo	万婴墓
+normal	0006	place	那就去梅园教工食堂吧	那就去梅园教工食堂吧	对	0.17	navigateTo	梅园教工食堂
+normal	0011	place	重庆番茄鱼怎么走	重庆番茄鱼怎么走	对	0.09	setDestination	重庆番茄鱼
+normal	0016	place	把终点改成东湖国家湿地公园	把重点改成东湖国家湿地公园 / 把重点改成洞湖国家湿地公园	对	0.08	setDestination	东湖国家湿地公园
+normal	0021	place	你帮我导航到新湾路公交场站	你帮我导航到新万路公交场站 / 你帮我导航到新外路公交场站	对	4.33	navigateTo	新湾路公交场站
+normal	0026	place	导航戴家巷公交场站	导航带架象功教场站 / 导航代驾向公教场站	对	1.13	navigateTo	戴家巷公交场站
+normal	0031	place	去化隆牛肉拉面怎么走	去化龙牛肉拉面怎么走	对	0.64	setDestination	化隆牛肉拉面
+normal	0036	place	我想知道去洪山区南望山小学有多远	我想知道去洪山区南望山小学有多远 / 我想知道曲洪山区南望山小学有多远 / 我想知道曲洪善去南望山小学有多远	对	0.21	setDestination	洪山区南望山小学
+normal	0041	place	你知道小天使雕塑在什么地方吗	你知道小天使吊塑在什么地方吗 / 你知道小天使雕塑在什么地方吗 / 你知道小天使掉宿在什么地方吗	对	0.32	findNearby	小天使雕塑
+normal	0046	place	麻烦你送我去东乡手抓羊肉	麻烦你送我去动乡手抓羊肉 / 麻烦你送我去东乡手抓羊肉 / 麻烦你送我去洞乡手抓羊肉	对	0.31	navigateTo	东乡手抓羊肉
+normal	0051	place	请问可以带我去青菱街道办事处吗	请问可以带我去青林街道办事处吗 / 请问可以带我去青林街道办事出吗	对	1.11	navigateTo	青菱街道办事处
+normal	0056	place	查一下去楼千里的路线	查一下去楼千里的路线 / 查一下驱楼千里的路线	对	0.19	setDestination	楼千里
+normal	0061	place	搜索蔡甸区体育局	搜索蔡甸区体育局 / 搜索菜颠躯体育局	对	0.13	findNearby	蔡甸区体育局
+normal	0066	place	我们去醉江澜融味餐厅	我们去醉江兰荣味餐厅 / 我们去醉江澜融味餐厅 / 我们去醉江兰荣卫餐厅	对	3.50	navigateTo	醉江澜融味餐厅
+normal	0071	place	给我导航去汇和城	给我导航去辉河城	对	0.48	navigateTo	汇和城
+normal	0076	place	请问到湖北省科学图书馆要多久	请问到湖北省科学图书馆要多久	对	0.14	setDestination	湖北省科学图书馆
+normal	0081	place	帮我找一下省供销社小学	帮我找一下省工校社小学 / 帮我找一下省工校舍小学	对	7.26	findNearby	省供销社小学
+normal	0086	nearby	我想上厕所	我想上厕所	对	3.07	findNearby	最近的厕所
+normal	0091	nearby	附近哪儿有停车场呀	附近半哪有停车场 / 附近半门有停车场	问对	3.69	findNearby	最近的停车场
+normal	0096	command	不用导航了	不用导航了	对	0.08	stopNavigation	
+normal	0101	command	把地图放大一点	把地图放大一点	对	0.04	zoomIn	
+normal	0106	command	我们什么时候能到	我们什么时候能到	对	0.03	askRemaining	
+normal	0111	command	那我们出发吧	那我们出发吧	对	0.03	startNavigation	
+normal	0116	command	看一下整条路线	看一下整条路线 / 看以下整条路线	对	0.05	routeOverview	
+normal	0121	other	播放大明宫词	播放大明供词	对	0.03		
+normal	0126	other	你在干什么呢	你在干什么呢	对	0.03		
+normal	0131	other	雨还在继续下	雨还在继续下 / 雨还在积蓄下	对	0.05		
+normal	0136	other	最近有什么新闻	最近有什么新闻	对	0.03		
+normal	0141	other	别忘了带钥匙	别忘了带药时 / 别忘了带钥匙	对	0.00		
+high	0002	place	现在导航去花容酒店吧	现在导航去华荣酒店吧 / 现在导航区化荣酒店吧 / 现在导航区华融酒店吧	对	5.26	navigateTo	花容酒店
+high	0007	place	我要到洪山区张家湾小学去	我要到洪山区丈家湾小学去 / 我要到洪山区张家湾小学去	对	3.56	navigateTo	洪山区张家湾小学
+high	0012	place	去钵钵鸡的路线	去不钵鸡的路线 / 去波波记得路线	无	0.48	setDestination	
+high	0017	place	川味坊在哪里呀	串位房在哪里	对	0.43	findNearby	川味坊
+high	0022	place	能不能带我去台湾研究所	能不能带我去台湾研究所	对	0.13	navigateTo	台湾研究所
+high	0027	place	那就去梅园食堂吧	那就去梅园食堂吧	对	0.10	navigateTo	梅园食堂
+high	0032	place	舒艺造型怎么走	书艺造型怎么造 / 树艺造型怎么造	无	0.06		
+high	0037	place	把终点改成体院社区警务室	把终点改成体院社去警务室 / 把终点改成体院社区警务室	对	0.13	setDestination	体院社区警务室
+high	0042	place	你帮我导航到南苑超市	你帮我导航到南苑超市 / 你帮我导航道南渊超市	对	0.12	navigateTo	南苑超市
+high	0047	place	导航铁板焦饭	导航铁板叫饭 / 导航铁板教范	对	0.85	navigateTo	铁板焦饭
+high	0052	place	去武昌廉政文化公园怎么走	去武昌廉征文化公园怎么走 / 去武昌廉政文化公园怎么走 / 去武昌廉贞文化公园怎么走	对	2.65	setDestination	武昌廉政文化公园
+high	0057	place	我想知道去武网俱乐部有多远	我想知道去武往俱乐部有多远 / 我想知道去武网俱乐部有多远 / 我想知道去舞往俱乐部有多远	对	0.30	setDestination	武网俱乐部
+high	0062	place	你知道二七街道办事处在什么地方吗	你知道二七街道办事处在什么地方吗	对	0.12	findNearby	二七街道办事处
+high	0067	place	麻烦你送我去湯湖公園	麻烦你送我去汤湖公园 / 麻烦你送我去趟湖公园	对	0.14	navigateTo	湯湖公園
+high	0072	place	请问可以带我去武钢实验学校吗	请问可以带我去武冈实验学校吗 / 请问可以带我去武钢实验学校吗 / 请问可以带我去武冈石烟学校吗	对	3.36	navigateTo	武钢实验学校
+high	0077	place	查一下去河之洲火车公园的路线	查一下曲河至周火车公园的路线 / 插一下屈和智州火车公园的路线 / 插一下区和至州火车公园的路线	无	0.17		
+high	0082	place	搜索孙中山纪念碑	诉所孙仲善金拈背 / 素所尊重善纪念碑	无	0.06		
+high	0087	nearby	车快没油了	车快没油了	对	6.62	findNearby	中国石化加油站
+high	0092	nearby	帮我看看周围有没有酒店	帮我看看周围有没有酒店	对	1.11	findNearby	江城明珠豪生大酒店
+high	0097	command	别导航了	别导航了	对	0.05	stopNavigation	
+high	0102	command	再放大一些	再放大一些	对	0.03	zoomIn	
+high	0107	command	这里是哪儿呀	这里深尔巴牙 / 这里是内尔巴雅	无	0.09		
+high	0112	command	帮我换成夜间模式	帮我换成夜间模式 / 帮我换成叶剑模式	对	0.04	darkTheme	
+high	0117	command	把这个地方收藏一下	把这个地方收藏一下	对	0.02	saveFavorite	
+high	0122	other	我去上班了	我去上班了	对	0.03		
+high	0127	other	帮我找一首慢歌	帮我找一首慢歌	对	0.04		
+high	0132	other	不要去黄鹤楼	不要去黄鹤楼	对	0.00		
+high	0137	other	声音真好听	声音正好听 / 声音真好听	对	0.04		
+high	0142	other	到底怎么回事	到底怎么回事	对	0.03		
+low	0003	place	我们去体育学院	我们去体育学院	对	0.10	navigateTo	体育学院
+low	0008	place	给我导航去襄阳牛杂面	给我导航去向羊牛杂面 / 给沃导航去向洋牛杂面 / 给卧倒行去向洋牛杂面	对	0.74	navigateTo	襄阳牛杂面
+low	0013	place	请问到历史学院要多久	请问到历史学院要多久	对	0.17	setDestination	历史学院
+low	0018	place	帮我找一下武昌区中山路小学	帮我找一下武昌去中山路小学 / 帮我找一下武昌区中山路小学	对	3.25	findNearby	武昌区中山路小学
+low	0023	place	现在导航去汉阳区车站小学吧	现在导航去汉阳汽车詹小学吧 / 现在导航去汉阳驱车占小学吧	问对	7.66	navigateTo	汉阳区车站小学
+low	0028	place	我要到仙隐小鹿料理食堂去	我要到显隐小路料理食堂去 / 我要到显影小路料理食堂去	对	1.14	navigateTo	仙隐小鹿料理食堂
+low	0033	place	去滨江实验第一小学的路线	去滨将实验第一小学的路线 / 去滨江实验第一小学的路线 / 去兵将实验第一小学的路线	对	3.40	setDestination	滨江实验第一小学
+low	0038	place	卓刀泉寺在哪里呀	卓道全思在哪里 / 卓道全丝在哪里	对	0.91	findNearby	卓刀泉寺
+low	0043	place	能不能带我去一粟堂	能不能带我去一宿堂	对	0.34	navigateTo	一粟堂
+low	0048	place	那就去阵亡将士纪念碑吧	那就去真王将士纪念碑吧 / 那就去真王降世纪念碑吧	对	1.18	navigateTo	阵亡将士纪念碑
+low	0053	place	宜家室内停车场怎么走	宜家室内停车场怎末走 / 宜家是内停车场怎么走	问对	3.81	setDestination	宜家室内停车场
+low	0058	place	把终点改成鑫皇朝酒店	把重点改成新皇朝酒店	对	1.92	setDestination	鑫皇朝酒店
+low	0063	place	你帮我导航到西田径场	你帮我导航到西田金城 / 你帮我导航到西田经常	问对	1.52	navigateTo	西田径场
+low	0068	place	导航武汉杂技厅	导航武汉杂技厅	对	0.25	navigateTo	武汉杂技厅
+low	0073	place	去小湖口休养所怎么走	去小湖口休养所怎么走	对	0.27	setDestination	小湖口休养所
+low	0078	place	我想知道去国际交流学院有多远	我想知道去国际交流学院有多远	对	0.24	setDestination	国际交流学院
+low	0083	place	你知道武汉铁路公安处在什么地方吗	你知道武汉铁路公安处在什么地方吗	对	0.13	findNearby	武汉铁路公安处
+low	0088	nearby	附近有什么好吃的	附近有什么好吃的	对	3.77	findNearby	餐厅胡锦酒楼
+low	0093	nearby	我要取钱	我要取钱	对	20.07	findNearby	招商银行自助银行
+low	0098	command	别说话了	别说话了	对	0.02	voiceGuidanceOff	
+low	0103	command	能不能缩小一点	能不能缩小一点	对	0.08	zoomOut	
+low	0108	command	我现在在什么位置	我现在在什么位置	对	0.66	whereAmI	
+low	0113	command	关闭夜间模式	关闭夜间模式 / 关闭业件模式	对	0.05	lightTheme	
+low	0118	command	回到我现在的位置	回到我现在的位置	对	0.04	setStartToMyLocation	
+low	0123	other	给我讲个笑话吧	给我讲个笑话吧	对	0.06		
+low	0128	other	把空调打开	把空调打开	对	0.03		
+low	0133	other	今天几点下班	今天几点下班 / 今天祭典下半	对	0.05		
+low	0138	other	他去北京了	他去北京了	对	0.02		
+low	0143	other	你说得对	你说的对 / 你说得对	对	0.03		
+normal	0002	place	现在导航去花容酒店吧	现在导航区化融酒店吧	问对	1.91	navigateTo	花容酒店
+normal	0007	place	我要到洪山区张家湾小学去	我要到洪山区丈家湾小学去 / 我要到洪山区张家湾小学去	对	3.11	navigateTo	洪山区张家湾小学
+normal	0012	place	去钵钵鸡的路线	去波波鸡的路线 / 曲波波记得路线	对	0.71	setDestination	钵钵鸡
+normal	0017	place	川味坊在哪里呀	串味房在哪里 / 川位防在哪里	对	0.95	findNearby	川味坊
+normal	0022	place	能不能带我去台湾研究所	能不能带我去台湾研究所	对	0.25	navigateTo	台湾研究所
+normal	0027	place	那就去梅园食堂吧	那就去梅园食堂吧	对	0.26	navigateTo	梅园食堂
+normal	0032	place	舒艺造型怎么走	树易造型怎么造 / 树艺造型怎么造	无	0.09		
+normal	0037	place	把终点改成体院社区警务室	把重点改成体院设区警务室 / 把终点改成体院社区警务室	对	0.27	setDestination	体院社区警务室
+normal	0042	place	你帮我导航到南苑超市	你帮我导航到南苑超市	对	0.11	navigateTo	南苑超市
+normal	0047	place	导航铁板焦饭	导航铁板交饭 / 导航铁板焦饭 / 导航铁板浇饭	对	0.32	navigateTo	铁板焦饭
+normal	0052	place	去武昌廉政文化公园怎么走	去武昌廉政文化公园怎么走	对	0.09	setDestination	武昌廉政文化公园
+normal	0057	place	我想知道去武网俱乐部有多远	我想知道去舞往俱乐部有多远 / 我想知道去舞网俱乐部有多远	对	0.62	setDestination	武网俱乐部
+normal	0062	place	你知道二七街道办事处在什么地方吗	你知道二七街道办事处在什么地方吗 / 你知道二旗街道办事处在什么地方吗	对	0.18	findNearby	二七街道办事处
+normal	0067	place	麻烦你送我去湯湖公園	麻烦你送我去汤湖公园	对	0.09	navigateTo	湯湖公園
+normal	0072	place	请问可以带我去武钢实验学校吗	请问可以带我去武钢实验学校吗 / 请问可以带我去五缸石烟学校吗	对	0.12	navigateTo	武钢实验学校
+normal	0077	place	查一下去河之洲火车公园的路线	查一下区和志州火车公园的路线 / 查以下区和智州火车公园的路线	无	0.08		
+normal	0082	place	搜索孙中山纪念碑	诉锁孙仲善纪念碑 / 素素孙仲善金年呗 / 素素孙仲善纪念碑	无	0.09		
+normal	0087	nearby	车快没油了	车快没油了	对	6.67	findNearby	中国石化加油站
+normal	0092	nearby	帮我看看周围有没有酒店	帮我看看周围有没有酒店	对	1.04	findNearby	江城明珠豪生大酒店
+normal	0097	command	别导航了	别早行了 / 别走行了	无	0.01		
+normal	0102	command	再放大一些	再方呆一些 / 再放大一些	对	0.07	zoomIn	
+normal	0107	command	这里是哪儿呀	这里深耳巴牙 / 这里深尔巴雅	无	0.06		
+normal	0112	command	帮我换成夜间模式	帮我换成夜建模式 / 帮我换乘夜剑模式	对	0.07	darkTheme	
+normal	0117	command	把这个地方收藏一下	把这个地方收藏一下	对	0.02	saveFavorite	
+normal	0122	other	我去上班了	我去商伴了 / 我去商办了	对	0.05		
+normal	0127	other	帮我找一首慢歌	帮我找一首慢歌	对	0.03		
+normal	0132	other	不要去黄鹤楼	不要去黄鹤楼	对	0.00		
+normal	0137	other	声音真好听	声音正好听 / 声音真好听	对	0.04		
+normal	0142	other	到底怎么回事	到底怎么回事	对	0.03		
+high	0003	place	我们去体育学院	我们去体育学院	对	0.10	navigateTo	体育学院
+high	0008	place	给我导航去襄阳牛杂面	给我导航去向羊牛杂面 / 给我导航去向洋牛杂面	对	1.08	navigateTo	襄阳牛杂面
+high	0013	place	请问到历史学院要多久	请问到历史学院要多久	对	0.14	setDestination	历史学院
+high	0018	place	帮我找一下武昌区中山路小学	帮我找一下武昌区中山路小学	对	0.10	findNearby	武昌区中山路小学
+high	0023	place	现在导航去汉阳区车站小学吧	现在导航去汉阳去车詹小学吧 / 现在导航去汉阳区车站小学吧 / 现在导航去汉阳驱车占小学吧	对	3.00	navigateTo	汉阳区车站小学
+high	0028	place	我要到仙隐小鹿料理食堂去	我要到县尹小路料理食堂去 / 我要倒显尹小路料理食堂去	对	0.73	navigateTo	仙隐小鹿料理食堂
+high	0033	place	去滨江实验第一小学的路线	去滨江实堰第一小学的路线 / 去滨江实验第一小学的路线	对	3.19	setDestination	滨江实验第一小学
+high	0038	place	卓刀泉寺在哪里呀	卓道全思在哪里 / 卓道全司在哪里	对	1.07	findNearby	卓刀泉寺
+high	0043	place	能不能带我去一粟堂	能不能带我去一宿堂	对	0.41	navigateTo	一粟堂
+high	0048	place	那就去阵亡将士纪念碑吧	那就去祯王将世纪念背吧 / 那就去真王将世纪念碑吧	对	1.07	navigateTo	阵亡将士纪念碑
+high	0053	place	宜家室内停车场怎么走	宜家是内停车场怎末走 / 宜家室内停车场在末凿 / 宜家是内停车场在末凿	无	0.15		
+high	0058	place	把终点改成鑫皇朝酒店	把重点改成新皇朝酒店 / 把重点改成星皇朝酒店	对	3.67	setDestination	鑫皇朝酒店
+high	0063	place	你帮我导航到西田径场	你帮我导航到西田金场 / 你帮我导航到西田经常	对	2.06	navigateTo	西田径场
+high	0068	place	导航武汉杂技厅	导航武汉杂技厅	对	0.16	navigateTo	武汉杂技厅
+high	0073	place	去小湖口休养所怎么走	去小湖口修养所怎么走 / 去小湖口休养所这么走 / 去下壶口休养所这么走	对	1.32	setDestination	小湖口休养所
+high	0078	place	我想知道去国际交流学院有多远	我想知道去国际交流学院有多远	对	0.16	setDestination	国际交流学院
+high	0083	place	你知道武汉铁路公安处在什么地方吗	你知道武汉铁路公安处在什么地方吗	对	0.34	findNearby	武汉铁路公安处
+high	0088	nearby	附近有什么好吃的	附近有什么好吃的	对	3.46	findNearby	餐厅胡锦酒楼
+high	0093	nearby	我要取钱	我要取钱	对	19.63	findNearby	招商银行自助银行
+high	0098	command	别说话了	别说话了	对	0.02	voiceGuidanceOff	
+high	0103	command	能不能缩小一点	能不能缩小一点	对	0.09	zoomOut	
+high	0108	command	我现在在什么位置	我现在在什么位置	对	0.66	whereAmI	
+high	0113	command	关闭夜间模式	关闭业界模式 / 关闭眼见模式	对	0.12	lightTheme	
+high	0118	command	回到我现在的位置	回到我现在的位置	对	0.02	setStartToMyLocation	
+high	0123	other	给我讲个笑话吧	给我讲个笑话吧	对	0.04		
+high	0128	other	把空调打开	把空调打开	对	0.02		
+high	0133	other	今天几点下班	今天几点下班	对	0.03		
+high	0138	other	他去北京了	他去北京了	对	0.02		
+high	0143	other	你说得对	你说的对 / 你说得对	对	0.03		
+low	0004	place	麻烦你送我去星湖运动场	麻烦你送我去杏胡运动城 / 麻烦你送我去杏湖运动场	问对	1.33	navigateTo	星湖运动场
+low	0009	place	请问可以带我去日本教师住宅旧址吗	请问可以带我去日本交市住宅旧址吗 / 请问可以带我去日本交是住宅旧址吗 / 请问可以带我去日本教室住宅旧址吗	对	1.78	navigateTo	日本教师住宅旧址
+low	0014	place	查一下去空港逸衡酒店的路线	查一下去空港逸恒酒店的路线 / 查一下去空港一恒酒店的路线 / 查一下去空港义恒酒店的路线	对	5.70	setDestination	空港逸衡酒店
+low	0019	place	搜索中国人寿	搜索中国人寿 / 素所中国人收	对	0.22	findNearby	中国人寿
+low	0024	place	我们去经济与管理学院	我们去京济与管理学院 / 我们去金鸡与惯例学院	对	13.79	navigateTo	经济与管理学院
+low	0029	place	给我导航去星湖园餐厅	给我导航去新湖园餐厅 / 给我导航去星湖园餐厅	对	2.92	navigateTo	星湖园餐厅
+low	0034	place	请问到莲华寺要多久	请问到莲华斯要多久 / 请问道莲花寺要多久	对	0.75	setDestination	莲华寺
+low	0039	place	帮我找一下野草咖啡	帮我找一下野草咖啡	对	0.14	findNearby	野草咖啡
+low	0044	place	现在导航去梅园排球场吧	现在导航去梅园排球场吧 / 现在导航区梅园排球场吧	对	0.13	navigateTo	梅园排球场
+low	0049	place	我要到哲学学院去	我要到哲学学院去	对	0.09	navigateTo	哲学学院
+low	0054	place	去又合书舍的路线	区又何处舍得路线 / 屈又何树舍得路线 / 区右和树舍得路线	无	0.09		
+low	0059	place	集贸市场在哪里呀	集贸市场在哪里	对	0.08	findNearby	集贸市场
+low	0064	place	能不能带我去乐乐生活超市	能不能带我去乐乐生活超市	对	0.09	navigateTo	乐乐生活超市
+low	0069	place	那就去先进技术研究院吧	那就去现金技术研究院吧	对	0.56	navigateTo	先进技术研究院
+low	0074	place	行政楼东北附楼怎么走	行政楼东北副楼怎么走	对	0.57	setDestination	行政楼东北附楼
+low	0079	place	把终点改成悦网咖	把终点改成月网咖 / 把终点改成越王咖	对	0.51	setDestination	悦网咖
+low	0084	nearby	那个最近的加油站在哪	那个最近的加油站在哪	对	8.09	findNearby	中国石化加油站
+low	0089	nearby	我肚子饿了	我肚子饿了	对	3.24	findNearby	餐厅胡锦酒楼
+low	0094	nearby	带我去最近的停车场吧	带我去最近的停车场吧	对	2.87	navigateToNearby	最近的停车场
+low	0099	command	把声音关掉	把声音关掉	对	0.03	voiceGuidanceOff	
+low	0104	command	还有几公里啊	还有几公里	对	0.06	askRemaining	
+low	0109	command	先暂停一下	现暂停一下 / 先暂停一下	对	0.05	pauseNavigation	
+low	0114	command	把这条路线删掉	把这条路线删掉	对	0.03	clearRoute	
+low	0119	command	我想回家了	我想回家了	对	0.06	navigateTo	
+low	0124	other	到时候再说吧	到时候再说吧	对	0.04		
+low	0129	other	给妈妈打个电话	给妈妈打个电话	对	0.04		
+low	0134	other	你又开始了	你又开始了	对	0.02		
+low	0139	other	这个地方真漂亮	这个地方真漂亮	对	0.03		
+normal	0003	place	我们去体育学院	我们去体育学院	对	0.11	navigateTo	体育学院
+normal	0008	place	给我导航去襄阳牛杂面	给我导航去向羊牛杂面 / 给我导航去向洋牛杂面	对	1.11	navigateTo	襄阳牛杂面
+normal	0013	place	请问到历史学院要多久	请问到立士学院要多久 / 请问到历史学院要多久	对	6.65	setDestination	历史学院
+normal	0018	place	帮我找一下武昌区中山路小学	帮我找一下武昌区中山路小学 / 帮我找一下武昌渠中山路小学	对	0.27	findNearby	武昌区中山路小学
+normal	0023	place	现在导航去汉阳区车站小学吧	现在导航去汉阳区车詹小学吧 / 现在导航去汉阳区车站小学吧 / 现在导航去汉阳驱车詹小学吧	对	2.80	navigateTo	汉阳区车站小学
+normal	0028	place	我要到仙隐小鹿料理食堂去	我要到贤尹小路料理食堂去 / 我要倒显引小路料理食堂去	对	0.65	navigateTo	仙隐小鹿料理食堂
+normal	0033	place	去滨江实验第一小学的路线	去滨将实验第一小学的路线 / 去滨江实验第一小学的路线 / 去冰降实验第一小学的路线	对	2.97	setDestination	滨江实验第一小学
+normal	0038	place	卓刀泉寺在哪里呀	卓道全思在哪里 / 卓道全司在哪里	对	0.86	findNearby	卓刀泉寺
+normal	0043	place	能不能带我去一粟堂	能不能带我去一宿堂	对	0.33	navigateTo	一粟堂
+normal	0048	place	那就去阵亡将士纪念碑吧	那就去真王将氏纪念碑吧 / 那就去真王江市纪念碑吧	对	1.08	navigateTo	阵亡将士纪念碑
+normal	0053	place	宜家室内停车场怎么走	宜家室内停车场怎么走 / 宜家市内停车场怎么走	对	0.17	setDestination	宜家室内停车场
+normal	0058	place	把终点改成鑫皇朝酒店	把重点改成新皇朝酒店	对	1.41	setDestination	鑫皇朝酒店
+normal	0063	place	你帮我导航到西田径场	你帮我导航到西田金城 / 你帮我导航到西田经常	问对	0.80	navigateTo	西田径场
+normal	0068	place	导航武汉杂技厅	导航武汉杂技厅	对	0.12	navigateTo	武汉杂技厅
+normal	0073	place	去小湖口休养所怎么走	去小湖口休养所怎么走 / 去小湖口修养所怎么走	对	0.13	setDestination	小湖口休养所
+normal	0078	place	我想知道去国际交流学院有多远	我想知道去国际交流学院有多远	对	0.08	setDestination	国际交流学院
+normal	0083	place	你知道武汉铁路公安处在什么地方吗	你知道武汉铁路公安处在什么地方吗	对	0.12	findNearby	武汉铁路公安处
+normal	0088	nearby	附近有什么好吃的	附近有什么好吃的	对	3.09	findNearby	餐厅胡锦酒楼
+normal	0093	nearby	我要取钱	我要取钱	对	18.33	findNearby	招商银行自助银行
+normal	0098	command	别说话了	别说话了	对	0.02	voiceGuidanceOff	
+normal	0103	command	能不能缩小一点	能不能缩小一点	对	0.08	zoomOut	
+normal	0108	command	我现在在什么位置	我现在在什么位置	对	0.65	whereAmI	
+normal	0113	command	关闭夜间模式	关闭夜见模式 / 关闭眼见模式	对	0.12	lightTheme	
+normal	0118	command	回到我现在的位置	回到我现在的位置	对	0.02	setStartToMyLocation	
+normal	0123	other	给我讲个笑话吧	给我讲个笑话吧	对	0.04		
+normal	0128	other	把空调打开	把空调打开	对	0.02		
+normal	0133	other	今天几点下班	今天祭点下班 / 今天几点下班	对	0.06		
+normal	0138	other	他去北京了	他去北京了	对	0.02		
+normal	0143	other	你说得对	你说的对 / 你说得对	对	0.03		
+high	0004	place	麻烦你送我去星湖运动场	麻烦你送我去杏湖运动场	对	0.60	navigateTo	星湖运动场
+high	0009	place	请问可以带我去日本教师住宅旧址吗	请问可以带我去日本交氏住宅旧址吗 / 请问可一带我去日本嚼是猪宅旧址吗	对	0.68	navigateTo	日本教师住宅旧址
+high	0014	place	查一下去空港逸衡酒店的路线	查一下去空港逸恒酒店的路线 / 他一下去空港一恒酒店的路线	对	1.66	setDestination	空港逸衡酒店
+high	0019	place	搜索中国人寿	搜索中国人寿 / 搜索中国人收	对	0.18	findNearby	中国人寿
+high	0024	place	我们去经济与管理学院	我们去竞技与管理学院	对	9.14	navigateTo	经济与管理学院
+high	0029	place	给我导航去星湖园餐厅	给我导航去杏湖园餐厅	对	4.10	navigateTo	星湖园餐厅
+high	0034	place	请问到莲华寺要多久	请问到莲华斯要多久 / 请问道莲华司要多久	对	0.85	setDestination	莲华寺
+high	0039	place	帮我找一下野草咖啡	帮我找一下夜草咖啡 / 帮我找一下野草咖啡 / 帮我找一下叶草咖啡	对	6.85	findNearby	野草咖啡
+high	0044	place	现在导航去梅园排球场吧	现在导航去梅园排球场吧 / 现在导航区梅园排球场吧	对	0.22	navigateTo	梅园排球场
+high	0049	place	我要到哲学学院去	我要到哲学学院去	对	0.10	navigateTo	哲学学院
+high	0054	place	去又合书舍的路线	去又何处舍得路线 / 去幼和宿舍得路线	无	0.07		
+high	0059	place	集贸市场在哪里呀	集贸市场在哪里	对	0.10	findNearby	集贸市场
+high	0064	place	能不能带我去乐乐生活超市	能不能带我去乐乐生活超市	对	0.14	navigateTo	乐乐生活超市
+high	0069	place	那就去先进技术研究院吧	那就去现金技术研究院吧	对	0.64	navigateTo	先进技术研究院
+high	0074	place	行政楼东北附楼怎么走	行政楼东北副楼怎么走	对	0.66	setDestination	行政楼东北附楼
+high	0079	place	把终点改成悦网咖	把重点改成月网咖	对	0.32	setDestination	悦网咖
+high	0084	nearby	那个最近的加油站在哪	那个最近的加油站在哪	对	6.56	findNearby	中国石化加油站
+high	0089	nearby	我肚子饿了	我肚子饿了	对	2.57	findNearby	餐厅胡锦酒楼
+high	0094	nearby	带我去最近的停车场吧	带我去最近的停车场吧	对	2.56	navigateToNearby	最近的停车场
+high	0099	command	把声音关掉	把声音关掉	对	0.02	voiceGuidanceOff	
+high	0104	command	还有几公里啊	还有几公里	对	0.04	askRemaining	
+high	0109	command	先暂停一下	现暂停一下 / 选暂停一下	对	0.07	pauseNavigation	
+high	0114	command	把这条路线删掉	把这条路线删掉	对	0.03	clearRoute	
+high	0119	command	我想回家了	我想回家了	对	0.06	navigateTo	
+high	0124	other	到时候再说吧	到时候再说吧	对	0.04		
+high	0129	other	给妈妈打个电话	给妈妈打个电话	对	0.06		
+high	0134	other	你又开始了	你又开始了	对	0.02		
+high	0139	other	这个地方真漂亮	这个地方真漂亮	对	0.03		
+low	0000	place	你帮我导航到湖北省移民局	你帮我导航到湖北省移民局 / 你帮我导航到湖北省移民居	对	0.14	navigateTo	湖北省移民局
+low	0005	place	导航李文亮医生之墓	导行里文亮一生之目 / 导航里文亮一生之木 / 导航里文亮一生之墓	问对	1.43	navigateTo	李文亮医生之墓
+low	0010	place	去蔡家田小学怎么走	去蔡家田小学怎么走	对	0.14	setDestination	蔡家田小学
+low	0015	place	我想知道去保卫部有多远	我想知道去宝微步有多远 / 我想知道区保卫部有多远	对	0.68	setDestination	保卫部
+low	0020	place	你知道楚山牛炒饭铺在什么地方吗	你知道楚山牛炒饭铺在什么地方吗	对	0.14	findNearby	楚山牛炒饭铺
+low	0025	place	麻烦你送我去硚口区崇仁路小学	麻烦你送我去硚口区崇仁路小学 / 麻烦你送我去桥口区崇仁路小学	对	0.12	navigateTo	硚口区崇仁路小学
+low	0030	place	请问可以带我去漢口里吗	请问可以带我去汉口里吗	对	0.08	navigateTo	漢口里
+low	0035	place	查一下去蔡甸区太山小学的路线	查一下去蔡甸区泰山小学的路线 / 查一下屈菜店去泰山小学的路线 / 查一下屈才便去泰山小学的路线	对	3.57	setDestination	蔡甸区太山小学
+low	0040	place	搜索珈叶造型	搜索加业造型 / 搜索家业造型	对	0.84	findNearby	珈叶造型
+low	0045	place	我们去泡泡玛特	我们去泡泡玛特	对	0.45	navigateTo	泡泡玛特
+low	0050	place	给我导航去庙山二小	给我导航去庙山二小 / 给我导航去妙山二小	对	0.16	navigateTo	庙山二小
+low	0055	place	请问到创新研究院要多久	请问到创新研究院要多久	对	0.09	setDestination	创新研究院
+low	0060	place	帮我找一下堤角旧货市场	帮我找一下低脚就获市场 / 帮我找一下滴脚旧货市场	对	13.67	findNearby	堤角旧货市场
+low	0065	place	现在导航去邮政储蓄吧	现在导航去邮政储蓄吧 / 现在导航区邮政储蓄吧	对	0.23	navigateTo	邮政储蓄
+low	0070	place	我要到弘毅大酒店去	我要到弘一大酒店去 / 我要到弘毅大酒店去	对	1.19	navigateTo	弘毅大酒店
+low	0075	place	去百世邻里的路线	去百事邻里德路线 / 去百世邻里得路线 / 去百世林里得路线	问对	0.54	setDestination	百世邻里
+low	0080	place	孙中山与宋庆龄在哪里呀	孙中山与宋青龄在哪里 / 孙中山与宋庆龄在哪里 / 孙仲山与宋青麟在哪里	对	0.33	findNearby	孙中山与宋庆龄
+low	0085	nearby	哪里可以停车	哪里可以停车	对	2.59	findNearby	最近的停车场
+low	0090	nearby	我想去加油	我想去加油	对	6.21	navigateToNearby	中国石化加油站
+low	0095	nearby	离我最近的医院在哪里	离我最近的医院在哪里	对	6.92	findNearby	武汉市中医医院汉口院区
+low	0100	command	把语音播报打开	把语音播报打开 / 巴玉音薄包打开 / 巴玉因薄包打开	对	0.07	voiceGuidanceOn	
+low	0105	command	大概还要开多久	大概还要开多久	对	0.07	askRemaining	
+low	0110	command	接着导航吧	借者导航吧 / 记者导航吧	对	0.07	resumeNavigation	
+low	0115	command	帮我换条路吧	帮我换条路吧	对	0.02	reroute	
+low	0120	other	最近天气怎么样	最近天气怎么样 / 醉今天气怎么样	对	0.06		
+low	0125	other	明天要不要带伞	明天要不要带伞	对	0.03		
+low	0130	other	我到家了	我到家了	对	0.02		
+low	0135	other	我们去吃过那家店	我们去吃过哪家店 / 我们去吃过那家店	对	0.07		
+low	0140	other	我要吃药	我要吃腰 / 我要吃药	对	0.06	findNearby	
+normal	0004	place	麻烦你送我去星湖运动场	麻烦你送我去杏胡运动场 / 麻烦你送我去杏湖运动场	对	1.12	navigateTo	星湖运动场
+normal	0009	place	请问可以带我去日本教师住宅旧址吗	请问可以带我去日本交是住宅旧址吗 / 请温可以带我去日本教室住宅旧址吗 / 请温可以带我去日本交是住宅旧址吗	对	0.67	navigateTo	日本教师住宅旧址
+normal	0014	place	查一下去空港逸衡酒店的路线	查一下去空港逸恒酒店的路线 / 查一下去空港义恒酒店的路线	对	2.98	setDestination	空港逸衡酒店
+normal	0019	place	搜索中国人寿	搜索中国人寿 / 搜索中国人收	对	0.18	findNearby	中国人寿
+normal	0024	place	我们去经济与管理学院	我们去经济与管理学院	对	0.13	navigateTo	经济与管理学院
+normal	0029	place	给我导航去星湖园餐厅	给我导航去杏湖园餐厅	对	3.19	navigateTo	星湖园餐厅
+normal	0034	place	请问到莲华寺要多久	请问到莲华寺要多久	对	0.17	setDestination	莲华寺
+normal	0039	place	帮我找一下野草咖啡	帮我找一下夜草咖啡 / 帮我找一下野草咖啡	对	6.53	findNearby	野草咖啡
+normal	0044	place	现在导航去梅园排球场吧	现在导航去梅园排球场吧 / 现在导航区梅园排球场吧 / 现在导航区煤原排球场吧	对	0.30	navigateTo	梅园排球场
+normal	0049	place	我要到哲学学院去	我要到哲学学院去	对	0.09	navigateTo	哲学学院
+normal	0054	place	去又合书舍的路线	去又何处舍得路线 / 去又何树舍得路线	无	0.07		
+normal	0059	place	集贸市场在哪里呀	集贸市场在哪里	对	0.08	findNearby	集贸市场
+normal	0064	place	能不能带我去乐乐生活超市	能不能带我去乐乐生活超市	对	0.08	navigateTo	乐乐生活超市
+normal	0069	place	那就去先进技术研究院吧	那就去现金技术研究院吧	对	0.65	navigateTo	先进技术研究院
+normal	0074	place	行政楼东北附楼怎么走	行政楼东北副楼怎么走	对	0.62	setDestination	行政楼东北附楼
+normal	0079	place	把终点改成悦网咖	把终点改成月网咖	对	0.31	setDestination	悦网咖
+normal	0084	nearby	那个最近的加油站在哪	那个最近的加油站在哪	对	6.40	findNearby	中国石化加油站
+normal	0089	nearby	我肚子饿了	我肚子饿了	对	2.99	findNearby	餐厅胡锦酒楼
+normal	0094	nearby	带我去最近的停车场吧	带我去最近的停车场吧	对	2.88	navigateToNearby	最近的停车场
+normal	0099	command	把声音关掉	把声音关掉	对	0.02	voiceGuidanceOff	
+normal	0104	command	还有几公里啊	还有几公里	对	0.05	askRemaining	
+normal	0109	command	先暂停一下	现暂停一下 / 现在停一下	对	0.05	pauseNavigation	
+normal	0114	command	把这条路线删掉	把这条路线删掉	对	0.03	clearRoute	
+normal	0119	command	我想回家了	我想回家了	对	0.06	navigateTo	
+normal	0124	other	到时候再说吧	到时候再说吧	对	0.04		
+normal	0129	other	给妈妈打个电话	给妈妈打个电话	对	0.04		
+normal	0134	other	你又开始了	你又开始了	对	0.02		
+normal	0139	other	这个地方真漂亮	这个地方真漂亮	对	0.03		
+high	0000	place	你帮我导航到湖北省移民局	你帮我导航到湖北省移民局	对	0.10	navigateTo	湖北省移民局
+high	0005	place	导航李文亮医生之墓	导航里文亮一生之目 / 导航李文亮一生之木 / 导航李文亮一生之目	对	1.63	navigateTo	李文亮医生之墓
+high	0010	place	去蔡家田小学怎么走	去蔡家田小学怎么走	对	0.15	setDestination	蔡家田小学
+high	0015	place	我想知道去保卫部有多远	我想知道去宝微部有多远 / 我想知道区保卫部有多远	对	0.64	setDestination	保卫部
+high	0020	place	你知道楚山牛炒饭铺在什么地方吗	你知道楚山有炒饭铺在什么地方吗 / 你知道橱山有炒饭铺在什么地方吗	无	0.91	findNearby	
+high	0025	place	麻烦你送我去硚口区崇仁路小学	麻烦你送我去硚口区崇仁路小学 / 麻烦你送我去桥口区虫人路小学	对	0.17	navigateTo	硚口区崇仁路小学
+high	0030	place	请问可以带我去漢口里吗	请问可以带我去汉口里吗 / 请问可以带我去憨口里吗	对	0.12	navigateTo	漢口里
+high	0035	place	查一下去蔡甸区太山小学的路线	查一下去蔡淀区泰山小学的路线 / 查一下区财电区泰山小学的路线	对	3.42	setDestination	蔡甸区太山小学
+high	0040	place	搜索珈叶造型	搜索加业造型 / 搜索家业造型	对	0.82	findNearby	珈叶造型
+high	0045	place	我们去泡泡玛特	我们去泡泡马特 / 我们去泡泡玛特	对	0.32	navigateTo	泡泡玛特
+high	0050	place	给我导航去庙山二小	给我导航去妙山二小 / 给我导航去庙山二小	对	0.25	navigateTo	庙山二小
+high	0055	place	请问到创新研究院要多久	请问到创新研究约要多久 / 请问道创新研究院要多久	问对	1.05	setDestination	创新研究院
+high	0060	place	帮我找一下堤角旧货市场	帮我找一下堤脚就获市成 / 帮我找一下滴脚旧货市场 / 帮我找一下滴脚酒货市场	问对	13.71	findNearby	堤角旧货市场
+high	0065	place	现在导航去邮政储蓄吧	现在导航去邮政储蓄吧	对	0.20	navigateTo	邮政储蓄
+high	0070	place	我要到弘毅大酒店去	我要到弘益大酒店去 / 我要到弘毅大酒店去	对	1.46	navigateTo	弘毅大酒店
+high	0075	place	去百世邻里的路线	区百氏邻里的路线 / 曲百世邻里的路线 / 曲百是邻里的路线	无	0.15		
+high	0080	place	孙中山与宋庆龄在哪里呀	孙仲善与宋青龄在哪里 / 孙仲善与宋青麟在哪里	对	1.08	findNearby	孙中山与宋庆龄
+high	0085	nearby	哪里可以停车	哪里可以停车	对	2.90	findNearby	最近的停车场
+high	0090	nearby	我想去加油	我想去加油	对	6.08	navigateToNearby	中国石化加油站
+high	0095	nearby	离我最近的医院在哪里	离我最近的医院在哪里	对	7.16	findNearby	武汉市中医医院汉口院区
+high	0100	command	把语音播报打开	把语音播报打开	对	0.05	voiceGuidanceOn	
+high	0105	command	大概还要开多久	大概还要开多久	对	0.07	askRemaining	
+high	0110	command	接着导航吧	借着导航吧 / 记者导航吧	对	0.08	resumeNavigation	
+high	0115	command	帮我换条路吧	帮我换条路吧	对	0.02	reroute	
+high	0120	other	最近天气怎么样	最近天气怎么样	对	0.04		
+high	0125	other	明天要不要带伞	明天要不要带伞	对	0.03		
+high	0130	other	我到家了	我到家了	对	0.02		
+high	0135	other	我们去吃过那家店	我们去吃过那家店	对	0.04		
+high	0140	other	我要吃药	我要吃腰 / 我要吃药	对	0.07	findNearby	
+low	0001	place	能不能带我去万婴墓	能不能带我去万鹦母 / 能不能带我去万英亩	对	0.65	navigateTo	万婴墓
+low	0006	place	那就去梅园教工食堂吧	那就去梅园教公食堂吧 / 那就去梅园教工食堂吧	对	0.33	navigateTo	梅园教工食堂
+low	0011	place	重庆番茄鱼怎么走	重庆番茄鱼怎么走	对	0.11	setDestination	重庆番茄鱼
+low	0016	place	把终点改成东湖国家湿地公园	把重点改成东湖国家湿地公园 / 把重点改成动呼国家湿地公园	对	0.08	setDestination	东湖国家湿地公园
+low	0021	place	你帮我导航到新湾路公交场站	你帮我导航到兴万路公交场站 / 你帮我导航到心万路公交场站 / 你帮我导航道心万路公交场站	对	5.51	navigateTo	新湾路公交场站
+low	0026	place	导航戴家巷公交场站	导航代驾向公教场站 / 导航代驾向公交场站	对	3.09	navigateTo	戴家巷公交场站
+low	0031	place	去化隆牛肉拉面怎么走	去化龙牛肉拉面怎么走 / 薛化龙牛肉拉面怎么走	对	1.47	setDestination	化隆牛肉拉面
+low	0036	place	我想知道去洪山区南望山小学有多远	我想指导去洪山区南望山小学有多远 / 我想知道区洪山区南望山小学有多远 / 我想知道区洪善区南望山小学有多远	问对	6.72	setDestination	洪山区南望山小学
+low	0041	place	你知道小天使雕塑在什么地方吗	你知道小天使雕塑在什么地方吗	对	0.19	findNearby	小天使雕塑
+low	0046	place	麻烦你送我去东乡手抓羊肉	麻烦你送我去动乡手抓羊肉 / 麻烦你送我去东乡手抓羊肉 / 麻烦你送我去洞乡手抓羊肉	对	0.34	navigateTo	东乡手抓羊肉
+low	0051	place	请问可以带我去青菱街道办事处吗	请问可以带我去青林街道办事处吗 / 请问可以带我去青林街道办事出马 / 请问可以带我去青林街道办事出吗	对	1.71	navigateTo	青菱街道办事处
+low	0056	place	查一下去楼千里的路线	查一下去楼千里的路线	对	0.13	setDestination	楼千里
+low	0061	place	搜索蔡甸区体育局	搜索蔡甸区体育局 / 搜索菜电池体育局	对	0.15	findNearby	蔡甸区体育局
+low	0066	place	我们去醉江澜融味餐厅	我们去醉江兰荣味餐厅 / 我们去醉江澜融味餐厅 / 我们去醉江兰荣卫餐厅	对	2.97	navigateTo	醉江澜融味餐厅
+low	0071	place	给我导航去汇和城	给我导航去汇合城 / 给我导航区汇合成	对	0.79	navigateTo	汇和城
+low	0076	place	请问到湖北省科学图书馆要多久	请问到湖北省科学图书馆要多久 / 秦问到湖北省科学图书馆要多久	对	0.18	setDestination	湖北省科学图书馆
+low	0081	place	帮我找一下省供销社小学	帮我找一下省工校社小学 / 帮我找一下省工校舍小学	对	7.61	findNearby	省供销社小学
+low	0086	nearby	我想上厕所	我想上厕所	对	3.10	findNearby	最近的厕所
+low	0091	nearby	附近哪儿有停车场呀	附近板门有停车场 / 富经板马尔有停车场	对	3.68	findNearby	最近的停车场
+low	0096	command	不用导航了	不用导航了	对	0.09	stopNavigation	
+low	0101	command	把地图放大一点	把地图放大一点	对	0.04	zoomIn	
+low	0106	command	我们什么时候能到	我们什么时候能到	对	0.03	askRemaining	
+low	0111	command	那我们出发吧	那我们出发吧	对	0.03	startNavigation	
+low	0116	command	看一下整条路线	看一下整条路线 / 看以下整条路线	对	0.04	routeOverview	
+low	0121	other	播放大明宫词	播放大明公词 / 播放大明宫词	对	0.08		
+low	0126	other	你在干什么呢	你在干什么呢	对	0.03		
+low	0131	other	雨还在继续下	雨还在继续下	对	0.03		
+low	0136	other	最近有什么新闻	最近有什么新闻	对	0.03		
+low	0141	other	别忘了带钥匙	别忘了带药匙 / 别忘了带钥匙	对	0.00		

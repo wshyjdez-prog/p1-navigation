@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+"""score.py <名称>=<结果.tsv[,结果.tsv...]> ...：字错误率与整句全对率，并给出两两比较。
+结果每行：编号、标准文字、毫秒、候选…。比较前去掉标点和空格、统一小写、阿拉伯数字逐位转汉字、首尾语气词对各方案都去掉，儿化不处理。"""
+import random, re, sys
+DIGITS = dict(zip("0123456789", "零一二三四五六七八九"))
+def norm(s): return re.sub(r"[^\w]|_", "", "".join(DIGITS.get(c, c) for c in s.lower())).lstrip("呃嗯啊哎唉诶欸哦噢喔").rstrip("呃嗯啊呀诶欸哦噢喔")
+def edits(a, b):
+    row = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        last, row[0] = row[0], i
+        for j, y in enumerate(b, 1): last, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, last + (x != y))
+    return row[-1]
+results = {}
+for arg in sys.argv[1:]:
+    name, files = arg.split("=", 1); d = {}
+    for f in files.split(","):
+        for l in open(f, encoding="utf-8"):
+            p = l.rstrip("\n").split("\t"); ref = norm(p[1]); c = [norm(x) for x in p[3:]] or [""]
+            d[int(p[0])] = (len(ref), edits(ref, c[0]), min(edits(ref, x) for x in c), c[0] == "", ref, c)
+    results[name] = d
+keys = sorted(set.intersection(*(set(d) for d in results.values()))); total = sum(next(iter(results.values()))[k][0] for k in keys)
+print(f"{len(keys)} 句，{total} 字")
+for n, d in results.items():
+    print(f"{n:14s} 字错误率 {100*sum(d[k][1] for k in keys)/total:5.1f}%  整句全对 {100*sum(d[k][1]==0 for k in keys)/len(keys):5.1f}%  候选中最好的一个 {100*sum(d[k][2] for k in keys)/total:5.1f}%  没有听到 {sum(d[k][3] for k in keys)}")
+names = list(results); rng = random.Random(1)
+for a, b in zip(names, names[1:]):   # 自助法：按句重抽 1000 次，差值的 95% 区间
+    diff = []
+    for _ in range(1000):
+        s = rng.choices(keys, k=len(keys)); w = sum(results[a][k][0] for k in s)
+        diff.append(100 * sum(results[a][k][1] - results[b][k][1] for k in s) / w)
+    diff.sort(); print(f"{a} − {b}：字错误率差 95% 区间 [{diff[25]:.1f}, {diff[974]:.1f}] 个百分点")

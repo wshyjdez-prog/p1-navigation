@@ -6,7 +6,7 @@
 
 ## 1. 构建
 
-需要 JDK 17、Android SDK（平台 37、build-tools 36.0.0），以及仓库里的中文语音模型。模型不在 Git 中，没有时先运行 `tools/fetch-voice-deps.sh`。
+需要 JDK 17、Android SDK（平台 37、build-tools 36.0.0），以及语音识别的运行库和模型。它们不在 Git 中，没有时先运行 `tools/fetch-voice-deps.sh`。
 
 1 号的虚拟机把这些工具放在 `~/Android/`，不改动系统：
 
@@ -82,4 +82,4 @@ cd android && ./gradlew :app:assembleDebug
 | --- | --- |
 | `./gradlew :core:test` | 接口、导航会话、语音规则。设置 `P1_BUILD_DIR` 为 CMake 构建目录后，会启动真实的 `p1-map-server`；再设置 `P1_REAL_DATASET_DIR` 为已发布湖北和新加坡的数据目录，会用真实地图各走完一次。没有设置则跳过相应部分 |
 | `./gradlew :app:testDebugUnitTest` | 在电脑上渲染真实界面并检查；设置 `P1_CAPTURE_DIR` 时保存截图；`P1_CAPTURE_MAP` 可指定作背景的图片目录。不含地图控件。需要约 200 MB 的安卓运行库，网络不稳时可先下载好，用 `P1_ROBOLECTRIC_DIR` 指定目录 |
-| `./gradlew :app:connectedDebugAndroidTest` | 在手机上运行：74 条例句、令牌加密；设置 `P1_VOICE_WAVS` 时另外测试语音识别 |
+| `./gradlew :app:connectedDebugAndroidTest` | 在手机上运行：949 条例句、令牌加密；设置 `P1_VOICE_WAVS` 时另外测试语音识别 |

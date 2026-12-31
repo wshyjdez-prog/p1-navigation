@@ -54,7 +54,7 @@ PDF 总任务中的“适配四大平台”未列出平台清单；本组明确�
 | 语言与界面 | C++17、Qt 6.4.2 / Qt Widgets；地图按 Qt Widget 或 OpenGL ES 适配 | 1 号 Qt 6.4.2 / C++17 / Qt Widgets 窗口通过；业务渲染后端待选择，OpenGL ES 未验证 |
 | IDE/构建 | Qt Creator；GCC/G++ 13.3.0；CMake 3.28.3；完整 CMake 工程 | 1 号 GCC/G++ 13.3.0、CMake 3.28.3 与 Qt Creator 专用 Kit 已验证；独立检查工程构建通过；4 号 GCC/G++ 13.3.0、CMake 3.28.3、Ninja 1.11.1 已核对，构建与 ctest 通过 |
 | 渲染 PAL | LinuxRenderer；瓦片、路线、标记及异步绘制 | 绘制接口、上下文/线程约束由 5 号落实；OpenGL 路线需验证上下文与驱动 |
-| 语音 PAL | LinuxVoiceAdapter；本地 TTS 与本地 ASR、中文环境、FFI 回调 | 2026-11-23 已实现：Piper 2023.11.14-2（zh_CN-huayan-medium）+ Vosk 0.3.45（vosk-model-small-cn-0.22），C ABI `VoiceFfi.h`；依赖由 `tools/fetch-voice-deps.sh` 按 SHA256 准备，系统包只需 `libpulse-dev`。本机虚拟机无声卡/麦克风，真实音频设备未验证 |
+| 语音 PAL | LinuxVoiceAdapter；本地 TTS 与本地 ASR、中文环境、FFI 回调 | 2026-11-23 已实现：Piper 2023.11.14-2（zh_CN-huayan-medium）+ Vosk 0.3.45（vosk-model-small-cn-0.22），C ABI `VoiceFfi.h`；依赖由 `tools/fetch-voice-deps.sh` 按 SHA256 准备，系统包只需 `libpulse-dev`。**2027-01-01** 识别由 Vosk 换成 sherpa-onnx 2.0.4（X-ASR 流式 + SenseVoice-Small 整句），安卓相同（`DEC-20261231-1-voice-asr-01`）。本机虚拟机无声卡/麦克风，真实音频设备未验证 |
 | 存储 PAL | StorageAdapter；SQLite 与本地文件系统 | 2026-12-01 已实现 `p1_storage`（SQLite 用户数据 + 离线包安装/读取/校验，随 `cmake --install` 分发），本机 Qt 6.11 预检 20/20、0 warning；2026-12-10 新增版本比对/更新计划、文件级增量更新（断点续传、未变化文件复用）与 `AsyncStorageService` 异步层，X07 按方案 A 接入本地/离线仓库，`http(s)://` 明确拒绝；**新增源码本机与统一 Ubuntu 均未构建/CTest**；页面接入与 G7 协议本体待办 |
 | 定位 PAL | LocationAdapter；GeoClue2 | 服务与权限/应用标识配置、回调与拒绝访问处理由 4 号验证 |
 | 权限与分发 | 声明 LOCATION/MICROPHONE 权限；离线数据包随应用分发 | 1 号汇总分发配置，4 号负责定位、1 号负责麦克风；按目标发行版/打包方式确认具体声明与授权机制，不能把两个名称当作通用 Linux 配置键。2026-11-23：原生安装用应用内同意+运行时探测；Flatpak 模板声明 `--socket=pulseaudio` 与 GeoClue2（未构建验证）；桌面入口 `p1-navigation.desktop`；语音资源随 `cmake --install` 安装。地图离线包（2 号/G7）仍待办 |
@@ -148,7 +148,7 @@ FFI 是 PDF 明确要求，不能因主体为 C++ 就静默省略；1、4 号与
 | X06 | G6 / 4 牵头，全员配合 | 状态/事件、偏航重算、引导、PAL 接口、异常与线程/回调契约 | 第 4 次必须完成真实联调并输出报告；临时本地状态机/Mock 不能替代该报告。记录双方版本、环境、样例、预期/实际、缺陷/复测结论。第 3 次：G6 未提供接口，按**方案 B 本组实现**（`DEC-20261202-4-x06-01`，2026-12-02 补录） |
 | X07 | G7 / 2，1 配合 | SQLite schema、离线包清单/版本/校验、下载/更新恢复、随应用分发 | 按 G7 方案实现 Linux 适配；待交付时先做本地样例，替代方案不能自动等价于指定要求。**2026-12-10**：G7 仍无具体协议，2 号按“方案 A”实现——`PackageSourceReader` 传输缝（`contracts/StorageAdapter.h`）+ `LocalMirrorPackageSource`（本地目录 / `file://` 离线仓库）+ 版本比对/增量更新/断点续传；`http(s)://` 明确返回 `InvalidArgument`，不隐式联网、不引入 Qt Network。G7 交付后新增一个 `PackageSourceReader` 实现并按对方协议补字段即可，调用方与契约不变；本记录不代表 G7 协议已验收 |
 | X08 | G8（条件依赖）/ 5 | 如复用其数据/渲染协议，确认瓦片/路线/标记、坐标与 PAL 接口 | 新 PDF 要求本组 LinuxRenderer，可选 Qt Widget/OpenGL ES；是否复用 G8 待确认，不能以外部桌面程序代替本组适配 |
-| X09 | G10 / 1 | 第 4 次语音完善方案；本地 TTS/ASR、中文、FFI 回调与生命周期 | PDF 允许 G10 方案或本地 TTS；PDF 未提供 G10 详情，需核实联系人/接口，不能断言该组不存在；仅 TTS 不满足第 3 次 listen()/ASR 要求。**2026-11-23**：G10 未提供接口，组员 1 要求“涉及到其他组的接口时就使用开源算法代替”，第 3 次以本组开源本地语音（Piper+Vosk）实现；G10 交付后是否接入另行确认 |
+| X09 | G10 / 1 | 第 4 次语音完善方案；本地 TTS/ASR、中文、FFI 回调与生命周期 | PDF 允许 G10 方案或本地 TTS；PDF 未提供 G10 详情，需核实联系人/接口，不能断言该组不存在；仅 TTS 不满足第 3 次 listen()/ASR 要求。**2026-11-23**：G10 未提供接口，组员 1 要求“涉及到其他组的接口时就使用开源算法代替”，第 3 次以本组开源本地语音（Piper+Vosk，2027-01-01 起识别改用 sherpa-onnx）实现；G10 交付后是否接入另行确认 |
 
 已确认：Linux 桌面虚拟机及 Ubuntu 24.04 LTS、Qt 6.4.2、GCC/G++ 13.3.0、CMake 3.28.3 的团队基线；1 号本机基础环境已验证，其他成员待复现。待确认清单：Qt Widget 或 OpenGL ES 渲染路线；语音后端和 FFI 边界；权限/打包方案；性能具体阈值；“四大平台”的平台清单。此轮是需求与分工更新，没有替各负责人选定技术方案。
 
@@ -162,6 +162,7 @@ FFI 是 PDF 明确要求，不能因主体为 C++ 就静默省略；1、4 号与
 | 2026-12-22 | X04 / 路径规划 | 1 号对比 G4 组 xingdao `dc9bfa2` 后选择方案 C，试验 CH 与双向 A* 后采用 CH；同日改为三种并存、地图菜单切换，见 [Comparison.md](Comparison.md) |
 | 2026-12-24 | X07 / 离线包下载 | 1 号选择方案 B（原文“按推荐开始”）：G7 仍无协议，先用本组协议实现 `PackageSourceReader`，G7 交付后再增加一个实现。取代 2026-12-10“不使用 http(s) 下载”的决定；能否算完成 G7 对接由 1 号向老师确认，目前不记为已完成。见 [服务端方案](docs/server-plan.md) 第 9 节 |
 | 2026-11-23 | X09 / 语音 PAL | G10 无接口，组员 1 要求以开源实现代替；语音后端经 DEC-20261123-1-voice-backend-01 选定 Piper+Vosk |
+| 2027-01-01 | X09 / 语音识别 | 沿用本组开源本地语音；识别引擎经 `DEC-20261231-1-voice-asr-01` 由 Vosk 换成 sherpa-onnx（X-ASR + SenseVoice），Linux 与安卓相同 |
 
 关键算法方案的候选组合、2–3 种试验、实测指标、最终确认及清理记录仍使用 [decision_log.md](decision_log.md)；该文件当前只有模板。项目当前方案与模块进度需引用正式抉择 ID，不得把本次平台调整当成已测出的算法选型结果。
 
@@ -206,7 +207,7 @@ FFI 是 PDF 明确要求，不能因主体为 C++ 就静默省略；1、4 号与
 | C++ A*/HMM/性能页 | 3（1/4 号整合） | 第三号算法侧候选已验收（整组联调待完成） | 连续 FMM、同一触发帧的匹配起点、有向入边重算及资源恢复已验收。Ubuntu 根 CTest 23/23、独立算法 5/5、连续导航 3/3；实采定位和真实湖北连续导航待验收；**2026-12-01**：偏航距离/沿线里程改为 Boost.Geometry R*-tree（1 号授权，`DEC-20261201-1-route-progress-01`），回归 6/6 含真实 FMM；**2026-12-03**：连续匹配改为方案 B（1 号授权，`DEC-20261203-1-map-matching-01`），新加坡错路率 7.17% → 2.64%，根 CTest 30/30、真实 FMM 35/35；**2026-12-05**，三号第四次作业选定 C，通过发布安装态批量、连续匹配和正常停退。见 [3 号交付实测](docs/verification/member3-fmm-release.md) |
 | LocationAdapter/导航/G6 联调 | 4 | 进行中（G6 适配层已交付）| 位置源契约、固定轨迹读取与 Mock 回放已完成；main（`9cc04b1`）Linux 复验通过（ctest 7/7）。**第二次作业对接层已交付（2026-11-01）**：`AsyncPlannerBridge`（QThread+Worker 线程化对接，落实契约"计算不阻塞 UI"）、`StubRoutePlanner`（确定性桩，延迟/失败/取消可注入）、`RecordingController`（验证桩）、`p1-planner-demo` 与 7 例集成测试；虚拟机实测 configure/build 零警告、全量 ctest **9/9**（新增 navigation-integration、navigation-planner-demo）。接口选择见 DEC-20261101-4-planner-bridge-interface-01（契约先行，3 号真实 A*/HMM 实现既定 `RoutePlanner` 接口即插即换）、DEC-20261101-4-async-model-01（本次忽略）。Navit 对标受阻未测（NAVIT-20261101-4-planner-bridge-01）。**第三次作业已交付（2026-11-26）**：`NavigationStateMachine` 五态状态机照契约第⑤节转换表逐条实现（requestId 单调生成、陈旧结果丢弃、stop 静默、引导推进、剩余距离/时长推算），`OffRouteDetector` 落实第⑥节策略（>15 m 且 ≥3 s ≥3 帧判偏航；重算 10 s 最小间隔、在途单请求、按样本时间戳）；补定阈值见 `DEC-20261126-4-state-machine-01`（到达 25 m、定位丢失 30 s 中止、精度 >50 m 不参与判定、回归对称判定）；`GeoClue2LocationSource`（src/pal/linux/location，权限拒绝/服务不可用可验证，Qt6::DBus 缺失自动跳过）。虚拟机全新构建 0 错误、根 CTest 全绿 25/25（新增 navigation-state 30 例 / navigation-state-demo / navigation-geoclue2）；**2026-12-01 已对齐新 main 复验**：rebase 到 3d2b513（新提交 528dee3），全新构建 212 目标 0 错误、全量 CTest 26 项（导航相关 14/14 全过；voice-adapter 冷启动超时为 1 号模块既有 flake，复跑通过）；并完成 1 号 roadmodel 开源化的评审（通过，无阻塞，见 2026-12-01 记录）。**第三次作业补齐（2026-12-02，PR #19–#26）**：GeoClue2 三处解析缺陷修复（`47e5956`）；Flatpak/系统级授权配置样例（`92a7d21`）；`NavigationSession` 会话封装（Mock↔External/倍速/暂停/单步/重新开程）；设计文档导航状态机第 5 节、Navit 对标报告、`RouteTrackBuilder` 路线轨迹构造、会话对接说明；`GuidanceGenerator`+`GuidanceRoutePlanner` 转向引导生成（方案 B：Boost.Geometry haversine 原语 + 自写方位角分档，DEC-20261202-4-guidance-01）；第三方核对四项修复（`usePlanner` 替换语义/短段真并段/引导折线一次性注入/回放轨迹弧长与帧字段）与测试补强；开源路由算法性能基准 `p1_algorithms_route_bench` 入库（2026-11-23 完成但遗漏推送，本日补齐）。虚拟机验证：全新构建 0 错误、4 号零警告，全量 CTest 29 项（导航相关 14/14 全过；voice-adapter 冷启动抖动为 1 号模块既有 flake，复跑通过）。缺口：GeoClue2 真实取位需第 4 次真机联调，G6 正式联调报告属第 4 次；会话接入应用（`src/app`/`src/ui` 零引用，1/5 号）；偏离量来源（3 号 `MapMatchResult` 两字段，契约 6.1）。；**2026-12-01**：五态与偏航去抖改为 Boost.MSM、`GeoProjector` 改为 Boost.Geometry srs（1 号授权，`DEC-20261201-1-nav-fsm-01`、`DEC-20261201-1-geo-projector-01`），转换表与阈值不变，导航回归 Release 16/16、Debug 5/5；**2026-12-13 第四次作业：G6 导航引擎接入已交付**（提交 `0ca8054`，直接推 main）：新增 `G6NavigationClient`（`src/pal/g6/`，实现 `contracts::NavigationController`，Qt6::Network 调 G6 HTTP 的 sessions/snapshot/actions，快照轮询 + 字段映射 + 边沿事件，作为自研 NavigationStateMachine/OffRouteDetector/GuidanceGenerator 的**同契约替代实现**，接口替换就绪、应用装配待 1/5 号）、`G6ClientDemo` 联调演示、根 CMake 开关 `P1_BUILD_G6_CLIENT`（默认 ON）；配套 docs/G6-field-mapping.md（逐字段映射 + 实测枚举全集）、docs/G6-联调测试报告.md（双方版本/环境/样例/预期实际/缺陷复测）。验证：G6Service 9 项官方验收全过 + 融合三场景 `verify --verify-fusion` 全过；统一 Ubuntu VM 编译 0 错误 0 警告；跨网络带令牌端到端联调通过（状态/事件/引导/剩余距离映射正确）。G6 新版（2026-12-11）新增 G5 EKF 融合定位 `fusion/*` 接口，导航接口复验一致，适配层无需改动。缺口：真实定位（mode=live）/真实 GPS 待真机联调；会话接应用替换归 1/5 号装配；融合定位归属待确认（初步判断 3 号）；**2026-12-13~17 审查修复与补测**：第三方审查发现并修复——baseUrl 默认缺尾斜杠（已改带斜杠）、网络错误 errorString 兜底、stop 静默/会话代际核对、引导 index 按 maneuver.id 单调递增、failed 显式中止、immediate 重算 route_id 比较补发 RouteUpdated、超时+防堆积、字段对齐（engine_session/timestamp/精度不伪造）。demo 增加 `--diverge/--confirm`，偏航→确认重算→RouteUpdated 链路端到端实测通过（guidance index 0→1→2→3，两次偏航无 409）。新增模拟服务自动化测试 `p1-g6-mock-tests`（QTcpServer + G6 examples fixtures，4 例全过，无需真实 G6 服务），证据入库 docs/benchmarks/g6-integration/；提交 `d8ca7b9`、`59d5f4b`、`b173381`、`27029dd`、`c052769`、`f54d6a4`；**2026-12-18 二次审查修复 + 边界记录**：接入多候选（`alternativeRoutes()`/`alternativeRoutesChanged`/`switchRoute()`）、补新版复验证据（`--verify-new-g4 --verify-fusion`）；修复快照 404/401 静默卡死（改为报错中止）、连续网络错误 10 次判连接丢失、暂停丢偏航状态（paused+confirmed 保留 OffRoute）、routeCount 越界拒绝、pendingRequests 跨会话负数、补回 baseUrl 斜杠测试且测试名字与内容对齐（8 项全过）；收录 G6 上游文档脚本到 `docs/g6-upstream/`，新增 `docs/G6-替换边界与决策.md`（厘清应用主链路为 1 号 NavigationWorkflow、定位送不进 G6、路网不一致待组长决策）。 |
 | LinuxRenderer/地图/仪表盘 | 5（1 号整合复验） | 进行中 | 异步 Qt 渲染与 MapPage 在统一 Ubuntu 测试和真实 Wayland 首帧/截图通过；真实道路、连续 FMM 匹配、车辆与偏航重算已接入。**2026-12-17 第四次作业**：按 Navit `graphics_methods`/显示列表/单帧提交结构，渲染改用索引排序与视口裁剪，补明暗导航卡、帧/缓存字节和等效 FPS 指标，新增 Linux 截图与录屏脚本；Windows Qt 6.12 代码冒烟通过 6 项渲染测试，`NAVIT-20261217-5-renderer-final-01` 因缺统一 Ubuntu 实跑保持受阻（未测）。历史瓦片分级、名称、清晰度与边缘加载能力继续保留 |
-| LinuxVoiceAdapter/用户页面 | 1，2/4 配合 | 已完成（功能；真人麦克风/扬声器未测） | 2026-11-23：Piper+Vosk、C ABI/FFI、生命周期、麦克风探测/同意、语音页、导航桥接（DEC-20261123-1-voice-backend-01）；2026-12-02：地图页导航语音引导（`DEC-20261202-1-guidance-maneuver-01`）。**2026-12-18 第 4 次**：收藏历史页、离线数据页（1 号接入 2 号接口）、设置页持久偏好；语音“导航到 + 收藏名”、重新规划、缩放、开关播报，暂停/继续/停止/剩余距离经 `DriveNavigationController` 作用于地图页真实导航；地图页右下增加语音控制按钮（同日追加）；语音地点指令（最近的某类地点设为目的地、语音定位设起点、按名称设起终点、我在哪、收藏这里、模式/主题，同日追加，NAVIT-20261218-1-voice-places-01）；user-system 8 个用例、全量 CTest 37/37。待：真人语音/扬声器实测、Navit espeak-ng 命令行补测（NAVIT-20261123-1-voice-01）、Flatpak 构建 |
+| LinuxVoiceAdapter/用户页面 | 1，2/4 配合 | 已完成（功能；真人麦克风/扬声器未测） | 2026-11-23：Piper+Vosk、C ABI/FFI、生命周期、麦克风探测/同意、语音页、导航桥接（DEC-20261123-1-voice-backend-01）；2026-12-02：地图页导航语音引导（`DEC-20261202-1-guidance-maneuver-01`）。**2026-12-18 第 4 次**：收藏历史页、离线数据页（1 号接入 2 号接口）、设置页持久偏好；语音“导航到 + 收藏名”、重新规划、缩放、开关播报，暂停/继续/停止/剩余距离经 `DriveNavigationController` 作用于地图页真实导航；地图页右下增加语音控制按钮（同日追加）；语音地点指令（最近的某类地点设为目的地、语音定位设起点、按名称设起终点、我在哪、收藏这里、模式/主题，同日追加，NAVIT-20261218-1-voice-places-01）；user-system 8 个用例、全量 CTest 37/37。**2027-01-01**：识别引擎换成 sherpa-onnx，公开真人录音字错误率 18.4% → 7.0%（`DEC-20261231-1-voice-asr-01`）；扩充指令规则，能听懂更多自然说法。待：真实麦克风/扬声器实测、Navit espeak-ng 命令行补测（NAVIT-20261123-1-voice-01）、Flatpak 构建 |
 | Linux 发布与最终材料 | 全员，1 汇总 | 进行中 | **2026-12-18**：1.0.0 Release（`BUILD_TESTING=OFF`）构建、`cmake --install` 与安装态 `--smoke`/`--startup-report` 通过；README、[用户手册](docs/user-manual.md)、[API 文档](docs/api.md) 汇总并随安装分发；新页面 offscreen 截图见 docs/verification/assignment4-member1/。待：真实桌面全流程截图、3–5 分钟 Linux 视频（5 号录屏脚本配合）、各成员最终证据汇总 |
 
 第一次作业 1 号当前结论（2026-10-26）：核心框架与公共组件开发、Linux 程序及设计/构建材料已完成，可交接其他成员；完整个人验收与团队交付尚未收尾。完整人工键盘、高 DPI/200% 字号属于 design.md 的补验项，其他成员构建复现属于团队环境约定；二者不应混同为任务书新增的独立硬性评分项。真实解析/保存由 2 号实现，1 号在其交付后装配总工程并配合完整导入演示。当前源码尚未提交/推送，不能把核心完成等同为已正式交付。验收依据与剩余事项见日志 `20261026-174106-member1-native-ui-07`（现合并于重要记录对话 4）及对应验收文档。
@@ -1520,3 +1521,63 @@ Navit 对标报告 ID、双方基线、主要差异、限制/未测或不适用�
   - 在 GNOME Shell 46 的 Wayland 会话（无显示器、软件绘制）中，用安装包里的桌面程序打开湖北地图，完成设起终点、规划、模拟导航和打开帮助。
 - 未测：实际安装或升级；真实 GPU；安卓真机。
 - 日志 ID：不单独记录。
+### 2027-01-01：更换语音识别引擎，Linux 与安卓相同（1 号）
+
+- 负责人：1 号。状态：**已完成**，真实麦克风和安卓手机未测。尚未发布，1.4.0 安装版不含这次修改。
+- 任务原文：“本项目的语音模块识别能力很差，寻找成熟的开源中文识别语音模块来修改本项目的客户端语音识别。”
+- 方案：`DEC-20261231-1-voice-asr-01` 选定 B，确认原文“两端都用 B（推荐）”。由 sherpa-onnx 2.0.4 在本机离线运行两个模型：说话时 X-ASR 出实时字幕，说完后 SenseVoice-Small 识别整句。Vosk 已删除，播报仍用 Piper。
+- 效果（公开的真人录音，10 人 240 句，没有参与调参）：字错误率 18.4% → 7.0%，整句全对 41.7% → 69.6%。93 句导航用语中，37 句指令的指令和地点都对的由 59% 升到 95%。
+- 代价：
+
+| 项目 | Vosk | 现在 |
+| --- | ---: | ---: |
+| 说完到出结果，中位 / P95 | 706 / 1004 ms | 1700 / 2082 ms |
+| 载入模型 | 0.2 s | 2.4 s |
+| 内存峰值 | 211 MiB | 604 MiB |
+| Linux 安装后体积（不含播报） | 109 MiB | 507 MiB |
+| 安卓安装包 | 75 MB | 459 MB |
+
+- 适配器：模型改在单独线程载入，`listen()` 立即开始录音，载入后再识别，所以第一次使用时说的话不会丢。C ABI 的函数和结构没有改，只是 `LISTEN_STARTED` 可能早于 `asr=` 的 `SERVICE_READY`。后端名由 `vosk` 改为 `sherpa-onnx`。
+- 代码：`src/pal/linux/voice/backends/SherpaAsr.cpp`、`LinuxVoiceAdapter.cpp`；安卓 `SherpaEars.kt`、`SherpaInput.kt`；`tools/fetch-voice-deps.sh`、`packaging/linux/`。说明见 [语音适配器](docs/voice-adapter.md) 第 4 节。
+- 其他成员构建前要重新运行 `tools/fetch-voice-deps.sh`（下载约 370 MB，不含已有的播报文件），否则 CMake 会报缺少 sherpa-onnx。
+- 验证：
+  - 清理后全量 CTest 53/53（真实 FMM 与示例数据）；安卓 68 项（电脑上）。
+  - 语音适配器测试 135 项，ASan/UBSan 没有报告；TSan 的报告都来自 onnxruntime 内部的线程池，没有本组代码。
+  - 960 段合成指令经过完整的指令理解和湖北地图查找：做对 931 → 943，需要先问“你是说……吗”307 → 31，直接做错都是 0。
+  - 用安装包里解出的程序、库和模型启动并识别成功；没有实际安装。
+- 未测：真实麦克风；安卓手机上的准确率、速度、内存和耗电；车内噪声；方言。
+- 已知：识别准了以后，剩下的失败多半在指令理解。“那个最近的加油站”“你帮我导航到黄鹤楼”听不懂；“去黄鹤楼怎么走”会把“怎么走”当成地名的一部分。同日已改进，见下一条。
+- Navit：没有语音识别，不适用，见 [NAVIT-20261231-1-voice-asr-01](docs/benchmarks/navit/NAVIT-20261231-1-voice-asr-01.md)。
+- 下一步：在有麦克风的电脑和安卓手机上试用；发布时更新版本号并重新制作安装包。
+- 日志 ID：`20261231-1-voice-asr-01`。
+
+### 2027-01-01：能听懂更多自然说法，Linux、服务端与安卓相同（1 号）
+
+- 负责人：1 号。状态：**已完成**，真实麦克风和安卓手机未测。尚未发布，1.4.0 安装版不含这次修改。
+- 任务原文：“改进指令理解”。
+- 能力：
+  - 句首的客套话和句尾的语气词可以有多个：“你能不能帮我导航到黄鹤楼吧”。
+  - 新的说法：“去…怎么走”“…有多远”（只规划，不出发）；“我要停车”“快没油了”“肚子饿了”（按要做的事找地点）；“导航黄鹤楼”“回家”“不用导航了”“别说话了”“关闭夜间模式”等。
+  - 闲聊少误触发：“播放大明宫词”不再放大地图，“最近天气…”不再查地点，“去上班”不再导航。
+- 有三处行为与以前不同：“去…怎么走”以前听不懂或带着“怎么走”去找，现在规划路线；“收藏黄鹤楼”以前会把当前位置存成“黄鹤楼”，现在不执行；“放大”“暂停”“继续”等词要占满整句才算。
+- 做法：仍是一张按顺序匹配的规则表，没有更换算法，不触发 AGENTS 第 7 节的方案对比。规则导出给安卓，文件升为版本 3。
+- 代码：`src/app/voice/VoiceCommands.*`、`VoiceSound.cpp`（同音字）、`VoicePlaces.cpp`（新增奶茶店、酒吧、网吧三类；“家乐福”“酒吧”不再被截掉一个字）；安卓 `VoiceRules.kt`；`resources/voice/`（例句 74 → 949 条）。
+- 接口：`POST /voice/commands` 没有改。服务端要升级到这个版本，在线使用时才有新的理解能力；规则文件格式见 [接口文档第 8.2 节](docs/server-api.md)。
+- 效果（留出的语料，规则定下后第一次测）：
+
+| 项目 | 以前 | 现在 |
+| --- | ---: | ---: |
+| 车载语料 MAC-SLU 中程序有的功能，46 句，做对 | 7 | 38 |
+| 自己写的指令，353 句，做对 | 34.3% | 99.4% |
+| 真人日常说话，5,729 句，被当成指令 | 114 | 69 |
+
+  自己写的例句偏容易，车载语料更接近实际。看过结果后又修正了十多处；完整数字、方法和限制见 [指令理解的检查](docs/verification/voice-commands/README.md)。
+- 验证：全量 CTest 53/53（真实 FMM 与示例数据）；安卓 68 项（电脑上）0 失败，其中 2 项需要湖北和新加坡两份地图，跳过；93,421 句话在 Linux、Java、ICU 三种正则引擎上结果相同（“换一条”除外，原因见检查记录）；原有的 960 段合成指令仍做对 943、直接做错 0。
+- 未测：真实麦克风；安卓手机；车内噪声；方言。
+- 已知：
+  - 不支持途经点、避开高速、查路况、“某地附近的…”和一句话做两件事。“导航去公司关闭空调”会把整句当成地名，查不到时说没有找到。
+  - 少数像闲聊的地名（“看守所”“玩具反斗城”）要说“导航到…”。
+- 影响：3 号、4 号的接口没有改；2 号的数据没有改。
+- Navit：没有语音指令，不适用，见 [NAVIT-20270101-1-voice-commands-01](docs/benchmarks/navit/NAVIT-20270101-1-voice-commands-01.md)。
+- 下一步：在有麦克风的电脑和安卓手机上试用，把听不懂的说法加进例句；发布时服务端与客户端一起升级。
+- 日志 ID：`20270101-1-voice-commands-01`。

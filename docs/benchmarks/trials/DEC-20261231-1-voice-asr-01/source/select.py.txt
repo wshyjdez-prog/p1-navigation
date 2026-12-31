@@ -1,0 +1,29 @@
+#!/usr/bin/env python3
+"""从 MAGICDATA dev_set（OpenSLR 68）抽取真人测试句。
+用法：select.py <解压目录> <SPKINFO.txt> <输出目录>
+按说话人分成两半：tune 只用来定参数，test 只测一次；每人句数相同，随机种子固定。另外列出含导航用语的句子。"""
+import glob, os, random, re, sys
+ROOT, INFO, OUT = sys.argv[1:4]
+trans = [p for p in glob.glob(f"{ROOT}/**/TRANS.txt", recursive=True)]
+rows = []
+for t in trans:
+    for l in open(t, encoding="utf-8"):
+        p = l.rstrip("\n").split("\t")
+        if len(p) >= 3 and p[0].endswith(".wav"): rows.append((p[0], p[1], p[2].strip()))
+wav = {os.path.basename(p): os.path.abspath(p) for p in glob.glob(f"{ROOT}/**/*.wav", recursive=True)}
+rows = [r for r in rows if r[0] in wav and not re.search(r"[\[\]a-zA-Z]", r[2]) and 2 <= len(r[2]) <= 30]
+who = {}
+for r in rows: who.setdefault(r[1], []).append(r)
+rng = random.Random(20270101); speakers = sorted(who); rng.shuffle(speakers)
+os.makedirs(OUT, exist_ok=True)
+info = {l.split("\t")[0].strip(): l.strip() for l in open(INFO, encoding="utf-8", errors="ignore")}
+for name, group, each in (("tune", speakers[::2], 14), ("test", speakers[1::2], 24)):
+    out = []
+    for s in group: out += rng.sample(who[s], min(each, len(who[s])))
+    rng.shuffle(out)
+    open(f"{OUT}/{name}.tsv", "w", encoding="utf-8").writelines(f"{wav[r[0]]}\t{r[2]}\n" for r in out)
+    print(name, len(group), "人", len(out), "句")
+nav = [r for r in rows if re.search("导航|附近|最近的|怎么走|停车场|加油站|路线|堵车|地铁站|去.{0,6}(路|站|广场|机场|公园|医院)", r[2])]
+open(f"{OUT}/nav.tsv", "w", encoding="utf-8").writelines(f"{wav[r[0]]}\t{r[2]}\n" for r in nav)
+print("可用", len(rows), "句", len(speakers), "人；含导航用语", len(nav), "句")
+for s in speakers: print(" ", info.get(s, s))

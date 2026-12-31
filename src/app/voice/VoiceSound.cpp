@@ -68,7 +68,7 @@ QString simplifiedChinese(const QString& text) {
 
 QString repairHeard(const QString& text) {
     struct Pattern { QString before, after; };
-    static const QVector<Pattern> patterns{{"导航到", ""}, {"终点设为", ""}, {"起点设为", ""}, {"目的地是", ""}, {"我想去", ""}, {"带我去", ""}, {"从", "出发"}, {"", "在哪"}};
+    static const QVector<Pattern> patterns{{"导航到", ""}, {"终点设为", ""}, {"起点设为", ""}, {"终点改成", ""}, {"把终点改成", ""}, {"把终点设为", ""}, {"目的地是", ""}, {"我想去", ""}, {"带我去", ""}, {"从", "出发"}, {"", "在哪"}};
     for (const auto& p : patterns) {
         const auto head = text.left(p.before.size()), tail = text.right(p.after.size());
         if (text.size() < p.before.size() + p.after.size() + 2 || (head == p.before && tail == p.after)) continue;
@@ -82,10 +82,11 @@ std::optional<QString> closestPhrase(const QString& text) {
     struct Phrase { QString text; std::string sound; };
     static const QVector<Phrase> phrases = [] {
         QVector<Phrase> list;
-        for (const auto& p : voicePhrases()) if (!p.contains(QLatin1String("{}"))) list.append({p, soundOf(p, true)});
+        // 后面几句只用来按读音纠正，不放进识别的词表。
+        for (const auto& p : voicePhrases() + QStringList{"关闭夜间模式", "打开夜间模式", "换成夜间模式", "换成白天模式", "接着导航", "先暂停一下", "不导航了", "别导航了"}) if (!p.contains(QLatin1String("{}"))) list.append({p, soundOf(p, true)});
         return list;
     }();
-    const auto sound = soundOf(text, true);
+    const auto sound = soundOf(withoutFillers(text), true);
     if (sound.empty()) return std::nullopt;
     const rapidfuzz::fuzz::CachedRatio<char> spoken(sound);
     std::optional<QString> best;

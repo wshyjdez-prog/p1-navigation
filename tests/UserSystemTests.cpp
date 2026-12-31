@@ -666,7 +666,7 @@ private slots:
         QCOMPARE(app::spokenDistance(2440), QStringLiteral("约2.4公里"));
     }
 
-    // 地图页语音按钮：Piper 合成“开始导航”作为麦克风输入（Vosk 识别），点击按钮 → 聆听 → 指令 → 地图提示。
+    // 地图页语音按钮：Piper 合成“开始导航”作为麦克风输入（本机识别），点击按钮 → 聆听 → 指令 → 地图提示。
     void mapVoiceButtonRecognizesCommand() {
         const QString wav = dir_->filePath("start.wav");
         {
@@ -693,7 +693,7 @@ private slots:
 
         app::VoiceOptions o;
         o.ttsBackend = "piper";
-        o.asrBackend = "vosk";
+        o.asrBackend = "sherpa-onnx";
         o.inputWavPath = wav;
         o.outputWavPath = dir_->filePath("reply.wav");
         voice->setOptions(o);

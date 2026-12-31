@@ -1,0 +1,14 @@
+#!/usr/bin/env python3
+"""按已有清单用本机 Piper 合成导航指令（清单为 DEC-20261226-1 的 phrases-3.tsv）。
+用法：synthesize.py <清单.tsv> <Piper 资源目录> <输出目录>。输出 raw/<正常|升调|降调>/<编号>.wav，22.05 kHz。"""
+import json, os, subprocess, sys
+LIST, RES, OUT = sys.argv[1:4]
+items = [l.rstrip("\n").split("\t") for l in open(LIST, encoding="utf-8")]
+jobs = []
+for name, length, noise, width in (("normal", 1.0, .667, .8), ("high", 1.15, .8, .9), ("low", .87, .8, .9)):
+    d = os.path.abspath(f"{OUT}/raw/{name}"); os.makedirs(d, exist_ok=True)
+    p = subprocess.Popen([f"{RES}/piper/piper", "-q", "-m", f"{RES}/piper-voice/zh_CN-huayan-medium.onnx", "--espeak_data", f"{RES}/piper/espeak-ng-data",
+        "--length_scale", str(length), "--noise_scale", str(noise), "--noise_w", str(width), "--sentence_silence", "0.3", "--json-input"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True)
+    p.stdin.write("".join(json.dumps({"text": i[5], "output_file": f"{d}/{i[0]}.wav"}, ensure_ascii=False) + "\n" for i in items)); p.stdin.close(); jobs.append(p)
+assert all(p.wait() == 0 for p in jobs)
+print(len(items), "句 × 3")

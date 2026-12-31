@@ -2,7 +2,9 @@ P1 导航使用的第三方组件
 
 - Qt 6（LGPL-3.0）、SQLite（公有领域）、Boost（BSL-1.0）、GDAL（MIT）等：使用 Ubuntu 软件包，不包含在本安装包中。
 - FMM / Fast Map Matching（Apache-2.0）：https://github.com/cyang-kth/fmm ，提交 19ef34e1f57ff2f2484231aa0d01dfffea986ec1，构建修改见 tools/build-fmm-backend.sh。
-- Vosk 0.3.45 与 vosk-model-small-cn-0.22（Apache-2.0）：https://alphacephei.com/vosk/
+- sherpa-onnx 2.0.4（Apache-2.0）：https://github.com/k2-fsa/sherpa-onnx ；其中的 ONNX Runtime 为 MIT。
+- 语音识别模型 X-ASR-zh-en（Apache-2.0）：https://github.com/Gilgamesh-J/X-ASR ，sherpa-onnx 转换的 480 ms int8 版本。
+- 语音识别模型 SenseVoice-Small（FunASR 模型开源协议 1.1，版权所有 (C) 2023 阿里巴巴集团）：https://github.com/FunAudioLLM/SenseVoice ，sherpa-onnx 转换的 int8 版本；协议全文 https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE
 - cpp-pinyin（代码 Apache-2.0）：https://github.com/wolfgitpr/cpp-pinyin ；其中的普通话词典来自 CC-CEDICT（CC BY-SA 4.0），https://cc-cedict.org/ ，未修改，编译在程序中。
 - rapidfuzz-cpp（MIT）：https://github.com/rapidfuzz/rapidfuzz-cpp
 - G4 路径规划算法（MIT）、earcut.hpp（ISC）；G5 地图匹配算法，经 G5 组同意移植，见 src/algorithms/external/g5/SOURCE.md。

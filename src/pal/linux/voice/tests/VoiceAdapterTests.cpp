@@ -53,10 +53,20 @@ struct Recorder {
     static void cb(const P1VoiceEvent* e, void* u) {
         auto* r = static_cast<Recorder*>(u);
         if (r->destroyed) r->afterDestroy++;
-        if (r->hook) r->hook(e);
+        std::function<void(const P1VoiceEvent*)> hook;
+        {
+            std::lock_guard<std::mutex> lock(r->m);
+            hook = r->hook;
+        }
+        if (hook) hook(e);
         std::lock_guard<std::mutex> lock(r->m);
         r->events.push_back({e->type, e->request_id, e->error_code, e->text ? e->text : "", e->candidates ? e->candidates : "(空指针)"});
         r->cv.notify_all();
+    }
+
+    void setHook(std::function<void(const P1VoiceEvent*)> next) {
+        std::lock_guard<std::mutex> lock(m);
+        hook = std::move(next);
     }
 
     bool waitFor(const std::function<bool(const std::deque<Event>&)>& pred, std::chrono::seconds t = 60s) {
@@ -97,7 +107,7 @@ struct Adapter {
     P1VoiceAdapter* a = nullptr;
     int createError = 0;
     Adapter(const char* tts, const char* asr, const std::string& outWav = {}, const std::string& inWav = {},
-            const char* resources = nullptr) {
+            const char* resources = nullptr, bool realtime = false) {
         P1VoiceConfig c{};
         c.struct_size = sizeof c;
         c.tts_backend = tts;
@@ -105,6 +115,7 @@ struct Adapter {
         c.output_wav_path = outWav.empty() ? nullptr : outWav.c_str();
         c.input_wav_path = inWav.empty() ? nullptr : inWav.c_str();
         c.resource_dir = resources;
+        c.input_realtime = realtime;
         a = p1_voice_create(&c, &Recorder::cb, &rec, &createError);
     }
     ~Adapter() { close(); }
@@ -234,7 +245,7 @@ void testAsrBackend(const char* asr, const std::string& wav, const std::string& 
 // 词表里的话会出现在候选中；词表可以更换和取消；不认识的字不影响其他地名。
 void testVocabulary(const std::string& wav, const std::string& said) {
     std::printf("[asr vocabulary]\n");
-    Adapter ad("none", "vosk", {}, wav);
+    Adapter ad("none", "sherpa-onnx", {}, wav);
     if (!ad.a) { CHECK(false); return; }
     const auto candidates = [&] {
         std::uint64_t id = 0;
@@ -258,7 +269,7 @@ void testVocabulary(const std::string& wav, const std::string& said) {
 
 // 有词表时，静音里也不会凑出一句话。
 void testVocabularySilence() {
-    Adapter ad("none", "vosk", {}, silenceWav());
+    Adapter ad("none", "sherpa-onnx", {}, silenceWav());
     if (!ad.a) { CHECK(false); return; }
     p1_voice_set_vocabulary(ad.a, "开始导航\n停止导航", "");
     std::uint64_t id = 0;
@@ -305,18 +316,18 @@ void testListenCancel(const char* asr, const std::string& wav) {
 // 回归：在 LISTEN_RESULT 回调里立即发起下一次识别必须被接受（曾因先发事件后清“在途”标记而返回 BUSY）。
 void testListenBackToBack(const std::string& wav) {
     std::printf("[asr back-to-back listen]\n");
-    Adapter ad("none", "vosk", {}, wav);
+    Adapter ad("none", "sherpa-onnx", {}, wav);
     if (!ad.a) { CHECK(false); return; }
     std::atomic<int> rc{1};
     std::atomic<std::uint64_t> second{0};
     P1VoiceAdapter* raw = ad.a;
-    ad.rec.hook = [&](const P1VoiceEvent* e) {
+    ad.rec.setHook([&](const P1VoiceEvent* e) {
         if (e->type == P1_VOICE_EVENT_LISTEN_RESULT && second.load() == 0) {
             std::uint64_t id = 0;
             rc = p1_voice_listen(raw, 15000, &id);
             second = id ? id : ~0ull;
         }
-    };
+    });
     std::uint64_t first = 0;
     CHECK(p1_voice_listen(ad.a, 15000, &first) == P1_VOICE_OK);
     CHECK(ad.rec.waitTerminal(first, 60s));
@@ -327,19 +338,48 @@ void testListenBackToBack(const std::string& wav) {
         CHECK(ad.rec.find(P1_VOICE_EVENT_LISTEN_RESULT, second.load()) != nullptr);
     }
     ad.close();
-    ad.rec.hook = nullptr;
+    ad.rec.setHook(nullptr);
+}
+
+// 创建后马上 listen：模型还在载入就已开始录音，开头的话不会丢；载入期间可以取消。
+void testListenWhileLoading(const std::string& wav, const std::string& said) {
+    std::printf("[asr listen while loading]\n");
+    {
+        Adapter ad("none", "sherpa-onnx", {}, wav, nullptr, true);
+        if (!ad.a) { CHECK(false); return; }
+        std::uint64_t id = 0;
+        CHECK(p1_voice_listen(ad.a, 15000, &id) == P1_VOICE_OK);
+        CHECK(ad.rec.waitTerminal(id, 60s));
+        const Event* r = ad.rec.find(P1_VOICE_EVENT_LISTEN_RESULT, id);
+        CHECK(r && r->text.find(said) != std::string::npos);
+        std::lock_guard<std::mutex> lock(ad.rec.m);
+        int started = -1, ready = -1, at = 0;
+        for (const auto& e : ad.rec.events) {
+            if (e.type == P1_VOICE_EVENT_LISTEN_STARTED) started = at;
+            if (e.type == P1_VOICE_EVENT_SERVICE_READY && e.text.rfind("asr=", 0) == 0) ready = at;
+            ++at;
+        }
+        CHECK(started >= 0 && started < ready);
+    }
+    Adapter ad("none", "sherpa-onnx", {}, wav, nullptr, true);
+    if (!ad.a) { CHECK(false); return; }
+    std::uint64_t id = 0;
+    CHECK(p1_voice_listen(ad.a, 15000, &id) == P1_VOICE_OK);
+    CHECK(p1_voice_cancel(ad.a, id) == P1_VOICE_OK);
+    CHECK(ad.rec.waitTerminal(id, 10s));
+    CHECK(ad.rec.find(P1_VOICE_EVENT_LISTEN_CANCELLED, id) != nullptr);
 }
 
 void testMissingModel() {
     std::printf("[missing model]\n");
-    // 资源目录只含 Piper 与音色、缺少 Vosk 模型：识别不可用，播报仍可用。
+    // 资源目录只含 Piper 与音色、缺少识别模型：识别不可用，播报仍可用。
     const fs::path partial = tmpDir() / "no-asr-model";
     fs::create_directories(partial);
     const fs::path real = fs::path(P1_VOICE_TEST_RESOURCES);
     fs::create_directory_symlink(real / "piper", partial / "piper");
     fs::create_directory_symlink(real / "piper-voice", partial / "piper-voice");
     const std::string empty = partial.string();
-    Adapter ad("piper", "vosk", (tmpDir() / "degraded.wav").string(), {}, empty.c_str());
+    Adapter ad("piper", "sherpa-onnx", (tmpDir() / "degraded.wav").string(), {}, empty.c_str());
     CHECK(ad.a != nullptr);
     if (!ad.a) return;
     CHECK(ad.ready());
@@ -362,15 +402,15 @@ void testDestroyInCallback() {
     Adapter ad("piper", "none", out);
     std::atomic<int> rc{1};
     P1VoiceAdapter* raw = ad.a;
-    ad.rec.hook = [&](const P1VoiceEvent* e) {
+    ad.rec.setHook([&](const P1VoiceEvent* e) {
         if (e->type == P1_VOICE_EVENT_SPEAK_FINISHED) rc = p1_voice_destroy(raw);
-    };
+    });
     std::uint64_t id = 0;
     p1_voice_speak(ad.a, "测试", 0, &id);
     CHECK(ad.rec.waitTerminal(id));
     std::this_thread::sleep_for(100ms);
     CHECK(rc.load() == P1_VOICE_ERR_IN_CALLBACK);
-    ad.rec.hook = nullptr;
+    ad.rec.setHook(nullptr);
 }
 
 void testArguments() {
@@ -415,7 +455,7 @@ void testMicrophoneUnavailable() {
     setenv("PULSE_SERVER", "unix:/nonexistent/p1-denied", 1);
     CHECK(p1_voice_check_microphone(name, sizeof name) != P1_VOICE_OK);
     {
-        Adapter ad("none", "vosk");
+        Adapter ad("none", "sherpa-onnx");
         if (ad.a) {
             std::uint64_t id = 0;
             CHECK(p1_voice_listen(ad.a, 2000, &id) == P1_VOICE_OK);
@@ -437,15 +477,16 @@ int main() {
     testMissingModel();
     testDestroyInCallback();
     testMicrophoneUnavailable();
-    CHECK(backendCompiled("piper") && backendCompiled("vosk"));
+    CHECK(backendCompiled("piper") && backendCompiled("sherpa-onnx"));
     testTtsBackend("piper");
     testDestroyWhileSpeaking("piper");
     const std::string cmd = synthToWav("piper", "开始导航", "cmd-piper.wav");
     CHECK(!cmd.empty());
     if (!cmd.empty()) {
-        testAsrBackend("vosk", cmd, "开始导航");
-        testAsrSilence("vosk");
-        testListenCancel("vosk", cmd);
+        testAsrBackend("sherpa-onnx", cmd, "开始导航");
+        testAsrSilence("sherpa-onnx");
+        testListenCancel("sherpa-onnx", cmd);
+        testListenWhileLoading(cmd, "开始导航");
         const std::string place = synthToWav("piper", "导航到黄鹤楼", "place-piper.wav");
         testVocabulary(place, "导航到黄鹤楼");
         testVocabularySilence();

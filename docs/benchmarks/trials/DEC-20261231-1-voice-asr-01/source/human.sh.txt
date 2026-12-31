@@ -1,0 +1,4 @@
+#!/bin/bash
+# human.sh <名称> <方案> <清单 tune|test|nav> <份数>：真人录音；参数经环境变量传入。
+R=<草稿目录>/res; B=<草稿目录>/trial-build; n=$1; export P1_TRIAL_ASR=$2
+for i in $(seq 0 $(($4-1))); do $B/asr-trial run $R/mag/$3.tsv $R/h-$3-$n-$i.out $i $4 $R/hints.txt >/dev/null 2>$R/h-$3-$n-$i.err & done; wait

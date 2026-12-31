@@ -1,0 +1,480 @@
+normal	0000	place	导航到弘毅大酒店	导航到弘一大酒店 / 导航到红一大酒店 / 导航道红一大酒店	对	15.35	navigateTo	弘毅大酒店	
+normal	0006	place	我想去中国移民管理	我想去中国移民管理 / 我想去中国移民馆	对	0.30	navigateTo	中国移民管理	
+normal	0012	place	终点设为普洛斯蔡甸物流园	终点设为普洛寺蔡电物流园 / 终点设为普洛斯菜店物流	对	1.86	setDestination	普洛斯蔡甸物流园	
+normal	0018	place	蔡甸区第六小学在哪	蔡甸区第一六小学在哪 / 菜店区第一六小学在哪	问对	7.82	findNearby	蔡甸区第六小学	
+normal	0024	place	从日本教师住宅旧址出发	从日本交市住宅旧址出发 / 从日本教师住宅旧址出发 / 从日本焦氏住宅旧址出发	对	0.45	setStart	日本教师住宅旧址	
+normal	0030	place	导航到梅园教工食堂	导航到梅园教公食堂 / 导航到梅园教工食堂 / 导航道梅园教工食堂	对	0.47	navigateTo	梅园教工食堂	
+normal	0036	place	我想去火瀑椒麻火锅	我想去火铺叫马火锅 / 我想去火扑叫马火锅	对	1.38	navigateTo	火瀑椒麻火锅	
+normal	0042	place	终点设为悦网咖	终点设为越网咖 / 终点设为悦网咖 / 钟点社为月网咖	对	0.44	setDestination	悦网咖	
+normal	0048	place	艾盛酒店在哪	爱生酒店在哪	对	2.37	findNearby	艾盛酒店	
+normal	0054	place	从图书馆南区分管出发	从图书馆南区分馆出发	对	4.32	setStart	图书馆南区分管	
+normal	0060	place	导航到武汉杂技厅	导航到武汉杂技厅	对	0.23	navigateTo	武汉杂技厅	
+normal	0066	place	我想去揽虹亭	我想去揽江亭	无	0.61	navigateTo		
+normal	0072	place	终点设为南苑超市	终点设为南苑超市 / 钟点社为南苑超市	对	0.20	setDestination	南苑超市	
+normal	0078	place	胡记老字号车行在哪	胡姬老字好车行在哪 / 胡姬老字号车行在哪	对	2.14	findNearby	胡记老字号车行	
+normal	0084	place	从园艺林学学院北楼出发	从远意林学学院北楼出发 / 从园艺林学学院北楼出发 / 从原意林学学院北楼出发	对	12.71	setStart	园艺林学学院北楼	
+normal	0090	place	导航到荆楚雄风碑	导航到金驴熊熊凤碑 / 导航到金驴熊熊凤飞 / 导航道金驴熊熊凤飞	无	1.66	navigateTo		
+normal	0096	place	我想去历史学院	我想去历史学院	对	0.25	navigateTo	历史学院	
+normal	0102	place	终点设为钵钵鸡	终点设为钵波机 / 终点设为钵钵鸡 / 钟点社为波波机	对	0.44	setDestination	钵钵鸡	
+normal	0108	place	洪山区英格中学在哪	洪山区应阁中学在哪 / 洪山区英格中学在哪 / 洪山区应格中学在哪	对	5.86	findNearby	洪山区英格中学	
+normal	0114	place	从泡泡玛特出发	从泡泡马特出发 / 从泡泡玛特出发	对	0.78	setStart	泡泡玛特	
+normal	0120	place	导航到经济与管理学院	导航到经济与管理学院 / 导航道经济与管理学院	对	0.29	navigateTo	经济与管理学院	
+normal	0126	place	我想去卓刀泉中学警务室	我想区掇刀泉中学景武士 / 我想去卓刀泉中学警务室 / 我想驱逐刀全中学景武士	问对	4.72	navigateTo	卓刀泉中学警务室	
+normal	0132	place	终点设为蔡甸区体育局	终点社为蔡甸区体育局 / 钟点社为菜滇区体育局	对	0.16	setDestination	蔡甸区体育局	
+normal	0138	place	珞珈讲坛在哪	骆嘉讲坛在哪 / 骆家讲坛在哪	对	2.81	findNearby	珞珈讲坛	
+normal	0144	place	从青菱街道办事处出发	从清陵界道办事处出发 / 从清临界到办事处出发 / 从轻灵界到办事处出发	对	1.09	setStart	青菱街道办事处	
+normal	0150	command	开始导航	开始导航	对	0.04	startNavigation		
+normal	0156	command	暂停一下	暂停一下	对	0.04	pauseNavigation		
+normal	0162	command	还要多久	还要多久	对	0.05	askRemaining		
+normal	0168	command	打开语音播报	打开语音播报	对	0.07	voiceGuidanceOn		
+normal	0174	command	清除路线	清除路线	对	0.03	clearRoute		
+normal	0180	command	夜间模式	夜间模式	对	0.03	darkTheme		
+normal	0186	nearby	离我最近的医院在哪里	离我最近的医院在哪里 / 离我最近的医院在哪	对	12.99	findNearby	武汉市中医医院汉口院区	
+normal	0192	nearby	最近的充电站	最近的充电站 / 最近得充电站	对	47.20	findNearby	蔚来换电站	
+normal	0198	absent	终点设为小雁塔	终点设微小烟塔 / 终点设为小烟塔 / 钟点设微小烟塔	对	1.13	setDestination		
+normal	0204	absent	日月潭在哪	日月潭在哪	对	0.54	findNearby		
+normal	0210	absent	从岳麓书院出发	从岳路数院出发 / 从月露宿院出发 / 从月录书院出发	对	1.92	setStart		
+normal	0216	other	你昨天几点睡的	你昨天几点睡的	对	0.19			
+normal	0222	other	我们等会儿再出发吧时间还早	我们等会儿再出发吧时间还早 / 我们等会儿再出发把时间还早	对	0.12			
+normal	0228	other	你听见我说话了吗	你听见我说话了吗	对	0.09			
+normal	0234	other	他现在不在家	他现在不在家	对	0.10			
+high	0000	place	导航到弘毅大酒店	导航到弘益大酒店 / 导航到弘毅大酒 / 导航道弘毅大酒	问对	2.27	navigateTo	弘毅大酒店	
+high	0006	place	我想去中国移民管理	我想去中国移民管理	对	0.18	navigateTo	中国移民管理	
+high	0012	place	终点设为普洛斯蔡甸物流园	终点设为普洛四菜滇物流园 / 终点设为普洛斯菜滇物流园 / 终点设为普洛斯蔡滇物流园	对	1.49	setDestination	普洛斯蔡甸物流园	
+high	0018	place	蔡甸区第六小学在哪	蔡甸区第六小学在哪 / 菜店区第一六小学在哪	对	0.21	findNearby	蔡甸区第六小学	
+high	0024	place	从日本教师住宅旧址出发	从日本郊市住宅旧址出发 / 从日本教师住宅旧址出发 / 从日本交涉住宅旧址出发	对	0.44	setStart	日本教师住宅旧址	
+high	0030	place	导航到梅园教工食堂	导航到梅园教公食堂 / 导航到梅园教工食堂	对	0.51	navigateTo	梅园教工食堂	
+high	0036	place	我想去火瀑椒麻火锅	我想去火铺叫马火锅 / 我想去火扑叫麻火锅	对	2.27	navigateTo	火瀑椒麻火锅	
+high	0042	place	终点设为悦网咖	终点设为月网咖 / 钟点社会越网咖	对	0.64	setDestination	悦网咖	
+high	0048	place	艾盛酒店在哪	爱生酒店在哪	对	2.70	findNearby	艾盛酒店	
+high	0054	place	从图书馆南区分管出发	从图书馆南区分管出发 / 从图书馆南区分馆出发	对	0.20	setStart	图书馆南区分管	
+high	0060	place	导航到武汉杂技厅	导航到武汉杂技厅	对	0.25	navigateTo	武汉杂技厅	
+high	0066	place	我想去揽虹亭	我想驱揽江亭 / 我想去揽江亭	无	1.40	navigateTo		
+high	0072	place	终点设为南苑超市	终点设为南苑超市 / 钟点社为南苑超市	对	0.18	setDestination	南苑超市	
+high	0078	place	胡记老字号车行在哪	胡姬老字号车型在哪	对	0.94	findNearby	胡记老字号车行	
+high	0084	place	从园艺林学学院北楼出发	从远艺灵学学院北楼出发 / 从远意灵学学院北楼出发	对	23.54	setStart	园艺林学学院北楼	
+high	0090	place	导航到荆楚雄风碑	导航到敬鲤熊熊凤碑 / 导航到距离熊熊凤飞 / 导航道距离熊熊凤碑	无	1.84	navigateTo		
+high	0096	place	我想去历史学院	我想去历史学院	对	0.20	navigateTo	历史学院	
+high	0102	place	终点设为钵钵鸡	终点设为波钵击 / 终点设为钵钵鸡 / 钟点社为波波机	对	0.43	setDestination	钵钵鸡	
+high	0108	place	洪山区英格中学在哪	洪山区英阁中学在哪 / 洪山区英格中学在哪 / 红山区英格中学在哪	对	3.97	findNearby	洪山区英格中学	
+high	0114	place	从泡泡玛特出发	从跑泡马特出发 / 从泡泡玛特出发 / 从跑跑马特出发	对	0.47	setStart	泡泡玛特	
+high	0120	place	导航到经济与管理学院	导航到经济与管理学院 / 导航道经济与管理学院	对	0.27	navigateTo	经济与管理学院	
+high	0126	place	我想去卓刀泉中学警务室	我想驱着刀全中雪景武士 / 我想去卓刀泉中学警 / 我想驱逐刀泉中学景武士	问对	0.60	navigateTo	卓刀泉中学警务室	
+high	0132	place	终点设为蔡甸区体育局	终点社为蔡甸区体育局 / 终点设为菜滇区体育 / 钟点社为菜滇区体育局	对	0.20	setDestination	蔡甸区体育局	
+high	0138	place	珞珈讲坛在哪	骆嘉讲坛在哪 / 骆家讲坛在哪	对	1.63	findNearby	珞珈讲坛	
+high	0144	place	从青菱街道办事处出发	重庆临界道办事处出发 / 重庆临界到办事处出发	对	1.22	setStart	青菱街道办事处	
+high	0150	command	开始导航	开始导航	对	0.04	startNavigation		
+high	0156	command	暂停一下	暂停一下	对	0.04	pauseNavigation		
+high	0162	command	还要多久	还要多久	对	0.05	askRemaining		
+high	0168	command	打开语音播报	打开语音播报	对	0.07	voiceGuidanceOn		
+high	0174	command	清除路线	清除路线	对	0.03	clearRoute		
+high	0180	command	夜间模式	夜间模式 / 业界模式	对	0.05	darkTheme		
+high	0186	nearby	离我最近的医院在哪里	离我最近的医院在哪里	对	16.34	findNearby	武汉市中医医院汉口院区	
+high	0192	nearby	最近的充电站	最近的充电站	对	23.29	findNearby	蔚来换电站	
+high	0198	absent	终点设为小雁塔	终点设微小烟塔 / 钟点社微小烟塔	对	1.26	setDestination		
+high	0204	absent	日月潭在哪	日月潭在哪	对	0.76	findNearby		
+high	0210	absent	从岳麓书院出发	从岳麓树院出发 / 从月录书院出发	对	1.00	setStart		
+high	0216	other	你昨天几点睡的	你昨天几点睡的	对	0.17			
+high	0222	other	我们等会儿再出发吧时间还早	我们等会儿再出发吧时间还早 / 我们等会儿再出发把时间还早	对	0.13			
+high	0228	other	你听见我说话了吗	你听见我说话了吗	对	0.10			
+high	0234	other	他现在不在家	他现在不在家	对	0.07			
+low	0000	place	导航到弘毅大酒店	导航到弘益大酒店 / 导航到弘毅大酒店	对	2.78	navigateTo	弘毅大酒店	
+low	0006	place	我想去中国移民管理	我想去中国移民管理	对	0.21	navigateTo	中国移民管理	
+low	0012	place	终点设为普洛斯蔡甸物流园	终点设为普洛斯菜甸物流园 / 终点设为普洛斯菜滇物流园 / 钟点社为普洛斯菜滇物流园	对	3.53	setDestination	普洛斯蔡甸物流园	
+low	0018	place	蔡甸区第六小学在哪	蔡甸区第一六小学在哪 / 太电区第一六小学在哪 / 太便区第一六小学在哪	问对	14.50	findNearby	蔡甸区第六小学	
+low	0024	place	从日本教师住宅旧址出发	从日本郊市住宅旧址出发 / 从日本教室住宅旧址出发	对	2.09	setStart	日本教师住宅旧址	
+low	0030	place	导航到梅园教工食堂	导航到梅园教工食堂	对	0.28	navigateTo	梅园教工食堂	
+low	0036	place	我想去火瀑椒麻火锅	我想去火扑椒麻火锅 / 我想驱火扑椒麻火锅	对	1.11	navigateTo	火瀑椒麻火锅	
+low	0042	place	终点设为悦网咖	终点设位阅网咖 / 钟点社未悦网咖 / 钟点社卫月网咖	对	0.43	setDestination	悦网咖	
+low	0048	place	艾盛酒店在哪	爱生酒店在哪	对	2.93	findNearby	艾盛酒店	
+low	0054	place	从图书馆南区分管出发	从图书馆南区分馆出发	对	6.28	setStart	图书馆南区分管	
+low	0060	place	导航到武汉杂技厅	导航到武汉杂技厅	对	0.18	navigateTo	武汉杂技厅	
+low	0066	place	我想去揽虹亭	我想去懒江亭 / 我想去揽江庭	无	1.25	navigateTo		
+low	0072	place	终点设为南苑超市	终点社为南苑超市 / 钟点社为南苑超市	对	0.16	setDestination	南苑超市	
+low	0078	place	胡记老字号车行在哪	胡姬老子好车行在哪 / 胡姬老字号车行在哪	对	1.51	findNearby	胡记老字号车行	
+low	0084	place	从园艺林学学院北楼出发	从远艺林学学院北楼出发 / 从远意林学学院北楼出发	对	17.81	setStart	园艺林学学院北楼	
+low	0090	place	导航到荆楚雄风碑	导航到金驴雄雄风碑 / 导航到尽离熊熊峰碑 / 导航道近离熊熊峰背	无	2.76	navigateTo		
+low	0096	place	我想去历史学院	我想去历师学院 / 我想去历史学院 / 我想去力士学院	对	12.13	navigateTo	历史学院	
+low	0102	place	终点设为钵钵鸡	终点设为钵波机 / 终点设为钵钵鸡 / 钟点社为波波机	对	0.42	setDestination	钵钵鸡	
+low	0108	place	洪山区英格中学在哪	洪山区英阁中学在哪 / 洪山区英格中学在哪	对	3.90	findNearby	洪山区英格中学	
+low	0114	place	从泡泡玛特出发	从跑泡马特出发 / 从泡泡玛特出发	对	0.46	setStart	泡泡玛特	
+low	0120	place	导航到经济与管理学院	导航到经济与管理学院 / 导航道经济与管理学院	对	0.21	navigateTo	经济与管理学院	
+low	0126	place	我想去卓刀泉中学警务室	我想去卓道泉中雪景武士 / 我想去卓道全中学景武士 / 我想驱逐到泉中雪景武士	对	5.70	navigateTo	卓刀泉中学警务室	
+low	0132	place	终点设为蔡甸区体育局	终点社为蔡甸区体育局 / 钟点社为菜滇区体育局	对	0.23	setDestination	蔡甸区体育局	
+low	0138	place	珞珈讲坛在哪	骆嘉讲坛在哪 / 骆家讲坛在哪	对	1.19	findNearby	珞珈讲坛	
+low	0144	place	从青菱街道办事处出发	从青林界道办事处出发 / 从轻临界到办事处出发	对	1.58	setStart	青菱街道办事处	
+low	0150	command	开始导航	开始导航	对	0.04	startNavigation		
+low	0156	command	暂停一下	暂停一下	对	0.05	pauseNavigation		
+low	0162	command	还要多久	还要多久	对	0.04	askRemaining		
+low	0168	command	打开语音播报	打开语音播报	对	0.05	voiceGuidanceOn		
+low	0174	command	清除路线	清除路线	对	0.03	clearRoute		
+low	0180	command	夜间模式	夜间模式 / 业界模式	对	0.03	darkTheme		
+low	0186	nearby	离我最近的医院在哪里	离我最近的医院在哪里 / 离我最近的医院在哪	对	11.35	findNearby	武汉市中医医院汉口院区	
+low	0192	nearby	最近的充电站	最近的充电站	对	25.19	findNearby	蔚来换电站	
+low	0198	absent	终点设为小雁塔	终点设微小烟塔 / 终点设为小烟塔 / 钟点社微小烟塔	对	2.28	setDestination		
+low	0204	absent	日月潭在哪	日月潭在哪	对	0.55	findNearby		
+low	0210	absent	从岳麓书院出发	从岳麓树院出发 / 从月陆树院出发 / 从越陆树院出发	对	1.78	setStart		
+low	0216	other	你昨天几点睡的	你昨天几点睡的	对	0.07			
+low	0222	other	我们等会儿再出发吧时间还早	我们等会儿再出发吧时间还早 / 我们等会儿再出发把时间还早	对	0.09			
+low	0228	other	你听见我说话了吗	你听见我说话了吗	对	0.08			
+low	0234	other	他现在不在家	他现在不在家	对	0.09			
+noisy	0000	place	导航到弘毅大酒店	导航到弘一大酒店 / 导航到红一大酒店	对	5.68	navigateTo	弘毅大酒店	
+noisy	0006	place	我想去中国移民管理	我想去中国移民管理 / 我想去中国移民馆里	对	0.22	navigateTo	中国移民管理	
+noisy	0012	place	终点设为普洛斯蔡甸物流园	终点设为普洛寺蔡电物流园 / 终点设为普洛斯菜店物流园	对	1.43	setDestination	普洛斯蔡甸物流园	
+noisy	0018	place	蔡甸区第六小学在哪	蔡甸区第一六小学在哪 / 菜店区第一六小学在哪	问对	8.33	findNearby	蔡甸区第六小学	
+noisy	0024	place	从日本教师住宅旧址出发	从日本交市住宅旧址出发 / 从日本教师住宅旧址出发 / 从日本焦氏住宅旧址出发	对	0.51	setStart	日本教师住宅旧址	
+noisy	0030	place	导航到梅园教工食堂	导航到梅园教公食堂 / 导航到梅园教工食堂	对	0.58	navigateTo	梅园教工食堂	
+noisy	0036	place	我想去火瀑椒麻火锅	我想去火扑叫马火锅	对	0.70	navigateTo	火瀑椒麻火锅	
+noisy	0042	place	终点设为悦网咖	终点社会越往看 / 终点设为月网咖 / 终点社会越网咖	问对	0.64	setDestination	悦网咖	
+noisy	0048	place	艾盛酒店在哪	爱生酒店在哪	对	2.04	findNearby	艾盛酒店	
+noisy	0054	place	从图书馆南区分管出发	从图书馆南区分馆出发	对	4.05	setStart	图书馆南区分管	
+noisy	0060	place	导航到武汉杂技厅	导航到武汉杂技厅	对	0.18	navigateTo	武汉杂技厅	
+noisy	0066	place	我想去揽虹亭	我想去揽江亭	无	0.66	navigateTo		
+noisy	0072	place	终点设为南苑超市	终点设为南苑超市 / 钟点社为南苑超市	对	0.22	setDestination	南苑超市	
+noisy	0078	place	胡记老字号车行在哪	古籍老字豪车行在哪 / 无极老字号车行在哪 / 估计老字号车行在哪	问对	2.62	findNearby	胡记老字号车行	
+noisy	0084	place	从园艺林学学院北楼出发	从远艺林学学院北楼出发 / 从园艺林学学院北楼出发 / 从原意林学学院北楼出发	对	11.66	setStart	园艺林学学院北楼	
+noisy	0090	place	导航到荆楚雄风碑	导航到金鱼熊熊凤杯 / 导航到金鱼熊熊凤飞 / 导航道金鱼熊熊凤杯	无	3.17	navigateTo		
+noisy	0096	place	我想去历史学院	我想去历史学院	对	0.15	navigateTo	历史学院	
+noisy	0102	place	终点设为钵钵鸡	终点设为钵钵机 / 终点设为钵钵鸡 / 重点社为波波机	对	0.47	setDestination	钵钵鸡	
+noisy	0108	place	洪山区英格中学在哪	洪山区应阁中学在哪 / 洪山区英格中学在哪 / 红山区应格中学在哪	对	3.80	findNearby	洪山区英格中学	
+noisy	0114	place	从泡泡玛特出发	从泡泡马特出发 / 从泡泡玛特出发	对	0.41	setStart	泡泡玛特	
+noisy	0120	place	导航到经济与管理学院	导航到经济与管理学院 / 导航道经济与管理学院	对	0.18	navigateTo	经济与管理学院	
+noisy	0126	place	我想去卓刀泉中学警务室	我想去涿刀泉州学景武市 / 我想去卓刀泉中学警 / 我想驱逐刀全中学景武士	问对	0.49	navigateTo	卓刀泉中学警务室	
+noisy	0132	place	终点设为蔡甸区体育局	终点社为蔡甸区体育局 / 终点设为菜滇区体育局 / 钟点社为菜滇区体育局	对	0.20	setDestination	蔡甸区体育局	
+noisy	0138	place	珞珈讲坛在哪	骆嘉讲坛在哪 / 骆家讲坛在哪	对	1.22	findNearby	珞珈讲坛	
+noisy	0144	place	从青菱街道办事处出发	从清陵街道办事处出发 / 从轻零届到班时处出发 / 从轻灵界到班时处出发	对	1.36	setStart	青菱街道办事处	
+noisy	0150	command	开始导航	开始导航	对	0.03	startNavigation		
+noisy	0156	command	暂停一下	暂停一下	对	0.04	pauseNavigation		
+noisy	0162	command	还要多久	还要多久	对	0.03	askRemaining		
+noisy	0168	command	打开语音播报	打开语音播报	对	0.05	voiceGuidanceOn		
+noisy	0174	command	清除路线	清除路线	对	0.03	clearRoute		
+noisy	0180	command	夜间模式	夜间模式	对	0.03	darkTheme		
+noisy	0186	nearby	离我最近的医院在哪里	离我最近的医院在哪里 / 离我最近的医院在哪	对	11.21	findNearby	武汉市中医医院汉口院区	
+noisy	0192	nearby	最近的充电站	最近的充电站	对	23.83	findNearby	蔚来换电站	
+noisy	0198	absent	终点设为小雁塔	终点设微小烟塔 / 终点设为小烟塔	对	1.18	setDestination		
+noisy	0204	absent	日月潭在哪	日月潭在哪	对	0.48	findNearby		
+noisy	0210	absent	从岳麓书院出发	从岳麓树院出发 / 从月陆树院出发 / 从月录树院出发	对	1.26	setStart		
+noisy	0216	other	你昨天几点睡的	你昨天几点睡的	对	0.07			
+noisy	0222	other	我们等会儿再出发吧时间还早	我们等会儿再出发吧时间还早	对	0.07			
+noisy	0228	other	你听见我说话了吗	你听见我说话了吗	对	0.07			
+noisy	0234	other	他现在不在家	他现在不在家	对	0.06			
+normal	0002	place	终点设为保卫部	终点社会保卫部 / 钟点社会保卫部	无	1.25			
+normal	0008	place	西田径场在哪	西田经城在哪 / 西田经常在哪	问对	14.36	findNearby	西田径场	
+normal	0014	place	从汉阳区车站小学出发	从汉阳去车詹小学出发 / 从汉阳去车站小学出发	无	4.15	routeBetween		
+normal	0020	place	导航到行政楼东北附楼	导航到行政楼栋北负楼 / 导航到行政楼洞北副楼	对	1.91	navigateTo	行政楼东北附楼	
+normal	0026	place	我想去珞珈山小学	我想去落嘉山小学 / 我想去骆家山小学	对	11.61	navigateTo	珞珈山小学	
+normal	0032	place	终点设为野草咖啡	终点设位野草咖啡 / 终点设为野草咖啡 / 重点设为野草咖啡	对	0.18	setDestination	野草咖啡	
+normal	0038	place	荟五教超在哪	会武交抄在哪 / 会武交钞在哪	对	0.82	findNearby	荟五教超	
+normal	0044	place	从红墙琴园酒店出发	从红强情园酒店出发 / 从红墙琴园酒店出发 / 丛红强秦元酒店出发	对	1.74	setStart	红墙琴园酒店	
+normal	0050	place	导航到湖北省科学图书馆	导航到湖北省科学图书馆 / 导航到湖北省课学图书馆	对	0.19	navigateTo	湖北省科学图书馆	
+normal	0056	place	我想去硚口区崇仁路小学	我想去硚口去崇仁路小学 / 我想去桥口去崇仁路小学	对	7.63	navigateTo	硚口区崇仁路小学	
+normal	0062	place	终点设为武汉市第十六中学	终点设为武汉市第十六中学 / 钟点社为武汉市第十六中学	对	0.17	setDestination	武汉市第十六中学	
+normal	0068	place	湯湖公園在哪	仓湖公园在哪 / 汤湖公园在哪	问对	4.64	findNearby	湯湖公園	
+normal	0074	place	从莲华寺出发	从莲华寺出发	对	0.22	setStart	莲华寺	
+normal	0080	place	导航到襄阳牛杂面	导航到向阳牛杂面 / 导航道向阳牛杂面	对	2.81	navigateTo	襄阳牛杂面	
+normal	0086	place	我想去钟家村电信局	我想去钟嘉村电新局 / 我想去钟家村电信局 / 我想去钟家村电新局	对	0.68	navigateTo	钟家村电信局	
+normal	0092	place	终点设为醉江澜融味餐厅	重点设为醉江兰荣味餐厅 / 重点社为醉江澜融味餐厅 / 重点社为最江南荣卫餐厅	对	6.26	setDestination	醉江澜融味餐厅	
+normal	0098	place	百世邻里在哪	百事邻里在哪 / 百世邻里在哪	对	0.65	findNearby	百世邻里	
+normal	0104	place	从恒银广场出发	从恒盈广场出发 / 从横盈广场出发	对	1.19	setStart	恒银广场	
+normal	0110	place	导航到武昌廉政文化公园	导航到武昌廉政文化公园	对	0.23	navigateTo	武昌廉政文化公园	
+normal	0116	place	我想去一粟堂	我想去一宿堂 / 我想去怡素堂	对	0.86	navigateTo	一粟堂	
+normal	0122	place	终点设为川味坊	终点设为川位房 / 钟点社为川味坊 / 钟点社为川位房	对	0.86	setDestination	川味坊	
+normal	0128	place	楼千里在哪	楼千里在哪	对	0.22	findNearby	楼千里	
+normal	0134	place	从洪山文化大厦出发	从洪山文化大厦出发	对	0.22	setStart	洪山文化大厦	
+normal	0140	place	导航到毛泽东词亭	导航到毛泽东次亭 / 导航到毛泽东词亭 / 导航到毛泽东辞亭	对	0.34	navigateTo	毛泽东词亭	
+normal	0146	place	我想去又合书舍	我想去右合树舍 / 我想去又合宿舍 / 我想去幼禾树舍	对	1.10	navigateTo	又合书舍	
+normal	0152	command	停止导航	停止导航	对	0.04	stopNavigation		
+normal	0158	command	重新规划路线	重新规划路线	对	0.07	reroute		
+normal	0164	command	缩小地图	缩小地图	对	0.05	zoomOut		
+normal	0170	command	从这里出发	从这里出发	对	0.04	setStartToMyLocation		
+normal	0176	command	路线总览	陆仙总览 / 陆仙宗	对	0.05	routeOverview		
+normal	0182	command	深色模式	深色模式 / 深色魔师	对	0.03	darkTheme		
+normal	0188	nearby	导航到最近的加油站	导航到最近的加油站 / 导航道最近的加油站	对	14.00	navigateToNearby	中国石化加油站	
+normal	0194	nearby	附近的银行	附近的银行	对	7.45	findNearby	中国农业银行	
+normal	0200	absent	从青城山出发	从青城山出发	对	0.64	setStart		
+normal	0206	absent	导航到环球影城	导航到环球影城 / 导航道环球影城	对	1.18	navigateTo		
+normal	0212	absent	我想去秦淮河	我想去秦淮河	对	0.61	navigateTo		
+normal	0218	other	这个菜有点咸	这个菜有点咸	对	0.07			
+normal	0224	other	别忘了带身份证	别忘了带身份证	对	0.03			
+normal	0230	other	把音乐关小一点	把音乐关小一点	对	0.12			
+normal	0236	other	帮我拿一下手机	帮我拿一下手机	对	0.06			
+high	0002	place	终点设为保卫部	终点设喂宝未卜 / 终点设为保卫部 / 终点社会保胃部	对	0.93	setDestination	保卫部	
+high	0008	place	西田径场在哪	西田经厂在哪 / 西田经常在哪	对	1.14	findNearby	西田径场	
+high	0014	place	从汉阳区车站小学出发	从汉阳去车站小学出发 / 从汉阳区车站小学出发	无	4.40	routeBetween		
+high	0020	place	导航到行政楼东北附楼	导航到行政楼栋北负楼 / 导航到行政楼东北府楼 / 导航到行政楼东北副楼	对	2.08	navigateTo	行政楼东北附楼	
+high	0026	place	我想去珞珈山小学	我想去骆家山小学	对	4.90	navigateTo	珞珈山小学	
+high	0032	place	终点设为野草咖啡	重点设为野草咖啡 / 终点设为野草咖啡	对	0.25	setDestination	野草咖啡	
+high	0038	place	荟五教超在哪	会武教抄在哪 / 会武教超在哪 / 会武交钞在哪	对	1.71	findNearby	荟五教超	
+high	0044	place	从红墙琴园酒店出发	从红强情缘酒店出发 / 从红墙琴园酒店出发 / 从红墙情缘酒店出发	对	1.76	setStart	红墙琴园酒店	
+high	0050	place	导航到湖北省科学图书馆	导航到湖北省客学图书馆 / 导航到湖北省科学图书馆	对	3.87	navigateTo	湖北省科学图书馆	
+high	0056	place	我想去硚口区崇仁路小学	我想去硚口区崇仁路小学 / 我想去桥口去崇仁路小学	对	0.26	navigateTo	硚口区崇仁路小学	
+high	0062	place	终点设为武汉市第十六中学	终点设为武汉市第十六中学 / 钟点社为武汉市第十六中学	对	0.19	setDestination	武汉市第十六中学	
+high	0068	place	湯湖公園在哪	汤湖公园在哪	对	0.20	findNearby	湯湖公園	
+high	0074	place	从莲华寺出发	从莲华寺出发	对	0.18	setStart	莲华寺	
+high	0080	place	导航到襄阳牛杂面	导航到向阳牛杂面 / 导航道向阳牛杂面	对	1.41	navigateTo	襄阳牛杂面	
+high	0086	place	我想去钟家村电信局	我想去钟嘉村电心局 / 我想去钟家村电信局 / 我想去钟家村电新局	对	0.73	navigateTo	钟家村电信局	
+high	0092	place	终点设为醉江澜融味餐厅	重点设为醉江南融味餐厅 / 终点设为醉江兰荣卫餐厅 / 重点设为醉江兰荣卫餐厅	对	16.03	setDestination	醉江澜融味餐厅	
+high	0098	place	百世邻里在哪	百事邻里在哪 / 百世邻里在哪	对	0.64	findNearby	百世邻里	
+high	0104	place	从恒银广场出发	从很盈广场出发 / 从横盈广场出发	对	1.52	setStart	恒银广场	
+high	0110	place	导航到武昌廉政文化公园	导航到武昌廉政文化公园	对	0.20	navigateTo	武昌廉政文化公园	
+high	0116	place	我想去一粟堂	我想去一酥堂 / 我想去怡苏堂	对	1.35	navigateTo	一粟堂	
+high	0122	place	终点设为川味坊	终点设未川未防 / 终点设为川未防 / 钟点社未穿为防	对	1.16	setDestination	川味坊	
+high	0128	place	楼千里在哪	楼千里在哪	对	0.15	findNearby	楼千里	
+high	0134	place	从洪山文化大厦出发	从洪山文化大厦出发	对	0.25	setStart	洪山文化大厦	
+high	0140	place	导航到毛泽东词亭	导航到茅泽洞词亭 / 导航到毛则动词停 / 导航倒毛则动词停	对	1.97	navigateTo	毛泽东词亭	
+high	0146	place	我想去又合书舍	我想去佑和叔舍 / 我想去又合书舍 / 我想去又和书舍	对	0.83	navigateTo	又合书舍	
+high	0152	command	停止导航	停止导航	对	0.04	stopNavigation		
+high	0158	command	重新规划路线	重新规划路线	对	0.05	reroute		
+high	0164	command	缩小地图	缩小地图	对	0.05	zoomOut		
+high	0170	command	从这里出发	从这里出发	对	0.05	setStartToMyLocation		
+high	0176	command	路线总览	路仙总蓝 / 陆先总拦	对	0.05	routeOverview		
+high	0182	command	深色模式	深色模式 / 深色魔石	对	0.05	darkTheme		
+high	0188	nearby	导航到最近的加油站	导航到最近的加油站 / 导航道最近的加油站	对	17.45	navigateToNearby	中国石化加油站	
+high	0194	nearby	附近的银行	附近的银行	对	4.09	findNearby	中国农业银行	
+high	0200	absent	从青城山出发	从轻城善出发 / 从轻承善出发	对	1.59	setStart		
+high	0206	absent	导航到环球影城	导航到环球影城 / 导航道环球影城	对	1.22	navigateTo		
+high	0212	absent	我想去秦淮河	我想去秦淮河	对	0.76	navigateTo		
+high	0218	other	这个菜有点咸	这个菜有点咸	对	0.10			
+high	0224	other	别忘了带身份证	别忘了带身份证	对	0.02			
+high	0230	other	把音乐关小一点	把音乐关小一点	对	0.09			
+high	0236	other	帮我拿一下手机	帮我拿一下手机	对	0.14			
+low	0002	place	终点设为保卫部	终点设会宝尾部 / 终点设为保卫部 / 终点社会保卫部	问对	0.27	setDestination	保卫部	
+low	0008	place	西田径场在哪	西田经厂在哪 / 西田金厂在哪	对	1.88	findNearby	西田径场	
+low	0014	place	从汉阳区车站小学出发	从汉阳去车站小学出发 / 从汉阳区车站小学出发	无	6.35	routeBetween		
+low	0020	place	导航到行政楼东北附楼	导航到行政楼栋被附楼 / 导航到行政楼栋被覆楼 / 导航道行征楼栋被覆楼	对	1.77	navigateTo	行政楼东北附楼	
+low	0026	place	我想去珞珈山小学	我想去骆家山小学	对	4.78	navigateTo	珞珈山小学	
+low	0032	place	终点设为野草咖啡	重点设微野草咖啡	对	0.19	setDestination	野草咖啡	
+low	0038	place	荟五教超在哪	会武娇抄在哪 / 会武交抄在哪	对	0.72	findNearby	荟五教超	
+low	0044	place	从红墙琴园酒店出发	从红墙情缘酒店出发 / 从红墙琴园酒店出发 / 从洪强秦元酒店出发	对	2.50	setStart	红墙琴园酒店	
+low	0050	place	导航到湖北省科学图书馆	导航到湖北省科学图书馆	对	0.32	navigateTo	湖北省科学图书馆	
+low	0056	place	我想去硚口区崇仁路小学	我想去硚口去崇仁路小学 / 我想去桥口去崇仁路小学	对	8.56	navigateTo	硚口区崇仁路小学	
+low	0062	place	终点设为武汉市第十六中学	终点设为武汉市第十六中学 / 钟点社为武汉市第十六中学	对	0.19	setDestination	武汉市第十六中学	
+low	0068	place	湯湖公園在哪	趟湖公园在哪 / 胖湖公园在哪	对	6.57	findNearby	湯湖公園	
+low	0074	place	从莲华寺出发	从莲华寺出发 / 从莲华司出发	对	0.23	setStart	莲华寺	
+low	0080	place	导航到襄阳牛杂面	导航到向阳牛杂面 / 导航到向阳牛达面 / 导航道向阳牛达面	对	1.87	navigateTo	襄阳牛杂面	
+low	0086	place	我想去钟家村电信局	我想去钟嘉村电新局 / 我想去钟家村电信局 / 我想去钟家村店新局	对	0.72	navigateTo	钟家村电信局	
+low	0092	place	终点设为醉江澜融味餐厅	重点设为醉江南荣味餐厅 / 重点社为醉江兰荣威餐厅	对	8.18	setDestination	醉江澜融味餐厅	
+low	0098	place	百世邻里在哪	百事邻里在哪 / 百世邻里在哪	对	0.45	findNearby	百世邻里	
+low	0104	place	从恒银广场出发	从恒盈广场出发 / 从横盈广场出发	对	0.97	setStart	恒银广场	
+low	0110	place	导航到武昌廉政文化公园	导航到武昌廉政文化公园	对	0.19	navigateTo	武昌廉政文化公园	
+low	0116	place	我想去一粟堂	我想去一宿堂	对	0.60	navigateTo	一粟堂	
+low	0122	place	终点设为川味坊	终点设位川位房 / 钟点社未川为防 / 钟点社未穿位防	对	1.62	setDestination	川味坊	
+low	0128	place	楼千里在哪	楼千里在哪	对	0.24	findNearby	楼千里	
+low	0134	place	从洪山文化大厦出发	从洪山文化大厦出发	对	0.23	setStart	洪山文化大厦	
+low	0140	place	导航到毛泽东词亭	导航到毛泽东词亭 / 导航到毛泽东辞亭	对	0.19	navigateTo	毛泽东词亭	
+low	0146	place	我想去又合书舍	我想去佑和书舍 / 我想去又合书舍 / 我想去又和书舍	对	0.61	navigateTo	又合书舍	
+low	0152	command	停止导航	停止导航	对	0.04	stopNavigation		
+low	0158	command	重新规划路线	重新规划路线	对	0.05	reroute		
+low	0164	command	缩小地图	缩小地图	对	0.04	zoomOut		
+low	0170	command	从这里出发	从这里出发	对	0.05	setStartToMyLocation		
+low	0176	command	路线总览	路线总蓝 / 路线总览	对	0.05	routeOverview		
+low	0182	command	深色模式	深色模式 / 深色魔石	对	0.03	darkTheme		
+low	0188	nearby	导航到最近的加油站	导航到最近的加油站 / 导航道最近的加油站	对	12.46	navigateToNearby	中国石化加油站	
+low	0194	nearby	附近的银行	附近的银行	对	6.51	findNearby	中国农业银行	
+low	0200	absent	从青城山出发	从青城善出发 / 从青城扇出发	对	1.43	setStart		
+low	0206	absent	导航到环球影城	导航到环球影城 / 导航道环球影城	对	1.50	navigateTo		
+low	0212	absent	我想去秦淮河	我想去秦淮河 / 我想屈秦淮河	对	1.16	navigateTo		
+low	0218	other	这个菜有点咸	这个菜有点咸	对	0.07			
+low	0224	other	别忘了带身份证	别忘了带身份证	对	0.01			
+low	0230	other	把音乐关小一点	把音乐关小一点	对	0.07			
+low	0236	other	帮我拿一下手机	帮我拿一下手机	对	0.09			
+noisy	0002	place	终点设为保卫部	终点社会保卫部 / 钟点社会保卫部	无	0.13			
+noisy	0008	place	西田径场在哪	西田经城在哪 / 西田经常在哪	问对	1.24	findNearby	西田径场	
+noisy	0014	place	从汉阳区车站小学出发	从汉阳去车詹小学出发 / 从汉阳区车站小学出发 / 从汉阳去车站小学出发	无	4.31	routeBetween		
+noisy	0020	place	导航到行政楼东北附楼	导航到行政楼栋北附楼 / 导航到行政楼洞北副楼	对	1.70	navigateTo	行政楼东北附楼	
+noisy	0026	place	我想去珞珈山小学	我想去落珈山小学 / 我想去骆家山小学	对	11.98	navigateTo	珞珈山小学	
+noisy	0032	place	终点设为野草咖啡	重点设位野草咖啡 / 终点设为野草咖啡 / 重点设备野草咖啡	对	0.29	setDestination	野草咖啡	
+noisy	0038	place	荟五教超在哪	会武交抄在哪 / 会武交钞在哪	对	0.71	findNearby	荟五教超	
+noisy	0044	place	从红墙琴园酒店出发	从红强琴园酒店出发 / 从红墙琴园酒店出发 / 从红墙芹原酒店出发	对	2.65	setStart	红墙琴园酒店	
+noisy	0050	place	导航到湖北省科学图书馆	导航到湖北省科学图书馆	对	0.17	navigateTo	湖北省科学图书馆	
+noisy	0056	place	我想去硚口区崇仁路小学	我想去硚口去崇仁路小学 / 我想去桥口去崇仁录小学	对	9.44	navigateTo	硚口区崇仁路小学	
+noisy	0062	place	终点设为武汉市第十六中学	终点设为武汉市第十六中学 / 终点社为武汉市第十六中学	对	0.25	setDestination	武汉市第十六中学	
+noisy	0068	place	湯湖公園在哪	汤湖公园在哪	对	0.24	findNearby	湯湖公園	
+noisy	0074	place	从莲华寺出发	从莲华寺出发	对	0.16	setStart	莲华寺	
+noisy	0080	place	导航到襄阳牛杂面	导航到向阳牛杂面 / 导航道向洋牛杂面	对	1.90	navigateTo	襄阳牛杂面	
+noisy	0086	place	我想去钟家村电信局	我想去钟家村电心局 / 我想去钟家村电信局	对	0.42	navigateTo	钟家村电信局	
+noisy	0092	place	终点设为醉江澜融味餐厅	重点设为醉江兰荣味餐厅 / 重点社为最江南荣卫餐厅	对	9.21	setDestination	醉江澜融味餐厅	
+noisy	0098	place	百世邻里在哪	百事邻里在哪 / 百世邻里在哪	对	0.43	findNearby	百世邻里	
+noisy	0104	place	从恒银广场出发	从恒盈广场出发 / 从横盈广场出发	对	1.08	setStart	恒银广场	
+noisy	0110	place	导航到武昌廉政文化公园	导航到武昌廉政文化公园	对	0.24	navigateTo	武昌廉政文化公园	
+noisy	0116	place	我想去一粟堂	我想去一宿堂 / 我想去怡素堂	对	0.84	navigateTo	一粟堂	
+noisy	0122	place	终点设为川味坊	终点社魏川位房 / 终点设为川位防 / 终点社为川位防	对	1.68	setDestination	川味坊	
+noisy	0128	place	楼千里在哪	楼千里在哪	对	0.20	findNearby	楼千里	
+noisy	0134	place	从洪山文化大厦出发	从洪山文化大厦出发	对	0.15	setStart	洪山文化大厦	
+noisy	0140	place	导航到毛泽东词亭	导航到毛泽东祠亭 / 导航到毛则动词停 / 导航道毛则动词停	对	1.95	navigateTo	毛泽东词亭	
+noisy	0146	place	我想去又合书舍	我想去右合树舍 / 我想去又合宿舍 / 我想去幼禾宿舍	对	1.02	navigateTo	又合书舍	
+noisy	0152	command	停止导航	停止导航	对	0.05	stopNavigation		
+noisy	0158	command	重新规划路线	重新规划路线	对	0.06	reroute		
+noisy	0164	command	缩小地图	缩小地图	对	0.04	zoomOut		
+noisy	0170	command	从这里出发	从这里出发	对	0.05	setStartToMyLocation		
+noisy	0176	command	路线总览	陆仙总来 / 陆先总来	对	0.06	routeOverview		
+noisy	0182	command	深色模式	深色模式	对	0.04	darkTheme		
+noisy	0188	nearby	导航到最近的加油站	导航到最近的加油站 / 导航道最近的加油站	对	8.10	navigateToNearby	中国石化加油站	
+noisy	0194	nearby	附近的银行	附近的银行	对	3.50	findNearby	中国农业银行	
+noisy	0200	absent	从青城山出发	从青城山出发 / 从青城扇出发	对	1.56	setStart		
+noisy	0206	absent	导航到环球影城	导航到环球影城	对	0.68	navigateTo		
+noisy	0212	absent	我想去秦淮河	我想去秦淮河	对	0.80	navigateTo		
+noisy	0218	other	这个菜有点咸	这个菜有点咸	对	0.11			
+noisy	0224	other	别忘了带身份证	别忘了带身份证	对	0.05			
+noisy	0230	other	把音乐关小一点	把音乐关小一点	对	0.06			
+noisy	0236	other	帮我拿一下手机	帮我拿一下手机	对	0.07			
+normal	0004	place	从武汉市体育局出发	从武汉市体育局出发	对	0.74	setStart	武汉市体育局	
+normal	0010	place	导航到蔡甸区太山小学	导航到蔡甸去泰善小学 / 导航到菜店去泰山小学	对	17.54	navigateTo	蔡甸区太山小学	
+normal	0016	place	我想去胡锦酒楼	我想去湖景酒楼	对	0.65	navigateTo	胡锦酒楼	
+normal	0022	place	终点设为汇和城	重点设未汇合成 / 重点社未汇合成	对	1.08	setDestination	汇和城	
+normal	0028	place	武汉市第九中学在哪	武汉市第九中学在哪	对	0.22	findNearby	武汉市第九中学	
+normal	0034	place	从洪山区南望山小学出发	从洪山区南望山小学出发 / 从洪善去南望山小学出发	对	0.25	setStart	洪山区南望山小学	
+normal	0040	place	导航到小湖口休养所	导航到小湖口休养所	对	0.17	navigateTo	小湖口休养所	
+normal	0046	place	我想去孙中山纪念碑	我想去孙仲山进拈背 / 我想去尊重山敬念呗	问对	1.32	navigateTo	孙中山纪念碑	
+normal	0052	place	终点设为辛香盖码饭	终点设卫星箱该麻烦 / 终点设为新乡开马饭 / 钟点社为新乡开马饭	对	2.27	setDestination	辛香盖码饭	
+normal	0058	place	武昌区中山路小学在哪	武昌区中山路小学在哪 / 武昌渠中山路小学在哪	对	0.20	findNearby	武昌区中山路小学	
+normal	0064	place	从体院社区警务室出发	从体院社区警务室出发	对	0.17	setStart	体院社区警务室	
+normal	0070	place	导航到漢口里	导航到汉口里 / 导航到憨口里	对	0.19	navigateTo	漢口里	
+normal	0076	place	我想去鹅碑亭	我想去娥贝亭 / 我想去鹅背亭	对	1.04	navigateTo	鹅碑亭	
+normal	0082	place	终点设为哲学学院	终点设微哲学学院 / 钟点社微哲学学院	对	0.22	setDestination	哲学学院	
+normal	0088	place	井岗生鲜市场在哪	金港生鲜市场在哪 / 井冈生线市场在哪	对	28.36	findNearby	井岗生鲜市场	
+normal	0094	place	从河之洲火车公园出发	从何至洲火车公园出发 / 从何至州火车公园出发	对	7.09	setStart	河之洲火车公园	
+normal	0100	place	导航到尚驿花园酒店	导航到尚亿花园酒店 / 导航道上一化缘酒 / 导航道上义化缘酒	对	5.02	navigateTo	尚驿花园酒店	
+normal	0106	place	我想去钢城第七中学	我想去钢城第气中学 / 我想去钢城第七中学 / 我想去钢城第一气中学	对	6.25	navigateTo	钢城第七中学	
+normal	0112	place	终点设为省供销社小学	终点设为省工校社小学 / 终点设为省公校社小学 / 钟点社为省公校社小学	对	17.04	setDestination	省供销社小学	
+normal	0118	place	阵亡将士纪念碑在哪	真王将是金念被在哪 / 真王将噬金念碑在哪	问对	1.17	findNearby	阵亡将士纪念碑	
+normal	0124	place	从武网俱乐部出发	从五往俱乐部出发 / 从武网俱乐部出发 / 从舞往俱乐部出发	对	0.35	setStart	武网俱乐部	
+normal	0130	place	导航到蔡家田小学	导航到蔡家田小学	对	0.17	navigateTo	蔡家田小学	
+normal	0136	place	我想去梅园食堂	我想去梅园食堂	对	0.20	navigateTo	梅园食堂	
+normal	0142	place	终点设为楚民大酒店	终点设为厨名大酒店 / 终点设为除名大酒店	对	5.26	setDestination	楚民大酒店	
+normal	0148	place	创新研究院在哪	创新研究院在哪	对	0.26	findNearby	创新研究院	
+normal	0154	command	取消导航	取消导航	对	0.04	stopNavigation		
+normal	0160	command	还有多远	还有多远	对	0.05	askRemaining		
+normal	0166	command	关闭语音播报	关闭语音播报 / 关闭语音波包	对	0.08	voiceGuidanceOff		
+normal	0172	command	我现在在哪里	我现在在哪里	对	0.98	whereAmI		
+normal	0178	command	切换到行车模式	切换到行车模式	对	0.06	drivingMode		
+normal	0184	nearby	最近的停车场	最近的停车场	对	4.73	findNearby	最近的停车场	
+normal	0190	nearby	去最近的地铁站	去最近的地铁站	对	2.50	navigateToNearby	地铁站C出口	
+normal	0196	absent	导航到故宫	导航到故宫	对	0.81	navigateTo		
+normal	0202	absent	我想去三亚湾	我想去三亚万	对	0.63	navigateTo		
+normal	0208	absent	终点设为鸟巢	终点设微鸟巢 / 终点设为鸟巢 / 钟点设微鸟巢	对	0.99	setDestination		
+normal	0214	absent	千岛湖在哪	千岛湖在哪	对	0.87	findNearby		
+normal	0220	other	明天要不要一起跑步	明天要不要一起跑步	对	0.14			
+normal	0226	other	这件衣服多少钱	这件衣服多少钱 / 这间一幅多少钱	对	0.10			
+normal	0232	other	我还没想好	我还没想好	对	0.08			
+normal	0238	other	不用重新规划路线	不用重新规划路线	对	0.01			
+high	0004	place	从武汉市体育局出发	从武汉市体育局出发	对	0.30	setStart	武汉市体育局	
+high	0010	place	导航到蔡甸区太山小学	导航到蔡甸去泰山小学 / 导航到菜店去泰山小学	对	8.22	navigateTo	蔡甸区太山小学	
+high	0016	place	我想去胡锦酒楼	我想去湖景酒楼	对	0.75	navigateTo	胡锦酒楼	
+high	0022	place	终点设为汇和城	重点设未汇合成 / 重点社未会合成	对	1.26	setDestination	汇和城	
+high	0028	place	武汉市第九中学在哪	武汉市第九中学在哪	对	0.35	findNearby	武汉市第九中学	
+high	0034	place	从洪山区南望山小学出发	从洪山区南望山小学出发 / 从洪山去南望山小学出发	对	0.27	setStart	洪山区南望山小学	
+high	0040	place	导航到小湖口休养所	导航到小湖口休养所	对	0.18	navigateTo	小湖口休养所	
+high	0046	place	我想去孙中山纪念碑	我想去孙仲山纪念碑 / 我想去孙中山纪念碑	对	0.80	navigateTo	孙中山纪念碑	
+high	0052	place	终点设为辛香盖码饭	终点设卫星箱该麻烦 / 终点射卫星相该马范 / 终点射卫星相该麻烦	对	1.36	setDestination	辛香盖码饭	
+high	0058	place	武昌区中山路小学在哪	武昌区中山路小学在哪 / 武昌渠中山路小学在哪	对	0.28	findNearby	武昌区中山路小学	
+high	0064	place	从体院社区警务室出发	从体院社区警无事出发 / 从体院社区警务室出	对	1.20	setStart	体院社区警务室	
+high	0070	place	导航到漢口里	导航到汉口里 / 导航到憨口里	对	0.25	navigateTo	漢口里	
+high	0076	place	我想去鹅碑亭	我想去娥背亭 / 我想去俄贝廷	对	2.75	navigateTo	鹅碑亭	
+high	0082	place	终点设为哲学学院	终点设微哲学学院 / 钟点社微哲学学院	对	0.17	setDestination	哲学学院	
+high	0088	place	井岗生鲜市场在哪	井冈生县市场在哪 / 静冈生线市场在哪	对	17.95	findNearby	井岗生鲜市场	
+high	0094	place	从河之洲火车公园出发	从何至洲火车公园出发 / 从何至州火车公园出发	对	6.86	setStart	河之洲火车公园	
+high	0100	place	导航到尚驿花园酒店	导航到尚亿花园酒店 / 导航到上义化缘酒店 / 导航道上义化缘酒店	对	7.71	navigateTo	尚驿花园酒店	
+high	0106	place	我想去钢城第七中学	我想去钢城第气中学 / 我想去钢城低泣中学 / 我想去钢城低气中学	对	17.26	navigateTo	钢城第七中学	
+high	0112	place	终点设为省供销社小学	终点社卫省公校社小学 / 终点设为省公校社小 / 钟点社为省公校社小	对	8.45	setDestination	省供销社小学	
+high	0118	place	阵亡将士纪念碑在哪	真亡将是纪念被灾拿 / 真王将是经验被灾难	对	0.70	findNearby	阵亡将士纪念碑	
+high	0124	place	从武网俱乐部出发	从五往俱乐部出发 / 从武网俱乐部出发 / 从五网俱乐部出发	对	0.27	setStart	武网俱乐部	
+high	0130	place	导航到蔡家田小学	导航到蔡家田小学	对	0.23	navigateTo	蔡家田小学	
+high	0136	place	我想去梅园食堂	我想去梅园食堂	对	0.25	navigateTo	梅园食堂	
+high	0142	place	终点设为楚民大酒店	重点设位除名大酒店 / 终点设为除名大酒店 / 重点是为除名大酒店	对	4.08	setDestination	楚民大酒店	
+high	0148	place	创新研究院在哪	创新研究院在哪	对	0.19	findNearby	创新研究院	
+high	0154	command	取消导航	取消导航	对	0.04	stopNavigation		
+high	0160	command	还有多远	还有多远	对	0.03	askRemaining		
+high	0166	command	关闭语音播报	关闭语音播报	对	0.06	voiceGuidanceOff		
+high	0172	command	我现在在哪里	我现在在哪里	对	0.90	whereAmI		
+high	0178	command	切换到行车模式	切换到行车模式 / 切换倒行车模式	对	0.09	drivingMode		
+high	0184	nearby	最近的停车场	最近的停车场	对	4.76	findNearby	最近的停车场	
+high	0190	nearby	去最近的地铁站	去最近的地铁站	对	1.24	navigateToNearby	地铁站C出口	
+high	0196	absent	导航到故宫	导航到故宫 / 导航道故宫	对	0.77	navigateTo		
+high	0202	absent	我想去三亚湾	我想去三亚万	对	0.56	navigateTo		
+high	0208	absent	终点设为鸟巢	终点设为鸟巢 / 终点是微鸟巢	对	1.52	setDestination		
+high	0214	absent	千岛湖在哪	千岛湖在哪	对	0.99	findNearby		
+high	0220	other	明天要不要一起跑步	明天要不要一起跑步	对	0.09			
+high	0226	other	这件衣服多少钱	这件衣服多少钱 / 这件衣服多少	对	0.10			
+high	0232	other	我还没想好	我还没想好	对	0.07			
+high	0238	other	不用重新规划路线	不用重新规划路线	对	0.01			
+low	0004	place	从武汉市体育局出发	从武汉市体育局出发	对	0.26	setStart	武汉市体育局	
+low	0010	place	导航到蔡甸区太山小学	导航到蔡甸区泰山小学 / 导航到菜店去泰山小学 / 导航道菜店去泰山小学	对	17.00	navigateTo	蔡甸区太山小学	
+low	0016	place	我想去胡锦酒楼	我想去湖景酒楼	对	0.95	navigateTo	胡锦酒楼	
+low	0022	place	终点设为汇和城	重点设未汇合成 / 重点社未汇合成	对	0.84	setDestination	汇和城	
+low	0028	place	武汉市第九中学在哪	武汉市第九中学在哪	对	0.24	findNearby	武汉市第九中学	
+low	0034	place	从洪山区南望山小学出发	从洪山区南望山小学出发	对	0.22	setStart	洪山区南望山小学	
+low	0040	place	导航到小湖口休养所	导航到小湖口休养所	对	0.15	navigateTo	小湖口休养所	
+low	0046	place	我想去孙中山纪念碑	我想去孙仲山纪念碑 / 我想去孙中山纪念碑	对	0.43	navigateTo	孙中山纪念碑	
+low	0052	place	终点设为辛香盖码饭	终点设卫星象该麻烦 / 终点设为新向该马 / 钟点社卫星向该马	对	1.16	setDestination	辛香盖码饭	
+low	0058	place	武昌区中山路小学在哪	武昌曲中山路小学在哪 / 武昌曲终山路小学在哪	对	8.95	findNearby	武昌区中山路小学	
+low	0064	place	从体院社区警务室出发	从体院社区警务室出发 / 从体约社区警务室出发	对	0.20	setStart	体院社区警务室	
+low	0070	place	导航到漢口里	导航到汉口里 / 导航到憨口里	对	0.20	navigateTo	漢口里	
+low	0076	place	我想去鹅碑亭	我想去娥贝亭 / 我想去俄贝廷	对	0.73	navigateTo	鹅碑亭	
+low	0082	place	终点设为哲学学院	终点设为哲学学院 / 钟点社为哲学学院	对	0.17	setDestination	哲学学院	
+low	0088	place	井岗生鲜市场在哪	金港生鲜市场在哪 / 金港生线市场在哪	对	19.35	findNearby	井岗生鲜市场	
+low	0094	place	从河之洲火车公园出发	从河至州火车公园出发 / 从何至州火车公园出发	对	6.29	setStart	河之洲火车公园	
+low	0100	place	导航到尚驿花园酒店	导航到尚亿花园酒店 / 导航道上异化缘酒店	对	7.67	navigateTo	尚驿花园酒店	
+low	0106	place	我想去钢城第七中学	我想去钢城第七中学 / 我想去钢城第一气中学	对	0.19	navigateTo	钢城第七中学	
+low	0112	place	终点设为省供销社小学	终点设为省公校社小学	对	4.40	setDestination	省供销社小学	
+low	0118	place	阵亡将士纪念碑在哪	真王将是今念被灾拿 / 真王将是经念被栽拿	问对	1.50	findNearby	阵亡将士纪念碑	
+low	0124	place	从武网俱乐部出发	从舞往俱乐部出发 / 从武网俱乐部出发 / 从武往俱乐部出发	对	0.42	setStart	武网俱乐部	
+low	0130	place	导航到蔡家田小学	导航到蔡家田小学 / 导航到蔡家田小	对	0.33	navigateTo	蔡家田小学	
+low	0136	place	我想去梅园食堂	我想去梅园食堂	对	0.24	navigateTo	梅园食堂	
+low	0142	place	终点设为楚民大酒店	终点设位除名大酒店 / 终点设为除名大酒店	对	4.90	setDestination	楚民大酒店	
+low	0148	place	创新研究院在哪	创新研究院在哪	对	0.17	findNearby	创新研究院	
+low	0154	command	取消导航	取消导航	对	0.03	stopNavigation		
+low	0160	command	还有多远	还有多远	对	0.05	askRemaining		
+low	0166	command	关闭语音播报	关闭语音播报 / 关闭语音波包	对	0.08	voiceGuidanceOff		
+low	0172	command	我现在在哪里	我现在在哪里	对	0.96	whereAmI		
+low	0178	command	切换到行车模式	切换到行车模式	对	0.07	drivingMode		
+low	0184	nearby	最近的停车场	最近的停车场	对	5.64	findNearby	最近的停车场	
+low	0190	nearby	去最近的地铁站	去最近的地铁站	对	0.87	navigateToNearby	地铁站C出口	
+low	0196	absent	导航到故宫	导航到故宫	对	0.72	navigateTo		
+low	0202	absent	我想去三亚湾	我想去三亚one / 我想去三亚湾 / 我想去三丫湾	对	1.69	navigateTo		
+low	0208	absent	终点设为鸟巢	终点设微鸟巢 / 终点设为鸟巢	对	0.78	setDestination		
+low	0214	absent	千岛湖在哪	千岛湖在哪	对	0.76	findNearby		
+low	0220	other	明天要不要一起跑步	明天要不要一起跑步	对	0.07			
+low	0226	other	这件衣服多少钱	这件衣服多少钱 / 这间衣服多少钱	对	0.13			
+low	0232	other	我还没想好	我还没想好	对	0.06			
+low	0238	other	不用重新规划路线	不用重新规划路线	对	0.02			
+noisy	0004	place	从武汉市体育局出发	从武汉市体育局出发	对	0.17	setStart	武汉市体育局	
+noisy	0010	place	导航到蔡甸区太山小学	导航到蔡甸去泰善小学 / 导航到菜店去泰山小学	对	11.30	navigateTo	蔡甸区太山小学	
+noisy	0016	place	我想去胡锦酒楼	我想去湖景酒楼	对	0.98	navigateTo	胡锦酒楼	
+noisy	0022	place	终点设为汇和城	重点设未汇合成 / 重点射未汇合成	对	0.88	setDestination	汇和城	
+noisy	0028	place	武汉市第九中学在哪	武汉市第九中学在哪	对	0.24	findNearby	武汉市第九中学	
+noisy	0034	place	从洪山区南望山小学出发	从洪山区南望山小学出发 / 从洪善去南望山小学出发	对	0.21	setStart	洪山区南望山小学	
+noisy	0040	place	导航到小湖口休养所	导航到小湖口休养所	对	0.19	navigateTo	小湖口休养所	
+noisy	0046	place	我想去孙中山纪念碑	我想去尊重山进拈背 / 我想去尊重山敬渊贝	问对	1.47	navigateTo	孙中山纪念碑	
+noisy	0052	place	终点设为辛香盖码饭	终点社为星相该麻烦 / 终点设为新香该麻烦 / 终点社卫星相该麻烦	对	1.32	setDestination	辛香盖码饭	
+noisy	0058	place	武昌区中山路小学在哪	武昌区中山路小学在哪 / 武昌渠中山路小学在哪	对	0.19	findNearby	武昌区中山路小学	
+noisy	0064	place	从体院社区警务室出发	从体院社区警务室出发	对	0.16	setStart	体院社区警务室	
+noisy	0070	place	导航到漢口里	导航到汉口里 / 导航到憨口里	对	0.20	navigateTo	漢口里	
+noisy	0076	place	我想去鹅碑亭	我想去娥贝亭 / 我想去鹅背亭	对	1.00	navigateTo	鹅碑亭	
+noisy	0082	place	终点设为哲学学院	终点社微哲学学院 / 终点设为哲学学院 / 终点社会哲学学院	对	0.33	setDestination	哲学学院	
+noisy	0088	place	井岗生鲜市场在哪	锦港生线市场在哪 / 井冈山县市场在哪	对	26.70	findNearby	井岗生鲜市场	
+noisy	0094	place	从河之洲火车公园出发	从河治州火车公园出发 / 从何至州火车公园出发	对	6.51	setStart	河之洲火车公园	
+noisy	0100	place	导航到尚驿花园酒店	导航到尚亿花园酒店 / 导航道上异化缘酒店	对	3.85	navigateTo	尚驿花园酒店	
+noisy	0106	place	我想去钢城第七中学	我想去钢城第气中学 / 我想去钢城第一中学 / 我想去钢城低气中学	对	17.24	navigateTo	钢城第七中学	
+noisy	0112	place	终点设为省供销社小学	终点设位省公校社小学 / 终点设为省供销社小学 / 终点社为省公校社小学	对	3.92	setDestination	省供销社小学	
+noisy	0118	place	阵亡将士纪念碑在哪	真王将是金面被灾拿 / 真王将是经验被在哪	问对	1.18	findNearby	阵亡将士纪念碑	
+noisy	0124	place	从武网俱乐部出发	从五往俱乐部出发	对	0.44	setStart	武网俱乐部	
+noisy	0130	place	导航到蔡家田小学	导航到蔡家田小学 / 导航道蔡家田小学	对	0.18	navigateTo	蔡家田小学	
+noisy	0136	place	我想去梅园食堂	我想去梅园食堂	对	0.17	navigateTo	梅园食堂	
+noisy	0142	place	终点设为楚民大酒店	终点设为厨名大酒店 / 终点设为除名大酒店	对	3.77	setDestination	楚民大酒店	
+noisy	0148	place	创新研究院在哪	创新研究院在哪	对	0.21	findNearby	创新研究院	
+noisy	0154	command	取消导航	取消导航	对	0.05	stopNavigation		
+noisy	0160	command	还有多远	还有多远	对	0.04	askRemaining		
+noisy	0166	command	关闭语音播报	关闭语音播报 / 关闭语音播包	对	0.06	voiceGuidanceOff		
+noisy	0172	command	我现在在哪里	我现在在哪里	对	1.40	whereAmI		
+noisy	0178	command	切换到行车模式	切换到行车模式 / 切换到行车模	对	0.07	drivingMode		
+noisy	0184	nearby	最近的停车场	最近的停车场	对	3.48	findNearby	最近的停车场	
+noisy	0190	nearby	去最近的地铁站	去最近的地铁站	对	0.95	navigateToNearby	地铁站C出口	
+noisy	0196	absent	导航到故宫	导航到故宫	对	0.50	navigateTo		
+noisy	0202	absent	我想去三亚湾	我想去三亚万	对	0.81	navigateTo		
+noisy	0208	absent	终点设为鸟巢	终点设微鸟巢 / 终点设为鸟巢	对	1.30	setDestination		
+noisy	0214	absent	千岛湖在哪	千岛湖在哪	对	0.60	findNearby		
+noisy	0220	other	明天要不要一起跑步	明天要不要一起跑步	对	0.07			
+noisy	0226	other	这件衣服多少钱	这间一服多少钱 / 这间衣服多少钱 / 这间一幅多少钱	对	0.10			
+noisy	0232	other	我还没想好	我还没想好	对	0.05			
+noisy	0238	other	不用重新规划路线	不用重新规划路线	对	0.01			

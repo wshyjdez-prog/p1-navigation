@@ -1,8 +1,9 @@
 // 1 号：语音服务 / 导航桥接测试。
-// 使用真实 LinuxVoiceAdapter（经 C ABI，Piper + Vosk）：TTS 写 WAV、ASR 读由 Piper 合成的 WAV，不需要声卡；
+// 使用真实 LinuxVoiceAdapter（经 C ABI，Piper + sherpa-onnx）：TTS 写 WAV、ASR 读由 Piper 合成的 WAV，不需要声卡；
 // 导航核心用只实现公共契约的 FakeController，验证“识别结果 → FFI 回调 → 主线程 → 核心命令”。
 #include "app/voice/VoiceInterpreter.h"
 #include "app/voice/VoiceNavigationBridge.h"
+#include "app/voice/VoicePlaces.h"
 #include "app/voice/VoiceService.h"
 #include "app/voice/VoiceSound.h"
 #include "contracts/NavigationController.h"
@@ -13,6 +14,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -140,6 +142,49 @@ private slots:
         QCOMPARE(client, 13);
     }
 
+    // 听成同音字时按读音改回来。
+    void repairsHomophones() {
+        const auto choose = [](const char* heard) { return chooseVoiceCommand({QString::fromUtf8(heard)}); };
+        const auto destination = choose("把重点改成东湖国家湿地公园");
+        QCOMPARE(voiceIntentId(destination.kind), QStringLiteral("setDestination"));
+        QCOMPARE(destination.argument, QStringLiteral("东湖国家湿地公园"));
+        QCOMPARE(choose("区医院怎么走").argument, QStringLiteral("区医院"));  // 不能改成“去医院”
+        QCOMPARE(voiceIntentId(choose("关闭夜见模式").kind), QStringLiteral("lightTheme"));
+        QCOMPARE(voiceIntentId(choose("帮我换成夜建模式").kind), QStringLiteral("darkTheme"));
+        QCOMPARE(voiceIntentId(choose("现暂停一下").kind), QStringLiteral("pauseNavigation"));
+        QVERIFY(choose("这篇课文的重点在后面").kind == VoiceCommandKind::None);
+    }
+
+    // 写错的正则表达式只会悄悄地永远不匹配，所以逐个检查。
+    void rulePatternsAreValid() {
+        const auto file = QJsonDocument::fromJson(voiceRulesJson()).object();
+        QCOMPARE(file["version"].toInt(), 3);
+        QStringList patterns{file["negated"].toString()};
+        for (const char* part : {"normalize", "place"})
+            for (const auto& v : file[QLatin1String(part)].toObject()) if (v.isString()) patterns.append(v.toString());
+        for (const auto& rule : file["rules"].toArray()) {
+            const auto o = rule.toObject();
+            QVERIFY(o.contains("pattern") || o.contains("anyOf"));
+            if (o.contains("pattern")) patterns.append(o["pattern"].toString());
+        }
+        QVERIFY(patterns.size() > 40);
+        for (const auto& pattern : patterns) {
+            const QRegularExpression e(pattern);
+            QVERIFY2(!pattern.isEmpty() && e.isValid(), qPrintable(pattern + ": " + e.errorString()));
+            QVERIFY2(!pattern.contains('<') || !QRegularExpression("<(?![=!])").match(pattern).hasMatch(), qPrintable("没有展开的词组：" + pattern));
+        }
+    }
+
+    // 去掉“一个”“吧”这些虚词时，不能改坏店名。
+    void placeWordsKeepNames() {
+        const auto label = [](const char* spoken) { const auto c = placeCategoryFor(QString::fromUtf8(spoken)); return c ? c->label : QString(); };
+        for (const char* bar : {"酒吧", "一个酒吧", "酒吧吧"}) QCOMPARE(label(bar), QStringLiteral("酒吧"));
+        QCOMPARE(label("网吧"), QStringLiteral("网吧"));
+        for (const char* park : {"停车场吧", "一个停车场", "车位"}) QCOMPARE(label(park), QStringLiteral("停车场"));
+        QCOMPARE(label("奶茶店"), QStringLiteral("饮品店"));
+        QCOMPARE(label("家乐福"), QString());
+    }
+
     void answers() {
         for (const char* yes : {"确定", "确定。", "是 的", "好的", "可以", "对"}) QVERIFY2(parseVoiceAnswer(QString::fromUtf8(yes)) == VoiceAnswer::Yes, yes);
         for (const char* no : {"取消", "不要", "算了", "不 用 了", "不是。"}) QVERIFY2(parseVoiceAnswer(QString::fromUtf8(no)) == VoiceAnswer::No, no);
@@ -200,7 +245,7 @@ private slots:
         QCOMPARE(said.count(), 5);
     }
 
-    // FFI 回调 → 主线程 → 核心层命令：用 Piper 合成指令语音，经 Vosk 识别后驱动控制器。
+    // FFI 回调 → 主线程 → 核心层命令：用 Piper 合成指令语音，经本机识别后驱动控制器。
     void recognizedSpeechDrivesController() {
         const char* tts = "piper";
         QTemporaryDir dir;
@@ -225,7 +270,7 @@ private slots:
             VoiceService voice;
             VoiceOptions o;
             o.ttsBackend = "piper";
-            o.asrBackend = "vosk";
+            o.asrBackend = "sherpa-onnx";
             o.inputWavPath = wav;
             o.outputWavPath = dir.filePath("reply.wav");
             voice.setOptions(o);
@@ -297,7 +342,7 @@ private slots:
     }
 
     void defaultsToSelectedBackends() {
-        QCOMPARE(VoiceService::compiledBackends(), QStringLiteral("tts=piper,;asr=vosk,"));
+        QCOMPARE(VoiceService::compiledBackends(), QStringLiteral("tts=piper,;asr=sherpa-onnx,"));
     }
 
     void reportsMicrophoneState() {

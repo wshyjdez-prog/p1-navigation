@@ -214,8 +214,19 @@ class AppPartsTest {
         assertTrue(there.copy(bearing = 359.99).isNear(there.copy(bearing = 0.01)))
     }
 
-    @Test fun voskResult() {
-        assertEquals("导航到最近的加油站", VoskEars.textOf("{\n  \"text\" : \"导航 到 最近 的 加油站\"\n}", "text"))
-        assertEquals("", VoskEars.textOf("{\"partial\" : \"\"}", "partial"))
+    /** 与 Linux 端 SherpaAsr.cpp 的处理相同。 */
+    @Test fun heardTextIsTidied() {
+        assertEquals("导航到最近的加油站", SherpaEars.tidy(" 导航 到 最近 的 加油站 "))
+        assertEquals("导航到黄鹤楼", SherpaEars.tidy("呃，导航到黄鹤楼啊。"))
+        assertEquals("去KFC吃饭", SherpaEars.tidy("去 KFC 吃饭"))
+        assertEquals("GOOD MORNING", SherpaEars.tidy("GOOD MORNING"))
+        assertEquals("", SherpaEars.tidy("嗯。"))
+    }
+
+    @Test fun hotwordsUseTheTokensOfTheModel() {
+        val known = "开始导航到黄鹤楼出发从".map { "▁$it" }.toSet()
+        // 不认识的字、超出基本平面的字：整个地名跳过；句式取地名前后至少两个字的部分。
+        assertEquals("▁开 ▁始 ▁导 ▁航/▁导 ▁航 ▁到/▁出 ▁发/▁黄 ▁鹤 ▁楼", SherpaEars.hotwordsOf(listOf("开始导航", "导航到{}", "从{}出发"), listOf("黄鹤楼", "归元寺", "𠮷黄", ""), known))
+        assertEquals("", SherpaEars.hotwordsOf(emptyList(), emptyList(), known))
     }
 }

@@ -41,7 +41,7 @@
 | --- | --- | --- |
 | `p1_navigation_core` | `NavigationWorkflow*`、`BatchMatching`、`RoutingProfile`、`TurnRestrictions`、`guidance/*`、`SimulatedDrive`、`NavigationSimulation` | Qt Core、现有数据与算法库 |
 | `p1_map_tiles` | `TilePyramid`、`AreaLabels`、`SceneLabels`、`RoadStyle`、`MapFrame`，以及从 `Theme.cpp` 移出的 `mapColors()` | Qt Gui |
-| `p1_voice_commands` | 从 `VoiceNavigationBridge` 移出的指令解析和播报文字，加上 `VoicePlaces`、统一的指令处理规则 | Qt Core；不依赖 Piper、Vosk |
+| `p1_voice_commands` | 从 `VoiceNavigationBridge` 移出的指令解析和播报文字，加上 `VoicePlaces`、统一的指令处理规则 | Qt Core；不依赖播报和识别引擎 |
 | `p1_protocol` | 接口字段与 C++ 类型互相转换、错误码；服务端和客户端共用一份 | Qt Core |
 | `p1_remote` | 下载来源、远程瓦片、远程导航 | Qt Network |
 | `p1_server`、`p1-map-server` | HTTP 服务、会话管理、任务队列 | 上面各库（不含 `p1_remote`）、Boost.Beast |
@@ -385,7 +385,7 @@ P1_REAL_DATASET_DIR=<发布目录> QT_QPA_PLATFORM=offscreen ./p1-offline-map-te
 ### 14.2 结构
 
 ```text
-录音 → Vosk 本机识别 → 文字
+录音 → 本机识别 → 文字
   ├─ 13 种固定指令：本机直接执行
   └─ 其他：当前地图负责理解
         ├─ 离线地图：本机调用 interpretVoiceCommand()

@@ -31,9 +31,9 @@ for path in sys.argv[1:]:
 P
 strip --strip-unneeded "$app/libexec/fmm" "$app/libexec/ubodt_gen" "$app/lib/libFMMLIB.so"
 
-# 语音识别模型（Apache-2.0）。播报音色许可不明，不打包，由用户运行安装脚本下载。
+# 语音识别模型（X-ASR 为 Apache-2.0；SenseVoice-Small 为 FunASR 模型许可 1.1，须注明出处，见 third-party.txt）。播报音色许可不明，不打包，由用户运行安装脚本下载。
 mkdir -p "$app/share/p1-navigation/voice"
-cp -r "$repo/third_party/voice/resources/vosk-model-small-cn-0.22" "$app/share/p1-navigation/voice/"
+cp -r "$repo/third_party/voice/resources/x-asr-zh-en-480ms" "$repo/third_party/voice/resources/sense-voice-small" "$app/share/p1-navigation/voice/"
 install -m 0755 "$repo/packaging/linux/p1-navigation-install-voice" "$app/bin/"
 
 mkdir -p "$root/usr/bin" "$root/usr/share/applications" "$root/usr/share/icons/hicolor/scalable/apps" "$root/usr/share/doc/p1-navigation"

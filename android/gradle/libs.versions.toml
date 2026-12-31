@@ -8,8 +8,6 @@ composeBom = "2026.09.00" # 更新的版本要求平台 37.1
 activity = "1.13.1"
 lifecycle = "2.11.1"
 maplibre = "13.8.1"
-vosk = "0.3.75"
-jna = "5.18.1"
 junit = "4.13.2"
 robolectric = "4.18.1"
 testRunner = "1.7.0"
@@ -28,8 +26,6 @@ compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest" }
 activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }
 lifecycle-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }
 maplibre = { module = "org.maplibre.gl:android-sdk-opengl", version.ref = "maplibre" }
-vosk = { module = "com.alphacephei:vosk-android", version.ref = "vosk" }
-jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
 junit = { module = "junit:junit", version.ref = "junit" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 test-runner = { module = "androidx.test:runner", version.ref = "testRunner" }

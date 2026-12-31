@@ -85,7 +85,8 @@ fun ColumnScope.SettingsScreen(state: NavigatorState, settings: Settings, speech
             P1Card {
                 CardTitle("关于", R.drawable.ic_info, "P1 在线导航 $version")
                 Text(
-                    "地图数据：© OpenStreetMap contributors（ODbL）。\n开源组件：MapLibre（BSD 2-Clause）、Vosk、OkHttp、Kotlin、Jetpack Compose、JNA（Apache-2.0）。\n" +
+                    "地图数据：© OpenStreetMap contributors（ODbL）。\n开源组件：MapLibre（BSD 2-Clause）、ONNX Runtime（MIT）、sherpa-onnx、X-ASR、OkHttp、Kotlin、Jetpack Compose（Apache-2.0）。\n" +
+                        "语音识别模型 SenseVoice-Small：© 阿里巴巴集团，FunASR 模型开源协议 1.1。\n" +
                         "录音只在手机上识别，不保存、不上传。规划、导航和查找地点时，会把起终点、当前位置和说出的文字发给上面设置的服务器；服务器不保存。",
                     color = c.secondary, style = Type.caption,
                 )

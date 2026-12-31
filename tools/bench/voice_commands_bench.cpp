@@ -96,7 +96,7 @@ int main(int argc, char** argv) {
     VoiceService voice;
     VoiceOptions options;
     options.ttsBackend = "none";
-    options.asrBackend = "vosk";
+    options.asrBackend = "sherpa-onnx";
     options.inputWavPath = input;
     options.inputRealtime = qEnvironmentVariableIsSet("P1_REALTIME");
     voice.setVocabulary(voicePhrases(), near);

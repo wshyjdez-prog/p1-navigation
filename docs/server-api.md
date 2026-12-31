@@ -619,19 +619,24 @@
 
 ### 8.2 公用规则文件（阶段 4 新增）
 
-安卓客户端要在本机识别这 13 种指令，规则不能与 Linux 不同，所以整理成两个文件，由 Linux 程序生成并在测试中检查。2026-12-26 起为版本 2（`version`），与版本 1 不兼容：
+安卓客户端要在本机识别这 13 种指令，规则不能与 Linux 不同，所以整理成两个文件，由 Linux 程序生成并在测试中检查。2027-01-01 起为版本 3（`version`），与版本 2 不兼容：
 
 | 文件 | 内容 |
 | --- | --- |
-| `resources/voice/command-rules.json` | 识别前的文字整理（繁体转简体、去掉标点和“请”“帮我”等）、按顺序匹配的规则、每种指令是否在本机执行（`runsOnClient`）、确认和取消的说法、否定的说法（`negated`）、可能说到的短句（`phrases`，`{}` 换成地名，用作识别的词表） |
-| `resources/voice/command-examples.json` | 74 条例句及应得到的指令和参数，用来检查各端的实现 |
+| `resources/voice/command-rules.json` | 识别前的文字整理（`normalize`：繁体转简体，去掉标点、句首的客套话和句尾的语气词）、地名的整理和检查（`place`）、按顺序匹配的规则、每种指令是否在本机执行（`runsOnClient`）、确认和取消的说法、否定的说法（`negated`）、可能说到的短句（`phrases`，`{}` 换成地名，用作识别的词表） |
+| `resources/voice/command-examples.json` | 949 条例句及应得到的指令和参数，用来检查各端的实现 |
 
 用法：先整理文字，再从上到下逐条匹配，先命中的生效。命中的指令 `runsOnClient` 为 `true` 时在本机执行，否则把原文发给服务端；都没有命中也发给服务端。
 
-- `anyOf`：包含其中任何一个词；`equals`：整句相同；`pattern`：正则表达式，参数取第一个非空分组。
+- 整理文字：先按 `traditionalToSimplified` 换字，再依次删去匹配 `remove`、`removeStart`、`removeEnd` 的部分。整理后为空，或匹配 `negated` 时，不是指令。
+- `anyOf`：包含其中任何一个词；`pattern`：正则表达式。满足一个就算命中。参数是规则里的 `argument`（“我要停车”→“停车场”）；没有时取正则表达式的第一个非空分组。
+- `isPlace`：参数是地名，再删去匹配 `place.removeStart`、`place.removeEnd` 的部分。
+- `checkPlace`：参数或终点匹配 `place.refuse`（不像地名，例如“去上班”）时，这条规则不算命中，继续看下一条。
 - `hasDestination`：正则表达式的第 1 个分组是起点，第 2 个是终点。
 - 有多个识别结果时，取第一个听得懂的；但第一个结果是否定的话时，不执行任何指令。
-- `intentWhenHere`：参数是“这里”“我的位置”等说法时，改为这个指令，并且不带参数。
+- `intentWhenHere`：参数是“这里”“我的位置”等说法时，改为这个指令，并且不带参数。这一步在 `checkPlace` 之前。
+
+服务端用的是同一份规则，`POST /voice/commands` 的格式没有改。规则编译在程序里，所以服务端没有升级时，仍按旧规则理解。
 
 ## 9. 日志与隐私
 

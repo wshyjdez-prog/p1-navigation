@@ -1,0 +1,191 @@
+// 组合 A：sherpa-onnx + X-ASR 流式 Zipformer（480 ms，int8），热词为固定短句和附近地名。
+// 组合 B：A 之外，说完后再由 SenseVoice-Small（int8）识别整句，结果排在最前。
+// 参数由环境变量调整，只用于试验：P1_HOT 热词分值（0 不用），P1_END 句末静音秒数，P1_PLAIN 是否另开不用热词的一路，
+// P1_PATHS 搜索路径数，P1_THREADS 线程数。
+#include "contracts/VoiceFfi.h"
+#include "pal/linux/voice/VoiceEngine.h"
+#include "pal/linux/voice/VoiceText.h"
+#include "sherpa-onnx/c-api/c-api.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <set>
+
+namespace p1::voice {
+namespace {
+double option(const char* name, double normal) { const char* v = std::getenv(name); return v ? std::atof(v) : normal; }
+std::string find(const std::string& dir, const std::string& part) {
+    for (const auto& e : std::filesystem::directory_iterator(dir)) {
+        const auto n = e.path().filename().string();
+        if (n.find(part) != std::string::npos && e.path().extension() == ".onnx") return e.path().string();
+    }
+    return {};
+}
+// 去掉空格、标点和模型的标记，只留文字和数字。
+std::string clean(const char* text) {
+    std::string out;
+    for (const auto c : utf8Codepoints(text ? text : "")) {
+        const bool punct = c <= 0x2f || (c >= 0x3a && c <= 0x40) || (c >= 0x5b && c <= 0x60) || (c >= 0x7b && c <= 0xbf) || (c >= 0x2000 && c <= 0x206f) || (c >= 0x3000 && c <= 0x303f) || (c >= 0xff00 && c <= 0xff0f) || c == 0xff1a || c == 0xff1b || c == 0xff1f || c == 0x2581;
+        if (!punct) appendUtf8(out, c);
+    }
+    return out;
+}
+
+// 去掉首尾的语气词（“呃导航到黄鹤楼啊”）：地名和指令不以这些字开头或结尾，留着会听不懂指令。
+std::string withoutFillers(const std::string& text) {
+    static const std::string first = "呃嗯啊哎唉诶欸哦噢喔", last = "呃嗯啊呀诶欸哦噢喔";
+    std::size_t a = 0, b = text.size();
+    while (b - a >= 3 && first.find(text.substr(a, 3)) != std::string::npos) a += 3;
+    while (b - a >= 3 && last.find(text.substr(b - 3, 3)) != std::string::npos) b -= 3;
+    return text.substr(a, b - a);
+}
+
+class SherpaAsr final : public AsrEngine {
+public:
+    explicit SherpaAsr(bool secondPass) : second_(secondPass) {}
+    ~SherpaAsr() override {
+        drop();
+        if (online_) SherpaOnnxDestroyOnlineRecognizer(online_);
+        if (offline_) SherpaOnnxDestroyOfflineRecognizer(offline_);
+    }
+    const char* name() const override { return second_ ? "B" : "A"; }
+    EngineStatus init(const VoiceSettings&) override {
+        const std::string root = P1_TRIAL_MODELS, x = root + "/xasr";
+        const std::string encoder = find(x, "encoder"), decoder = find(x, "decoder"), joiner = find(x, "joiner"), tokens = x + "/tokens.txt";
+        SherpaOnnxOnlineRecognizerConfig c;
+        std::memset(&c, 0, sizeof c);
+        c.feat_config = {16000, 80};
+        c.model_config.transducer = {encoder.c_str(), decoder.c_str(), joiner.c_str()};
+        c.model_config.tokens = tokens.c_str();
+        c.model_config.num_threads = int(option("P1_THREADS", 1));
+        c.model_config.provider = "cpu";
+        const std::string unit = std::getenv("P1_UNIT") ? std::getenv("P1_UNIT") : "cjkchar", vocab = x + "/bpe.vocab";
+        c.model_config.modeling_unit = unit.c_str();
+        if (std::filesystem::exists(vocab)) c.model_config.bpe_vocab = vocab.c_str();
+        c.decoding_method = "modified_beam_search";
+        c.max_active_paths = int(option("P1_PATHS", 8));
+        c.enable_endpoint = 1;
+        c.rule1_min_trailing_silence = 1e6f;  // 开头的静音不算说完
+        c.rule2_min_trailing_silence = float(option("P1_END", 0.8));
+        c.rule3_min_utterance_length = 1e6f;
+        c.hotwords_score = float(option("P1_HOT", 1.5));
+        online_ = SherpaOnnxCreateOnlineRecognizer(&c);
+        if (!online_) return {P1_VOICE_ERR_MODEL_MISSING, "X-ASR 载入失败: " + x};
+        std::ifstream f(tokens);
+        for (std::string t, id; f >> t >> id;) tokens_.insert(t);
+        if (!second_) return {};
+        const std::string sv = root + "/sensevoice", model = find(sv, "model"), svTokens = sv + "/tokens.txt";
+        SherpaOnnxOfflineRecognizerConfig o;
+        std::memset(&o, 0, sizeof o);
+        o.feat_config = {16000, 80};
+        o.model_config.sense_voice.model = model.c_str();
+        o.model_config.sense_voice.language = "zh";
+        o.model_config.sense_voice.use_itn = 0;
+        o.model_config.tokens = svTokens.c_str();
+        o.model_config.num_threads = int(option("P1_THREADS2", 1));
+        o.model_config.provider = "cpu";
+        o.decoding_method = "greedy_search";
+        offline_ = SherpaOnnxCreateOfflineRecognizer(&o);
+        return offline_ ? EngineStatus{} : EngineStatus{P1_VOICE_ERR_MODEL_MISSING, "SenseVoice 载入失败: " + sv};
+    }
+    EngineStatus setVocabulary(const Vocabulary& v) override {
+        hot_.clear();
+        used_ = 0;
+        // X-ASR 的词表里每个汉字都带词首标记“▁”，热词按同样的写法给出；有不认识的字时跳过。
+        const auto add = [&](const std::string& s) {
+            std::string line;
+            for (const auto c : utf8Codepoints(s)) {
+                std::string one = "\xe2\x96\x81";
+                appendUtf8(one, c);
+                if (!tokens_.count(one)) return false;
+                line += (line.empty() ? "" : " ") + one;
+            }
+            if (!line.empty()) hot_ += (hot_.empty() ? "" : "/") + line;
+            return !line.empty();
+        };
+        std::set<std::string> around;  // “导航到{}”等句式中地名前后的话，至少两个字
+        for (const auto& p : v.phrases) {
+            const auto at = p.find("{}");
+            if (at == std::string::npos) add(p);
+            else for (const auto& part : {p.substr(0, at), p.substr(at + 2)}) if (utf8Codepoints(part).size() > 1) around.insert(part);
+        }
+        if (option("P1_AROUND", 1) > 0) for (const auto& p : around) add(p);
+        for (const auto& p : v.places) used_ += add(p);
+        if (std::getenv("P1_VERBOSE")) std::fprintf(stderr, "热词 %d/%zu 个地名\n", used_, v.places.size());
+        return {};
+    }
+    EngineStatus begin() override {
+        drop();
+        // 第一路不带热词：由它判断是否说完并给出实时字幕。热词会让搜索提前认定一个字，其后的空白会被误当成说完。
+        streams_.push_back(SherpaOnnxCreateOnlineStream(online_));
+        if (option("P1_HOT", 1.5) > 0 && !hot_.empty()) streams_.push_back(SherpaOnnxCreateOnlineStreamWithHotwords(online_, hot_.c_str()));
+        if (!streams_[0]) { streams_.clear(); return {P1_VOICE_ERR_INTERNAL, "识别流创建失败"}; }
+        audio_.clear();
+        last_.clear();
+        ended_ = false;
+        return {};
+    }
+    EngineStatus feed(const int16_t* pcm, std::size_t n, std::string& partial, bool& endpoint) override {
+        const std::size_t at = audio_.size();
+        audio_.resize(at + n);
+        for (std::size_t i = 0; i < n; ++i) audio_[at + i] = float(pcm[i]) / 32768.0f;
+        for (const auto* s : streams_) { SherpaOnnxOnlineStreamAcceptWaveform(s, 16000, audio_.data() + at, int(n)); decode(s); }
+        const auto now = text(streams_[0]);
+        if (!now.empty() && now != last_) partial = last_ = now;
+        endpoint = ended_ = !now.empty() && SherpaOnnxOnlineStreamIsEndpoint(online_, streams_[0]);
+        return {};
+    }
+    EngineStatus finish(std::vector<std::string>& out, float& confidence) override {
+        confidence = -1;
+        std::vector<std::string> heard;
+        // 模型每次看 0.48 秒，还要看到后面一小段才给出最后几个字；检测到句末时这些字已经给出。
+        const std::vector<float> tail(ended_ ? 0 : std::size_t(16000 * option("P1_TAIL", 1.0)));
+        for (const auto* s : streams_) {
+            if (!tail.empty()) SherpaOnnxOnlineStreamAcceptWaveform(s, 16000, tail.data(), int(tail.size()));
+            SherpaOnnxOnlineStreamInputFinished(s);
+            decode(s);
+            heard.push_back(text(s));
+        }
+        if (heard.size() > 1 && option("P1_HOTFIRST", 1) > 0) std::swap(heard[0], heard[1]);
+        const bool any = std::any_of(heard.begin(), heard.end(), [](const auto& t) { return !t.empty(); });
+        if (second_ && any) {
+            const auto* s = SherpaOnnxCreateOfflineStream(offline_);
+            SherpaOnnxAcceptWaveformOffline(s, 16000, audio_.data(), int(audio_.size()));
+            SherpaOnnxDecodeOfflineStream(offline_, s);
+            const auto* r = SherpaOnnxGetOfflineStreamResult(s);
+            heard.insert(heard.begin(), withoutFillers(clean(r ? r->text : "")));
+            if (r) SherpaOnnxDestroyOfflineRecognizerResult(r);
+            SherpaOnnxDestroyOfflineStream(s);
+        }
+        out.clear();
+        for (const auto& t : heard) if (!t.empty() && std::find(out.begin(), out.end(), t) == out.end()) out.push_back(t);
+        drop();
+        return {};
+    }
+
+private:
+    void decode(const SherpaOnnxOnlineStream* s) { while (SherpaOnnxIsOnlineStreamReady(online_, s)) SherpaOnnxDecodeOnlineStream(online_, s); }
+    std::string text(const SherpaOnnxOnlineStream* s) {
+        const auto* r = SherpaOnnxGetOnlineStreamResult(online_, s);
+        const auto t = withoutFillers(clean(r ? r->text : ""));
+        if (r) SherpaOnnxDestroyOnlineRecognizerResult(r);
+        return t;
+    }
+    void drop() { for (const auto* s : streams_) SherpaOnnxDestroyOnlineStream(s); streams_.clear(); }
+    bool second_;
+    const SherpaOnnxOnlineRecognizer* online_ = nullptr;
+    const SherpaOnnxOfflineRecognizer* offline_ = nullptr;
+    std::vector<const SherpaOnnxOnlineStream*> streams_;
+    std::vector<float> audio_;
+    std::set<std::string> tokens_;
+    std::string hot_, last_;
+    int used_ = 0;
+    bool ended_ = false;
+};
+}  // namespace
+std::unique_ptr<AsrEngine> makeSherpaAsr(bool secondPass) { return std::make_unique<SherpaAsr>(secondPass); }
+}  // namespace p1::voice

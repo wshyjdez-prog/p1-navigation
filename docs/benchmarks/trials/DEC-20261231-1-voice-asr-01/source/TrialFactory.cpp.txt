@@ -1,0 +1,19 @@
+// 试验用引擎工厂：由环境变量 P1_TRIAL_ASR 选择识别方案，忽略调用方给的名称。
+//   vosk 现状；A X-ASR 流式；B X-ASR 流式 + SenseVoice 整句；final 正式实现
+#include "pal/linux/voice/VoiceEngine.h"
+#include <cstdlib>
+namespace p1::voice {
+std::unique_ptr<TtsEngine> makePiperTts();
+std::unique_ptr<AsrEngine> makeVoskAsr();
+std::unique_ptr<AsrEngine> makeSherpaAsr(bool secondPass);
+std::unique_ptr<AsrEngine> makeSherpaAsr();  // 正式实现
+std::unique_ptr<TtsEngine> createTtsEngine(const std::string& b) { return b == "piper" ? makePiperTts() : nullptr; }
+std::unique_ptr<AsrEngine> createAsrEngine(const std::string&) {
+    const char* e = std::getenv("P1_TRIAL_ASR");
+    const std::string w = e ? e : "vosk";
+    return w == "final" ? makeSherpaAsr() : w == "A" ? makeSherpaAsr(false) : w == "B" ? makeSherpaAsr(true) : makeVoskAsr();
+}
+const char* compiledBackends() { return "tts=piper,;asr=trial,"; }
+const char* defaultTtsBackend() { return "piper"; }
+const char* defaultAsrBackend() { return "trial"; }
+}  // namespace p1::voice

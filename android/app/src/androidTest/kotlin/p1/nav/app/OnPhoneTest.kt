@@ -25,7 +25,7 @@ class OnPhoneTest {
     /** 安卓的正则表达式实现与电脑不同，例句在手机上也要全部一致。 */
     @Test fun voiceRulesMatchLinux() {
         val examples = Json.parseToJsonElement(asset("command-examples.json").decodeToString()).jsonObject["examples"]!!.jsonArray
-        assertTrue(examples.size >= 63)
+        assertTrue(examples.size >= 800)
         for (e in examples) {
             fun field(name: String) = e.jsonObject[name]!!.jsonPrimitive.contentOrNull.orEmpty()
             val c = rules.parse(field("text"))
@@ -47,23 +47,24 @@ class OnPhoneTest {
         val own = InstrumentationRegistry.getInstrumentation().context.assets
         val files = runCatching { own.open("wavs/list.txt").use { it.readBytes().decodeToString() }.lines() }.getOrDefault(emptyList())
         assumeTrue("没有提供录音文件", files.isNotEmpty())
-        val model = VoskInput.loadModel(context)
-        val ears = VoskEars(model).apply { setVocabulary(rules.phrases, listOf("黄鹤楼", "武汉大学")) }
+        val ears = SherpaEars(context.assets).apply { setVocabulary(rules.phrases, listOf("黄鹤楼", "武汉大学")) }
         val wrong = mutableListOf<String>()
+        var spent = 0L
         for (file in files) {
             val (number, wanted) = file.split(' ', limit = 2)
             val pcm = own.open("wavs/$number.wav").use { it.readBytes() }.drop(44).toByteArray()
             val sound = ShortArray(pcm.size / 2) { ((pcm[it * 2 + 1].toInt() shl 8) or (pcm[it * 2].toInt() and 0xff)).toShort() }
+            val from = System.nanoTime()
             ears.begin()
             ears.hear(sound, sound.size)
             val heard = rules.choose(ears.finish()).heard
+            spent += System.nanoTime() - from
             val same = rules.answer(wanted)?.let { it == rules.answer(heard) } ?: (rules.parse(heard).run { intent to argument } == rules.parse(wanted).run { intent to argument })
             if (!same) wrong += "$wanted → $heard"
         }
         ears.close()
-        model.close()
         // 结果写入测试输出，便于记录。
-        InstrumentationRegistry.getInstrumentation().sendStatus(0, android.os.Bundle().apply { putString("p1", "识别 ${files.size} 句，指令不同 ${wrong.size} 句：$wrong") })
+        InstrumentationRegistry.getInstrumentation().sendStatus(0, android.os.Bundle().apply { putString("p1", "识别 ${files.size} 句，平均每句 ${spent / 1_000_000 / files.size} 毫秒，指令不同 ${wrong.size} 句：$wrong") })
         assertTrue("$wrong", wrong.size <= files.size / 10)
     }
 }

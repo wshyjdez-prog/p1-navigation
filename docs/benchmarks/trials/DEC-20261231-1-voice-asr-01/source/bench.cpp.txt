@@ -1,0 +1,82 @@
+// asr-trial run <清单.tsv> <结果.tsv> <第几份> <共几份> [词表.txt]     清单每行：WAV 路径、标准文字。尽快送入。
+// asr-trial live <清单.tsv> <句数> [词表.txt]                           实时送入，测说完到出结果；最后打印内存峰值。
+// 词表：每行“c 短句”或“p 地名”。方案由 P1_TRIAL_ASR 选择。
+#include "pal/linux/voice/AudioIo.h"
+#include "pal/linux/voice/VoiceEngine.h"
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <thread>
+using namespace p1::voice;
+using Clock = std::chrono::steady_clock;
+static double ms(Clock::time_point a) { return std::chrono::duration<double, std::milli>(Clock::now() - a).count(); }
+static void need(const EngineStatus& s) { if (!s.ok()) { std::fprintf(stderr, "%d %s\n", s.code, s.message.c_str()); std::exit(1); } }
+static std::vector<std::string> recognize(AsrEngine& e, std::vector<int16_t> a, bool live, double& late) {
+    const double speech = double(a.size()) / 16;
+    a.resize(a.size() + 32000);
+    need(e.begin());
+    bool end = false;
+    std::string partial;
+    const auto t = Clock::now();
+    for (std::size_t at = 0; at < a.size() && !end; at += 1600) {
+        const auto n = std::min<std::size_t>(1600, a.size() - at);
+        if (live) std::this_thread::sleep_until(t + std::chrono::microseconds(std::int64_t(double(at + n) / 16 * 1000)));
+        need(e.feed(a.data() + at, n, partial, end));
+    }
+    std::vector<std::string> out;
+    float c;
+    need(e.finish(out, c));
+    late = live ? ms(t) - speech : ms(t);
+    return out;
+}
+int main(int argc, char** argv) {
+    const std::string what = argc > 3 ? argv[1] : "";
+    if (what != "run" && what != "live") return 2;
+    const bool live = what == "live";
+    std::vector<std::pair<std::string, std::string>> list;
+    std::ifstream f(argv[2]);
+    for (std::string l; std::getline(f, l);) if (const auto p = l.find('\t'); p != std::string::npos) list.emplace_back(l.substr(0, p), l.substr(p + 1));
+    const char* words = live ? (argc > 4 ? argv[4] : nullptr) : (argc > 6 ? argv[6] : nullptr);
+    auto e = createAsrEngine("");
+    VoiceSettings s;
+    s.resourceDir = P1_VOSK_RESOURCES;
+    auto t = Clock::now();
+    need(e->init(s));
+    const double init = ms(t);
+    t = Clock::now();
+    if (words) {
+        Vocabulary v;
+        std::ifstream w(words);
+        for (std::string l; std::getline(w, l);) (l[0] == 'c' ? v.phrases : v.places).push_back(l.substr(2));
+        need(e->setVocabulary(v));
+    }
+    const double vocab = ms(t);
+    const int part = live ? 0 : std::atoi(argv[4]), parts = live ? 1 : std::atoi(argv[5]);
+    std::ofstream out;
+    if (!live) out.open(argv[3]);
+    const std::size_t count = live ? std::size_t(std::atoi(argv[3])) : list.size();
+    std::vector<double> lates;
+    double worked = 0, sound = 0, d;
+    for (std::size_t i = 0; i < count && i < list.size(); ++i) {
+        if (int(i) % parts != part) continue;
+        WavData w; std::string err;
+        if (!readWav(list[i].first, w, err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }
+        const auto a = toMono16k(w, 16000);
+        const auto heard = recognize(*e, a, live, d);
+        lates.push_back(d); worked += d; sound += double(a.size()) / 16;
+        if (live) continue;
+        out << i << '\t' << list[i].second << '\t' << d;
+        for (const auto& h : heard) out << '\t' << h;
+        out << '\n';
+    }
+    std::sort(lates.begin(), lates.end());
+    long peak = 0;
+    std::ifstream st("/proc/self/status");
+    for (std::string l; std::getline(st, l);) if (l.rfind("VmHWM:", 0) == 0) peak = std::atol(l.c_str() + 6);
+    std::printf("%s\t初始化 %.0f ms\t词表 %.0f ms\t%s\t内存峰值 %ld MiB\t", e->name(), init, vocab, live ? "实时" : "尽快", peak / 1024);
+    if (live && !lates.empty()) std::printf("说完到出结果 中位 %.0f P95 %.0f 最大 %.0f ms（%zu 句）\n", lates[lates.size() / 2], lates[std::size_t(double(lates.size() - 1) * .95 + .5)], lates.back(), lates.size());
+    else std::printf("实时率 %.3f\n", worked / std::max(1.0, sound));
+    return 0;
+}

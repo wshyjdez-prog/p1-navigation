@@ -26,6 +26,10 @@ android {
         }
     }
     buildFeatures { compose = true }
+    // 模型不压缩：载入时直接映射安装包，不用先在内存里解压出约 400 MB。
+    androidResources { noCompress += "onnx" }
+    // sherpa-onnx 的 C 和 C++ 接口用不到，应用只用 JNI 库。
+    packaging { jniLibs.excludes += listOf("**/libsherpa-onnx-c-api.so", "**/libsherpa-onnx-cxx-api.so") }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -53,10 +57,10 @@ abstract class VoiceAssets @Inject constructor(private val files: FileSystemOper
     abstract val rules: DirectoryProperty
 
     @get:Internal
-    abstract val model: DirectoryProperty
+    abstract val models: DirectoryProperty
 
     @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE)
-    val modelFiles get() = model.asFileTree
+    val modelFiles get() = models.asFileTree.matching { include("x-asr-zh-en-480ms/**", "sense-voice-small/**") }
 
     @get:OutputDirectory
     abstract val output: DirectoryProperty
@@ -66,7 +70,7 @@ abstract class VoiceAssets @Inject constructor(private val files: FileSystemOper
         if (modelFiles.isEmpty) throw GradleException("没有中文语音模型。请先在仓库根目录运行 tools/fetch-voice-deps.sh")
         files.sync {
             from(rules)
-            from(model) { into("vosk-model-cn") }
+            from(modelFiles)
             into(output)
         }
     }
@@ -74,7 +78,7 @@ abstract class VoiceAssets @Inject constructor(private val files: FileSystemOper
 
 val voiceAssets = tasks.register<VoiceAssets>("voiceAssets") {
     rules = rootDir.resolve("../resources/voice")
-    model = rootDir.resolve("../third_party/voice/resources/vosk-model-small-cn-0.22")
+    models = rootDir.resolve("../third_party/voice/resources")
 }
 androidComponents.onVariants { it.sources.assets?.addGeneratedSourceDirectory(voiceAssets, VoiceAssets::output) }
 
@@ -86,8 +90,7 @@ dependencies {
     implementation(libs.activity.compose)
     implementation(libs.lifecycle.compose)
     implementation(libs.maplibre)
-    implementation(libs.vosk) { artifact { type = "aar" } }
-    implementation(libs.jna) { artifact { type = "aar" } }
+    implementation(files("../../third_party/voice/android/sherpa-onnx-2.0.4.aar")) // 由 tools/fetch-voice-deps.sh 下载并校验
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(platform(libs.compose.bom))

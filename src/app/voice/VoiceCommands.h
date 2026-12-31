@@ -48,9 +48,11 @@ struct VoiceCommand {
     QStringList candidates = {};   // 识别给出的全部候选，见 chooseVoiceCommand()
 };
 
-// 识别文本 → 指令。容忍 ASR 的分词空格、句末标点、繁体输出与“请/帮我”等口语前缀。
+// 识别文本 → 指令。容忍 ASR 的分词空格、标点、繁体输出，以及 withoutFillers() 去掉的口头语。
 // 按 VoiceCommands.cpp 中的规则表从上到下匹配，先命中的生效。
 VoiceCommand parseVoiceCommand(const QString& text);
+// 去掉标点、句首的客套话（“你能不能帮我”）和句尾的语气词，剩下说的事。
+QString withoutFillers(const QString& text);
 // “不要停止导航”这类说法：不执行任何指令，也不看其他候选。
 bool isNegated(const QString& text);
 // 可能说到的短句，{} 换成地名；用作识别的词表，也用来按读音纠正。

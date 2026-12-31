@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 安装中文语音播报：从原始来源下载 Piper 和 zh_CN-huayan 音色，按 SHA-256 校验。
 # 它们不随安装包提供：音色的许可证标注为“未知”，Piper 内含 GPL-3.0 的 espeak-ng。
-# 语音识别（Vosk）已随安装包提供，不受影响。用法：sudo p1-navigation-install-voice
+# 语音识别已随安装包提供，不受影响。用法：sudo p1-navigation-install-voice
 set -euo pipefail
 target="${1:-/opt/p1-navigation/share/p1-navigation/voice}"
 [[ -d "$target" && -w "$target" ]] || { echo "没有写入 $target 的权限，请用 sudo 运行" >&2; exit 1; }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# NAVIT-20261123-1-voice-01：LinuxVoiceAdapter（Piper + Vosk）与 Navit 等价语音路径的实测。
+# NAVIT-20261123-1-voice-01：LinuxVoiceAdapter（Piper + sherpa-onnx）与 Navit 等价语音路径的实测。
 # 三种候选组合的原始对比数据保留在报告目录；未选后端已删除（DEC-20261123-1-voice-backend-01），
 # 本脚本只复测最终方案。
 # 用法：tools/voice-bench.sh [构建目录] [输出目录]
@@ -42,10 +42,10 @@ echo "== TTS piper 实际播放（默认输出）" | tee -a "$OUT/run.log"
 "$BENCH" tts --tts piper --phrases "$PHRASES" --runs "$RUNS" --csv "$csv" 2>&1 | tee -a "$OUT/run.log"
 echo "== TTS piper 写 WAV（纯合成）" | tee -a "$OUT/run.log"
 "$BENCH" tts --tts piper --phrases "$PHRASES" --runs "$RUNS" --csv "$csv" --wav 2>&1 | tee -a "$OUT/run.log"
-echo "== ASR vosk 输入 piper 合成语音（尽快送入）" | tee -a "$OUT/run.log"
-"$BENCH" asr --asr vosk --phrases "$PHRASES" --corpus "$CORPUS" --prefix piper --runs "$RUNS" --csv "$csv" 2>&1 | tee -a "$OUT/run.log"
-echo "== ASR vosk 输入 piper 合成语音（实时送入，句末延迟）" | tee -a "$OUT/run.log"
-"$BENCH" asr --asr vosk --phrases "$PHRASES" --corpus "$CORPUS" --prefix piper --runs 1 --csv "$csv" --realtime 2>&1 | tee -a "$OUT/run.log"
+echo "== ASR sherpa-onnx 输入 piper 合成语音（尽快送入）" | tee -a "$OUT/run.log"
+"$BENCH" asr --asr sherpa-onnx --phrases "$PHRASES" --corpus "$CORPUS" --prefix piper --runs "$RUNS" --csv "$csv" 2>&1 | tee -a "$OUT/run.log"
+echo "== ASR sherpa-onnx 输入 piper 合成语音（实时送入，句末延迟）" | tee -a "$OUT/run.log"
+"$BENCH" asr --asr sherpa-onnx --phrases "$PHRASES" --corpus "$CORPUS" --prefix piper --runs 1 --csv "$csv" --realtime 2>&1 | tee -a "$OUT/run.log"
 
 # Navit 0.5.7 speech_cmdline：把 data 中的 %s 替换为文本，spawn_process（fork/exec）执行，
 # 新播报前阻塞等待上一条结束。这里用同样的 fork/exec 测量两种等价配置的“调用 → 命令结束”耗时。

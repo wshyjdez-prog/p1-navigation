@@ -498,7 +498,7 @@ private slots:
         Q_UNUSED(zoom);
     }
 
-    // 真正的语音：Piper 合成 → 当作麦克风输入 → Vosk 本机识别 → 只把文字发给服务端。
+    // 真正的语音：Piper 合成 → 当作麦克风输入 → 本机识别 → 只把文字发给服务端。
     // 记录客户端发出的全部字节，确认其中没有音频。
     void onlyTextIsUploaded() {
         const auto synth = [&](const QString& text, const QString& name) {
@@ -526,7 +526,7 @@ private slots:
         auto* button = desk.window.findChild<QPushButton*>("voiceControlButton");
         const auto speak = [&](const QString& wav) {
             app::VoiceOptions o;
-            o.ttsBackend = "none"; o.asrBackend = "vosk"; o.inputWavPath = wav;
+            o.ttsBackend = "none"; o.asrBackend = "sherpa-onnx"; o.inputWavPath = wav;
             voice->restart(o);
             QString text;
             bool ended = false;

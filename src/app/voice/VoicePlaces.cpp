@@ -23,7 +23,7 @@ using Tag = QPair<QString, QString>;
 const QVector<CategoryEntry>& categories() {
     // 类别值以湖北同源缓存实际出现的 category/kind 为准（2026-12-18 核对）；不在缓存中的标签不会命中，也不会报错。
     static const QVector<CategoryEntry> table = {
-        {{"停车场", "停车位", "停车的地方", "停车"}, {"停车场", {Tag("amenity", "parking"), Tag("amenity", "parking_entrance")}}},
+        {{"停车场", "停车位", "车位", "停车的地方", "停车"}, {"停车场", {Tag("amenity", "parking"), Tag("amenity", "parking_entrance")}}},
         {{"加油站", "加油"}, {"加油站", {Tag("amenity", "fuel")}}},
         {{"充电站", "充电桩", "充电"}, {"充电站", {Tag("amenity", "charging_station")}}},
         {{"医院", "急诊"}, {"医院", {Tag("amenity", "hospital"), Tag("healthcare", "hospital")}}},
@@ -35,11 +35,14 @@ const QVector<CategoryEntry>& categories() {
         {{"餐厅", "饭店", "饭馆", "吃饭的地方", "吃饭"}, {"餐厅", {Tag("amenity", "restaurant"), Tag("amenity", "fast_food")}}},
         {{"快餐", "快餐店"}, {"快餐店", {Tag("amenity", "fast_food")}}},
         {{"咖啡店", "咖啡馆", "咖啡厅", "咖啡"}, {"咖啡店", {Tag("amenity", "cafe")}}},
+        {{"奶茶店", "奶茶", "饮料店"}, {"饮品店", {Tag("shop", "beverages")}}},
+        {{"酒吧"}, {"酒吧", {Tag("amenity", "bar"), Tag("amenity", "pub")}}},
+        {{"网吧"}, {"网吧", {Tag("amenity", "internet_cafe")}}},
         {{"超市"}, {"超市", {Tag("shop", "supermarket")}}},
         {{"便利店"}, {"便利店", {Tag("shop", "convenience")}}},
         {{"商场", "购物中心", "商城"}, {"商场", {Tag("shop", "mall")}}},
         {{"面包店", "蛋糕店"}, {"面包店", {Tag("shop", "bakery")}}},
-        {{"酒店", "宾馆", "旅馆", "住宿", "旅店"}, {"酒店", {Tag("tourism", "hotel"), Tag("tourism", "guest_house"), Tag("tourism", "hostel"), Tag("tourism", "motel")}}},
+        {{"酒店", "宾馆", "旅馆", "住宿", "旅店", "民宿"}, {"酒店", {Tag("tourism", "hotel"), Tag("tourism", "guest_house"), Tag("tourism", "hostel"), Tag("tourism", "motel")}}},
         {{"学校", "中学", "小学"}, {"学校", {Tag("amenity", "school")}}},
         {{"大学", "学院", "高校"}, {"大学", {Tag("amenity", "university"), Tag("amenity", "college")}}},
         {{"幼儿园"}, {"幼儿园", {Tag("amenity", "kindergarten")}}},
@@ -73,13 +76,14 @@ const QVector<CategoryEntry>& categories() {
 // 去掉口语里与地点无关的虚词：“一个停车场”“停车场吧”。
 QString trimPlace(QString s) {
     s.remove(QRegularExpression(QStringLiteral("[\\s，。！？、,.!?]")));
-    for (const char* p : {"一个", "一家", "一处", "个", "家", "的"}) {
+    for (const char* p : {"一个", "一家", "一处", "个", "的"}) {  // 不含“家”：“家乐福”
         const QString w = QString::fromUtf8(p);
         if (s.startsWith(w) && s.size() > w.size()) { s = s.mid(w.size()); break; }
     }
     for (const char* p : {"吧", "呢", "啊", "呀"}) {
         const QString w = QString::fromUtf8(p);
-        if (s.endsWith(w) && s.size() > w.size()) s.chop(w.size());
+        static const QRegularExpression shop(QStringLiteral("[酒网茶书]吧$"));
+        if (s.endsWith(w) && s.size() > w.size() && !shop.match(s).hasMatch()) s.chop(w.size());
     }
     return s;
 }

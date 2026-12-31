@@ -2,7 +2,7 @@
 //
 // 线程模型（每个适配器实例）：
 //   tts 线程      —— 创建/初始化 TTS 引擎（Piper 常驻子进程），按队列逐条播报；
-//   asr 线程      —— 创建/初始化 ASR 引擎（Vosk 模型），执行一次一个的 listen 会话；
+//   asr 线程      —— 执行一次一个的 listen 会话；模型由它启动的载入线程准备，载入期间已可录音；
 //   dispatch 线程 —— 唯一调用核心层回调的线程，按发生顺序串行送达事件。
 // 工作线程只把事件压入分发队列，不直接回调，因此核心层回调变慢不会卡住音频，
 // 核心层也可以在回调里再次调用 speak/listen/cancel。
@@ -135,6 +135,7 @@ struct P1VoiceAdapter {
     std::uint64_t currentListen = 0;
     std::atomic<bool> listenCancel{false};
     std::atomic<bool> listenStop{false};
+    std::atomic<bool> asrLoaded{false};  // 模型已载入（或失败）；置位之前 asrStatus 已写好
     bool asrStop = false;
     std::thread asrThread;
 
@@ -195,8 +196,9 @@ struct P1VoiceAdapter {
         }
     }
 
-    // 每个子系统初始化完成即报告自己的状态：TTS 就绪不必等待较慢的识别模型加载，
-    // 且 "tts=..." 的 SERVICE_READY 一定先于任何 SPEAK_* 事件送达（ASR 同理）。
+    // 每个子系统初始化完成即报告自己的状态：TTS 就绪不必等待较慢的识别模型加载。
+    // "tts=..." 的 SERVICE_READY 先于任何 SPEAK_* 事件，"asr=..." 的先于识别出的文字；
+    // LISTEN_STARTED 表示已开始录音，可能早于 "asr=..."。
     void reportInit(const char* subsystem, const std::string& backend, const EngineStatus& st) {
         if (st.ok()) post(P1_VOICE_EVENT_SERVICE_READY, 0, 0, std::string(subsystem) + "=" + backend);
         else post(P1_VOICE_EVENT_SERVICE_ERROR, 0, st.code, std::string(subsystem) + "=" + backend + ": " + st.message);
@@ -250,25 +252,33 @@ struct P1VoiceAdapter {
     void asrLoop() {
         blockSigpipe();
         std::unique_ptr<AsrEngine> engine = createAsrEngine(settings.asrBackend);
-        EngineStatus st = engine ? engine->init(settings)
-                                 : EngineStatus{P1_VOICE_ERR_BACKEND_UNAVAILABLE, "未编译 ASR 后端: " + settings.asrBackend};
-        {
-            std::lock_guard<std::mutex> lock(initMutex);
-            asrStatus = st;
-            asrName = settings.asrBackend;
-            asrInit = st.ok() ? kInitOk : kInitFailed;
-        }
-        reportInit("asr", settings.asrBackend, st);
+        // 识别模型要载入几秒，放在另一个线程：这期间就开始录音，模型就绪后再识别录到的声音，
+        // 所以第一次使用时说的话不会丢。asrLoaded 置位以后，引擎只由本线程使用。
+        std::thread loading([this, &engine] {
+            blockSigpipe();
+            const EngineStatus st = engine ? engine->init(settings)
+                                           : EngineStatus{P1_VOICE_ERR_BACKEND_UNAVAILABLE, "未编译 ASR 后端: " + settings.asrBackend};
+            {
+                std::lock_guard<std::mutex> lock(initMutex);
+                asrStatus = st;
+                asrName = settings.asrBackend;
+                asrInit = st.ok() ? kInitOk : kInitFailed;
+            }
+            reportInit("asr", settings.asrBackend, st);
+            {
+                std::lock_guard<std::mutex> lock(asrMutex);
+                asrLoaded = true;
+            }
+            asrCv.notify_all();
+        });
         for (;;) {
             ListenRequest req;
             {
                 std::unique_lock<std::mutex> lock(asrMutex);
-                asrCv.wait(lock, [&] { return asrStop || pendingListen.has_value() || pendingVocabulary.has_value(); });
-                if (pendingVocabulary && !asrStop) {
-                    const auto vocabulary = std::move(*pendingVocabulary);
-                    pendingVocabulary.reset();
+                asrCv.wait(lock, [&] { return asrStop || pendingListen.has_value() || (asrLoaded && pendingVocabulary.has_value()); });
+                if (pendingVocabulary && asrLoaded && !asrStop) {
                     lock.unlock();
-                    if (st.ok()) engine->setVocabulary(vocabulary);  // 失败时照常识别，只是少一个候选
+                    useVocabulary(engine.get());
                     continue;
                 }
                 if (!pendingListen) break;
@@ -278,41 +288,68 @@ struct P1VoiceAdapter {
                 listenCancel = false;
                 listenStop = false;
             }
-            if (!st.ok()) endListen(P1_VOICE_EVENT_ERROR, req.id, st.code, "asr: " + st.message);
-            else runListen(*engine, req);
+            runListen(engine.get(), req);
         }
+        loading.join();
         engine.reset();
     }
 
-    void runListen(AsrEngine& engine, const ListenRequest& req) {
+    // 两句话之间调用；失败时照常识别，只是少一个候选。
+    void useVocabulary(AsrEngine* engine) {
+        std::optional<Vocabulary> vocabulary;
+        {
+            std::lock_guard<std::mutex> lock(asrMutex);
+            vocabulary.swap(pendingVocabulary);
+        }
+        if (vocabulary && asrStatus.ok()) engine->setVocabulary(*vocabulary);
+    }
+
+    void runListen(AsrEngine* engine, const ListenRequest& req) {
         AudioError aerr;
-        auto source = openSource(settings.inputWavPath, settings.inputRealtime, engine.sampleRate(), aerr);
+        const int rate = engine ? engine->sampleRate() : 16000;
+        auto source = openSource(settings.inputWavPath, settings.inputRealtime, rate, aerr);
         if (!source) { endListen(P1_VOICE_EVENT_ERROR, req.id, aerr.code, aerr.message); return; }
-        engine.begin();
         post(P1_VOICE_EVENT_LISTEN_STARTED, req.id);
-        const std::size_t chunk = static_cast<std::size_t>(engine.sampleRate() / 10);  // 100 ms
-        std::vector<int16_t> buf(chunk);
+        const std::size_t chunk = static_cast<std::size_t>(rate / 10);  // 100 ms
+        std::vector<int16_t> buf(chunk), sound;  // sound：录到了、还没有识别的声音
         const auto start = std::chrono::steady_clock::now();
         const auto timeout = std::chrono::milliseconds(req.timeoutMs ? req.timeoutMs : 10000);
-        bool timedOut = false;
-        for (;;) {
+        bool timedOut = false, recording = true, begun = false, endpoint = false;
+        while (!endpoint) {
             if (listenCancel.load()) { endListen(P1_VOICE_EVENT_LISTEN_CANCELLED, req.id); return; }
-            if (listenStop.load()) break;
-            if (std::chrono::steady_clock::now() - start > timeout) { timedOut = true; break; }
-            const long n = source->read(buf.data(), buf.size(), aerr);
-            if (n < 0) { endListen(P1_VOICE_EVENT_ERROR, req.id, aerr.code, aerr.message); return; }
-            if (n == 0) break;  // WAV 输入结束
-            std::string partial;
-            bool endpoint = false;
-            const EngineStatus fr = engine.feed(buf.data(), static_cast<std::size_t>(n), partial, endpoint);
-            if (!fr.ok()) { endListen(P1_VOICE_EVENT_ERROR, req.id, fr.code, "asr: " + fr.message); return; }
-            if (!partial.empty()) post(P1_VOICE_EVENT_LISTEN_PARTIAL, req.id, 0, partial);
-            if (endpoint) break;  // Vosk（Kaldi）端点检测判定句末
+            if (listenStop.load()) recording = false;
+            if (recording && std::chrono::steady_clock::now() - start > timeout) { timedOut = true; recording = false; }
+            if (recording) {
+                const long n = source->read(buf.data(), buf.size(), aerr);
+                if (n < 0) { endListen(P1_VOICE_EVENT_ERROR, req.id, aerr.code, aerr.message); return; }
+                if (n == 0) recording = false;  // WAV 输入结束
+                else sound.insert(sound.end(), buf.begin(), buf.begin() + n);
+            }
+            if (!asrLoaded.load()) {
+                if (!recording) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                continue;
+            }
+            if (!begun) {
+                if (!asrStatus.ok()) { endListen(P1_VOICE_EVENT_ERROR, req.id, asrStatus.code, "asr: " + asrStatus.message); return; }
+                useVocabulary(engine);
+                const EngineStatus br = engine->begin();
+                if (!br.ok()) { endListen(P1_VOICE_EVENT_ERROR, req.id, br.code, "asr: " + br.message); return; }
+                begun = true;
+            }
+            for (std::size_t at = 0; at < sound.size() && !endpoint && !listenCancel.load(); at += chunk) {
+                std::string partial;
+                const EngineStatus fr = engine->feed(sound.data() + at, std::min(chunk, sound.size() - at), partial, endpoint);
+                if (!fr.ok()) { endListen(P1_VOICE_EVENT_ERROR, req.id, fr.code, "asr: " + fr.message); return; }
+                if (!partial.empty()) post(P1_VOICE_EVENT_LISTEN_PARTIAL, req.id, 0, partial);
+            }
+            sound.clear();
+            if (!recording) break;  // 否则由引擎判定句末
         }
         if (listenCancel.load()) { endListen(P1_VOICE_EVENT_LISTEN_CANCELLED, req.id); return; }
+        source.reset();  // 整理结果时不再占用麦克风
         std::vector<std::string> candidates;
         float confidence = -1.0f;
-        const EngineStatus fin = engine.finish(candidates, confidence);
+        const EngineStatus fin = engine->finish(candidates, confidence);
         if (!fin.ok()) { endListen(P1_VOICE_EVENT_ERROR, req.id, fin.code, "asr: " + fin.message); return; }
         if (listenCancel.load()) { endListen(P1_VOICE_EVENT_LISTEN_CANCELLED, req.id); return; }
         if (candidates.empty()) {

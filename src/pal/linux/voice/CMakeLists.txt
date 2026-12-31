@@ -1,6 +1,6 @@
 # 1 号：LinuxVoiceAdapter（语音 PAL）。
 # 产物 libp1_voice.so 只导出 include/contracts/VoiceFfi.h 的 C ABI，核心层经 FFI 调用并接收回调。
-# 后端按 DEC-20261123-1-voice-backend-01 最终选定：TTS = Piper（常驻子进程），ASR = Vosk（C API）。
+# 播报为 Piper 常驻子进程（DEC-20261123-1-voice-backend-01），识别为 sherpa-onnx C API（DEC-20261231-1-voice-asr-01）。
 # 试验期的 espeak-ng、speech-dispatcher、whisper.cpp 后端及其依赖已删除。
 enable_language(C)
 find_package(PkgConfig REQUIRED)
@@ -8,8 +8,8 @@ find_package(Threads REQUIRED)
 pkg_check_modules(P1_PULSE REQUIRED IMPORTED_TARGET libpulse-simple libpulse)
 
 set(P1_VOICE_THIRD_PARTY "${PROJECT_SOURCE_DIR}/third_party/voice" CACHE PATH
-    "由 tools/fetch-voice-deps.sh 准备的语音依赖目录（Vosk 库与离线模型/音色）")
-set(P1_VOICE_VOSK_DIR "${P1_VOICE_THIRD_PARTY}/vosk/vosk-linux-x86_64-0.3.45" CACHE PATH "Vosk 0.3.45 预编译库目录")
+    "由 tools/fetch-voice-deps.sh 准备的语音依赖目录（识别库与离线模型/音色）")
+set(P1_VOICE_SHERPA_DIR "${P1_VOICE_THIRD_PARTY}/sherpa-onnx" CACHE PATH "sherpa-onnx 2.0.4 预编译库目录")
 set(P1_VOICE_RESOURCE_SOURCE "${P1_VOICE_THIRD_PARTY}/resources" CACHE PATH "语音离线资源（模型/音色）")
 
 add_library(p1_voice SHARED
@@ -36,18 +36,21 @@ target_compile_definitions(p1_voice PRIVATE P1_VOICE_DEV_RESOURCE_DIR="${P1_VOIC
 target_compile_options(p1_voice PRIVATE "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>")
 
 # Piper 是常驻子进程，编译期无依赖；运行期需要资源目录中的 piper/ 与中文音色。
-target_sources(p1_voice PRIVATE backends/PiperTts.cpp backends/VoskAsr.cpp)
-if(NOT EXISTS "${P1_VOICE_VOSK_DIR}/vosk_api.h" OR NOT EXISTS "${P1_VOICE_VOSK_DIR}/libvosk.so")
-    message(FATAL_ERROR "缺少 Vosk 0.3.45（${P1_VOICE_VOSK_DIR}）：先运行 tools/fetch-voice-deps.sh")
+target_sources(p1_voice PRIVATE backends/PiperTts.cpp backends/SherpaAsr.cpp)
+if(NOT EXISTS "${P1_VOICE_SHERPA_DIR}/include/sherpa-onnx/c-api/c-api.h" OR NOT EXISTS "${P1_VOICE_SHERPA_DIR}/lib/libsherpa-onnx-c-api.so")
+    message(FATAL_ERROR "缺少 sherpa-onnx 2.0.4（${P1_VOICE_SHERPA_DIR}）：先运行 tools/fetch-voice-deps.sh")
 endif()
-add_library(p1_vosk SHARED IMPORTED GLOBAL)
-set_target_properties(p1_vosk PROPERTIES
-    IMPORTED_LOCATION "${P1_VOICE_VOSK_DIR}/libvosk.so"
-    IMPORTED_NO_SONAME ON
-    INTERFACE_INCLUDE_DIRECTORIES "${P1_VOICE_VOSK_DIR}")
-target_link_libraries(p1_voice PRIVATE p1_vosk)
-install(FILES "${P1_VOICE_VOSK_DIR}/libvosk.so" DESTINATION lib)
-if(NOT EXISTS "${P1_VOICE_RESOURCE_SOURCE}/piper/piper" OR NOT EXISTS "${P1_VOICE_RESOURCE_SOURCE}/vosk-model-small-cn-0.22")
+add_library(p1_onnxruntime SHARED IMPORTED GLOBAL)
+set_target_properties(p1_onnxruntime PROPERTIES IMPORTED_LOCATION "${P1_VOICE_SHERPA_DIR}/lib/libonnxruntime.so")
+add_library(p1_sherpa SHARED IMPORTED GLOBAL)
+set_target_properties(p1_sherpa PROPERTIES
+    IMPORTED_LOCATION "${P1_VOICE_SHERPA_DIR}/lib/libsherpa-onnx-c-api.so"
+    IMPORTED_LINK_DEPENDENT_LIBRARIES p1_onnxruntime
+    INTERFACE_INCLUDE_DIRECTORIES "${P1_VOICE_SHERPA_DIR}/include")
+target_link_libraries(p1_voice PRIVATE p1_sherpa)
+# 两个库的 RPATH 都是 $ORIGIN，放在同一目录即可。Piper 自带另一版本的 onnxruntime，它在单独的进程里，互不影响。
+install(FILES "${P1_VOICE_SHERPA_DIR}/lib/libsherpa-onnx-c-api.so" "${P1_VOICE_SHERPA_DIR}/lib/libonnxruntime.so" DESTINATION lib)
+if(NOT EXISTS "${P1_VOICE_RESOURCE_SOURCE}/piper/piper" OR NOT EXISTS "${P1_VOICE_RESOURCE_SOURCE}/x-asr-zh-en-480ms" OR NOT EXISTS "${P1_VOICE_RESOURCE_SOURCE}/sense-voice-small")
     message(WARNING "语音离线资源不完整（${P1_VOICE_RESOURCE_SOURCE}）：运行 tools/fetch-voice-deps.sh，否则播报/识别会报告 MODEL_MISSING")
 endif()
 

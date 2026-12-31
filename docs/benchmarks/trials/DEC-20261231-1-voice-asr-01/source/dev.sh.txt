@@ -1,0 +1,6 @@
+#!/bin/bash
+# dev.sh <名称> <方案> <清单> <份数> <条件...>：指令链测试；参数经环境变量传入。
+cd <仓库>; T=$PWD/third_party/voice/trial/DEC-20261231-1; R=<草稿目录>/res; B=<草稿目录>/trial-build
+n=$1; L=$3; N=$4; export P1_TRIAL_ASR=$2 QT_QPA_PLATFORM=offscreen; shift 4; d=(); for c in "$@"; do d+=($T/corpus/wav/$c); done
+for i in $(seq 0 $((N-1))); do LD_PRELOAD=$B/libp1_voice.so.1 build/p1-voice-commands-bench ~/p1-maps/hubei/data/map.sqlite $T/corpus/$L.tsv $R/d-$n-$i.tsv $i $N "${d[@]}" >$R/d-$n-$i.log 2>&1 & done; wait
+echo "== $n  $(build/p1-voice-commands-bench summary $R/d-$n-?.tsv | grep -E '合计|类别 (absent|place|command)' | tr '\n' ' ' | sed 's/（其中先问 / 问/g;s/）//g')"

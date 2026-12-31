@@ -15,6 +15,23 @@
 
 namespace p1::voice {
 namespace {
+// 从 {"key" : "value"} 形式的简单 JSON 中取字符串字段（Vosk 结果格式固定，不含转义引号以外的结构）。
+inline std::string jsonStringField(const std::string& json, const std::string& key) {
+    const std::string pattern = "\"" + key + "\"";
+    auto p = json.find(pattern);
+    if (p == std::string::npos) return {};
+    p = json.find(':', p + pattern.size());
+    if (p == std::string::npos) return {};
+    p = json.find('"', p);
+    if (p == std::string::npos) return {};
+    std::string out;
+    for (std::size_t i = p + 1; i < json.size(); ++i) {
+        if (json[i] == '\\' && i + 1 < json.size()) { out.push_back(json[++i]); continue; }
+        if (json[i] == '"') break;
+        out.push_back(json[i]);
+    }
+    return out;
+}
 constexpr float kRate = 16000.0f;
 constexpr int kCandidates = 5, kLongestWord = 6, kPhrasesPerPlace = 2;
 
@@ -25,7 +42,7 @@ public:
         if (free_) vosk_recognizer_free(free_);
         if (model_) vosk_model_free(model_);
     }
-    const char* name() const override { return "vosk"; }
+    const char* name() const override { return "sherpa-onnx"; }
 
     EngineStatus init(const VoiceSettings& s) override {
         const std::filesystem::path dir = std::filesystem::path(s.resourceDir) / "vosk-model-small-cn-0.22";

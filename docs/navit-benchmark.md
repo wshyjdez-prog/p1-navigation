@@ -149,3 +149,5 @@ project.md / decision_log.md / ai_log.md 的引用与下一步：
 - 2026-12-27：[圆角界面与七套主题](benchmarks/navit/NAVIT-20261227-1-themes-01.md)，NAVIT-20261227-1-themes-01：形状与主题没有等价任务，不适用；导航浮层重画一次的中位耗时由 9.5 ms 降到 2.7 ms（2 倍像素密度、离屏）；整帧耗时受阻未测。
 - 2026-12-31：[苹果式圆角](benchmarks/navit/NAVIT-20261231-1-corners-01.md)，NAVIT-20261231-1-corners-01：形状没有等价任务，不适用；导航浮层重画一次的中位耗时由 2.7 ms 升到 2.9 ms（2 倍像素密度、离屏）；整帧耗时受阻未测。
 - 2026-12-31：[底栏光照与渐变按钮](benchmarks/navit/NAVIT-20261231-1-nav-light-01.md)，NAVIT-20261231-1-nav-light-01：外观没有等价任务，不适用；底栏重画一次的中位耗时由 1.2 ms 升到 1.8 ms（只在切换页面、悬停时重画），导航浮层 2.7 → 2.9 ms；整帧耗时受阻未测。
+- 2027-01-01：[更换语音识别引擎](benchmarks/navit/NAVIT-20261231-1-voice-asr-01.md)，NAVIT-20261231-1-voice-asr-01：Navit 没有语音识别，不适用；真人语音字错误率 18.4% → 7.0%，说完到出结果中位 706 → 1700 ms，内存峰值 211 → 604 MiB。
+- 2027-01-01：[指令理解](benchmarks/navit/NAVIT-20270101-1-voice-commands-01.md)，NAVIT-20270101-1-voice-commands-01：Navit 没有语音指令，不适用；新说法的合成语音 432 段做对 139 → 412 段，直接做错 7 → 0 段。

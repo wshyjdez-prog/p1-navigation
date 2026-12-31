@@ -40,7 +40,7 @@ inline void appendUtf8(std::string& out, std::uint32_t cp) {
 
 inline bool isCjk(std::uint32_t cp) { return cp >= 0x2E80 && cp <= 0x9FFF; }
 
-// 去掉中文字符之间的空格（Vosk 以词为单位输出“前方 三百 米”），首尾空白一并去除。
+// 去掉中文字符之间的空格（识别模型以词为单位输出“前方 三百 米”），首尾空白一并去除。
 inline std::string joinChinese(const std::string& s) {
     const auto cps = utf8Codepoints(s);
     std::string out;
@@ -53,24 +53,6 @@ inline std::string joinChinese(const std::string& s) {
         appendUtf8(out, cps[i]);
     }
     while (!out.empty() && (out.back() == ' ' || out.back() == '\n')) out.pop_back();
-    return out;
-}
-
-// 从 {"key" : "value"} 形式的简单 JSON 中取字符串字段（Vosk 结果格式固定，不含转义引号以外的结构）。
-inline std::string jsonStringField(const std::string& json, const std::string& key) {
-    const std::string pattern = "\"" + key + "\"";
-    auto p = json.find(pattern);
-    if (p == std::string::npos) return {};
-    p = json.find(':', p + pattern.size());
-    if (p == std::string::npos) return {};
-    p = json.find('"', p);
-    if (p == std::string::npos) return {};
-    std::string out;
-    for (std::size_t i = p + 1; i < json.size(); ++i) {
-        if (json[i] == '\\' && i + 1 < json.size()) { out.push_back(json[++i]); continue; }
-        if (json[i] == '"') break;
-        out.push_back(json[i]);
-    }
     return out;
 }
 

@@ -1,0 +1,99 @@
+// prepare <语料目录>：由 raw/ 生成四种 16 kHz 测试音频（正常、升调 15%、降调 13%、加噪声 10 dB）。
+// 取自 DEC-20261226-1-voice-asr-01 的归档 bench.cpp，未改动算法。
+#include "pal/linux/voice/AudioIo.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <random>
+#include <sstream>
+#include <thread>
+using namespace p1::voice;
+namespace fs = std::filesystem;
+struct Item { std::string id, split, kind, intent, place, text; };
+static std::vector<Item> readList(const std::string& dir) {
+    std::vector<Item> out;
+    std::ifstream f(dir + "/list.tsv");
+    for (std::string line; std::getline(f, line);) {
+        std::stringstream s(line);
+        Item i;
+        std::getline(s, i.id, '\t'); std::getline(s, i.split, '\t'); std::getline(s, i.kind, '\t');
+        std::getline(s, i.intent, '\t'); std::getline(s, i.place, '\t'); std::getline(s, i.text, '\t');
+        out.push_back(i);
+    }
+    return out;
+}
+[[maybe_unused]] static std::vector<int16_t> load(const std::string& path) {
+    WavData w; std::string e;
+    if (!readWav(path, w, e)) { std::fprintf(stderr, "%s: %s\n", path.c_str(), e.c_str()); std::exit(1); }
+    return toMono16k(w, 16000);
+}
+
+// 加窗 sinc 重采样：每个输出样本对应 step 个输入样本。
+static std::vector<double> resample(const std::vector<int16_t>& in, double step) {
+    const double cut = std::min(1.0, 1.0 / step);
+    const int half = int(16 / cut);
+    std::vector<double> out(std::size_t(double(in.size()) / step));
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        const double x = double(i) * step;
+        double sum = 0;
+        for (long k = long(x) - half + 1; k <= long(x) + half; ++k) {
+            if (k < 0 || k >= long(in.size())) continue;
+            const double t = (x - double(k)), a = M_PI * t * cut;
+            sum += in[std::size_t(k)] * cut * (std::abs(a) < 1e-9 ? 1 : std::sin(a) / a) * (0.5 + 0.5 * std::cos(M_PI * t / half));
+        }
+        out[i] = sum;
+    }
+    return out;
+}
+static double power(const std::vector<double>& v) { double s = 0; for (double x : v) s += x * x; return s / double(std::max<std::size_t>(1, v.size())); }
+static std::vector<int16_t> pcm(const std::vector<double>& v) {
+    std::vector<int16_t> o(v.size());
+    for (std::size_t i = 0; i < v.size(); ++i) o[i] = int16_t(std::lround(std::clamp(v[i], -32768.0, 32767.0)));
+    return o;
+}
+
+static int prepare(const std::string& dir) {
+    const auto list = readList(dir);
+    std::map<std::string, std::vector<std::vector<double>>> voices;
+    const std::pair<const char*, double> variants[] = {{"normal", 1.0}, {"high", 1.15}, {"low", 0.87}};
+    std::vector<std::thread> pool;
+    for (const auto& [name, f] : variants) voices[name].resize(list.size());
+    for (const auto& [name, f] : variants) pool.emplace_back([&, name = name, f = f] {
+        for (std::size_t i = 0; i < list.size(); ++i) {
+            WavData w; std::string e;
+            if (!readWav(dir + "/raw/" + name + "/" + list[i].id + ".wav", w, e)) { std::fprintf(stderr, "%s\n", e.c_str()); std::exit(1); }
+            voices[name][i] = resample(w.samples, w.sampleRate * f / 16000.0);
+        }
+    });
+    for (auto& t : pool) t.join();
+    for (const auto& [name, f] : variants) {
+        fs::create_directories(dir + "/wav/" + name);
+        for (std::size_t i = 0; i < list.size(); ++i) { std::string e; writeWav(dir + "/wav/" + name + "/" + list[i].id + ".wav", 16000, pcm(voices[name][i]), e); }
+    }
+    // 第四种：正常语音加噪声，信噪比 10 dB。噪声一半是其他人说话的混合，一半是粉红噪声。
+    fs::create_directories(dir + "/wav/noisy");
+    std::mt19937 rng(20261226);
+    std::normal_distribution<double> white;
+    for (std::size_t i = 0; i < list.size(); ++i) {
+        auto v = voices["normal"][i];
+        std::vector<double> babble(v.size()), pink(v.size());
+        for (int s = 0; s < 6; ++s) {
+            const auto& other = voices[s % 2 ? "high" : "low"][rng() % list.size()];
+            const std::size_t shift = rng() % other.size();
+            for (std::size_t k = 0; k < v.size(); ++k) babble[k] += other[(k + shift) % other.size()];
+        }
+        double b0 = 0, b1 = 0, b2 = 0;
+        for (auto& p : pink) { const double w = white(rng); b0 = 0.99765 * b0 + w * 0.0990460; b1 = 0.96300 * b1 + w * 0.2965164; b2 = 0.57000 * b2 + w * 1.0526913; p = b0 + b1 + b2 + w * 0.1848; }
+        const double target = power(v) / 10 / 2, gb = std::sqrt(target / power(babble)), gp = std::sqrt(target / power(pink));
+        for (std::size_t k = 0; k < v.size(); ++k) v[k] += gb * babble[k] + gp * pink[k];
+        std::string e;
+        writeWav(dir + "/wav/noisy/" + list[i].id + ".wav", 16000, pcm(v), e);
+    }
+    std::printf("%zu 句 × 4 种条件\n", list.size());
+    return 0;
+}
+
+int main(int argc, char** argv) { return argc == 2 ? prepare(argv[1]) : 2; }

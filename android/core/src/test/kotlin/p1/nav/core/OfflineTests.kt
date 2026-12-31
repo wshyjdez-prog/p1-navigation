@@ -20,7 +20,7 @@ class VoiceRulesTest {
     /** Linux 端的全部例句在这里得到相同的指令和参数。 */
     @Test fun sameAsLinux() {
         val examples = json.parseToJsonElement(voiceDir.resolve("command-examples.json").readText()).jsonObject["examples"]!!.jsonArray
-        assertTrue(examples.size >= 63)
+        assertTrue(examples.size >= 800)
         for (e in examples) {
             fun field(name: String) = e.jsonObject[name]!!.jsonPrimitive.contentOrNull.orEmpty()
             val c = rules.parse(field("text"))
