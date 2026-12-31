@@ -55,7 +55,8 @@ import kotlin.math.roundToInt
 internal fun TurnCard(state: NavigatorState, drive: Drive) {
     val next = drive.next
     val waiting = if (drive.preparing) "正在准备导航…" else "请沿路线行驶"
-    ChromePanel(Modifier.fillMaxWidth(), padding = 10.dp, shape = Shapes.sign) {
+    val inset = 10.dp
+    ChromePanel(Modifier.fillMaxWidth(), padding = inset) {
         Row(
             Modifier.clearAndSetSemantics {
                 contentDescription = next?.let { it.displayText.ifEmpty { it.instruction } } ?: waiting
@@ -63,7 +64,7 @@ internal fun TurnCard(state: NavigatorState, drive: Drive) {
             },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(if (largeText()) 72.dp else 92.dp).background(Chrome.action, Shapes.signTile), Alignment.Center) {
+            Box(Modifier.size(if (largeText()) 72.dp else 92.dp).background(Chrome.action, Shapes.inside(inset)), Alignment.Center) {
                 Icon(painterResource(maneuverIcon(next?.type)), null, Modifier.size(if (largeText()) 44.dp else 56.dp), Chrome.onAction)
             }
             Column(Modifier.weight(1f).padding(start = 14.dp, end = 6.dp)) {
@@ -94,7 +95,7 @@ private fun Lanes(lanes: List<String>, maneuver: String) {
     Row(Modifier.padding(top = 8.dp).fillMaxWidth().spoken(spoken), Arrangement.Center) {
         lanes.forEachIndexed { i, lane ->
             if (i > 0) Box(Modifier.padding(vertical = 6.dp).size(1.dp, 32.dp).background(Chrome.edge))
-            Box(Modifier.weight(1f, fill = false).widthIn(max = 52.dp).fillMaxWidth().height(44.dp).padding(horizontal = 3.dp).then(if (usable[i]) Modifier.background(Chrome.action, Shapes.tile) else Modifier), Alignment.Center) {
+            Box(Modifier.weight(1f, fill = false).widthIn(max = 52.dp).fillMaxWidth().height(44.dp).padding(horizontal = 3.dp).then(if (usable[i]) Modifier.background(Chrome.action, Shapes.inside(10.dp)) else Modifier), Alignment.Center) {
                 LaneArrows(lane, if (usable[i]) Chrome.onAction else Chrome.muted, Modifier.size(28.dp))
             }
         }
@@ -194,7 +195,7 @@ private fun Metric(title: String, value: String?, modifier: Modifier) = Column(m
 private fun DriveAction(title: String, name: String, modifier: Modifier, @DrawableRes icon: Int? = null, value: String = "", active: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
     val ink = if (active) Chrome.onAction else if (enabled) Chrome.text else Chrome.muted.copy(alpha = 0.5f)
     Column(
-        modifier.heightIn(min = 52.dp).clip(Shapes.tile).then(if (active) Modifier.background(Chrome.action) else Modifier).clickable(enabled, role = Role.Button, onClick = onClick).semantics { contentDescription = name },
+        modifier.heightIn(min = 52.dp).clip(Shapes.field).then(if (active) Modifier.background(Chrome.action) else Modifier).clickable(enabled, role = Role.Button, onClick = onClick).semantics { contentDescription = name },
         Arrangement.Center, Alignment.CenterHorizontally,
     ) {
         if (icon != null) Icon(painterResource(icon), null, Modifier.size(22.dp), ink)

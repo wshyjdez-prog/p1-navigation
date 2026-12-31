@@ -672,7 +672,7 @@ private slots:
         QCOMPARE(shown(),QString("时间最短*|少红绿灯|路程最短")); // the general route is the shortest one here
         QVERIFY2(card("routeCardFastest")->accessibleName().contains("红绿灯 3 个"),qPrintable(card("routeCardFastest")->accessibleName()));
         QVERIFY(card("routeCardFewerSignals")->accessibleName().contains("红绿灯 0 个"));
-        QVERIFY(window.findChild<QLabel*>("routeNote")->text().contains("按限速估算"));QVERIFY(!window.findChild<QLabel*>("routeMissing")->isVisible());
+        QVERIFY(!window.findChild<QLabel*>("routeNote")->isVisible());QVERIFY(!window.findChild<QLabel*>("routeMissing")->isVisible());
         const auto network=flow->state().network;const auto fastest=flow->state().route;
         card("routeCardFewerSignals")->click();
         QCOMPARE(flow->routeMode(),app::RouteMode::FewerSignals);QCOMPARE(flow->state().routeMode,app::RouteMode::FewerSignals);QVERIFY(flow->state().route!=fastest);

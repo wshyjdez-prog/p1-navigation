@@ -1,6 +1,7 @@
 #include "ui/common/ThemePicker.h"
 
 #include "ui/common/Icons.h"
+#include "ui/common/NavBar.h"
 #include "ui/common/Panel.h"
 
 #include <QButtonGroup>
@@ -27,11 +28,12 @@ void ThemeSwatch::paintEvent(QPaintEvent*) {
     const QRectF r = QRectF(rect()).adjusted(1.5, 1.5, -1.5, -1.5);
     p.setPen(QPen(QColor(on ? c.primary : hasFocus() ? c.focus : c.border), on || hasFocus() ? 2 : 1));
     p.setBrush(QColor(on ? c.selected : underMouse() ? c.hover : c.raised));
-    p.drawPath(shapePath(r, kSheet));
+    p.drawPath(shapePath(r, kBlock));
 
     // 小样用这套主题自己的颜色：搜索框、圆按钮、主按钮和底部导航条。
-    const QRectF view = r.adjusted(8, 8, -8, -42);
-    const auto frame = shapePath(view, kTile);
+    constexpr double inset = 8;
+    const QRectF view = r.adjusted(inset, inset, -inset, -42);
+    const auto frame = shapePath(view, inside(kBlock, inset));
     p.save();
     p.setClipPath(frame);
     p.fillRect(view, QColor(t.canvas));
@@ -48,14 +50,16 @@ void ThemeSwatch::paintEvent(QPaintEvent*) {
     fill.setColorAt(0, QColor(t.actionFrom));
     fill.setColorAt(1, QColor(t.actionTo));
     p.setBrush(fill);
-    p.drawPath(shapePath(action, kPill));
+    p.drawPath(shapePath(action, {3}));
     const QRectF bar(view.left(), view.bottom() - 20, view.width(), 20);
     QLinearGradient chrome(bar.topLeft(), bar.topRight());
     chrome.setColorAt(0, QColor(t.chromeFrom));
     chrome.setColorAt(1, QColor(t.chromeTo));
     p.fillRect(bar, chrome);
-    p.setBrush(QColor(t.chromeAccent));
-    p.drawPath(shapePath(QRectF(bar.center().x() - 11, bar.center().y() - 3.5, 22, 7), kPill));
+    paintNavLight(p, QRectF(bar.center().x() - 17, bar.top(), 34, bar.height()), QColor(t.chromeAccent));
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(t.chromeText));
+    p.drawEllipse(bar.center(), 3, 3);
     p.setBrush(QColor(t.chromeMuted));
     for (const double x : {-30., 30.}) p.drawEllipse(QPointF(bar.center().x() + x, bar.center().y()), 3, 3);
     p.restore();

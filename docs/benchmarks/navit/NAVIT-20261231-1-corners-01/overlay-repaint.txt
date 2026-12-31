@@ -1,0 +1,10 @@
+改前 median 2.67 ms  P95 3.87 ms  n=500
+改后 median 2.88 ms  P95 4.05 ms  n=500
+改前 median 2.66 ms  P95 3.61 ms  n=500
+改后 median 2.90 ms  P95 4.11 ms  n=500
+改前 median 2.67 ms  P95 4.13 ms  n=500
+改后 median 2.89 ms  P95 4.48 ms  n=500
+改前 median 2.69 ms  P95 4.33 ms  n=500
+改后 median 2.85 ms  P95 3.82 ms  n=500
+改前 median 2.68 ms  P95 3.88 ms  n=500
+改后 median 2.88 ms  P95 4.15 ms  n=500

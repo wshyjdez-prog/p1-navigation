@@ -86,8 +86,8 @@ void drawFlagPin(QPainter& painter, QPointF tip, double scale, const QColor& col
     pin.quadTo(-17, -10, -17, -13);
     pin.lineTo(-17, -36);
     pin.quadTo(-17, -40, -13, -40);
-    pin.lineTo(12, -40);
-    pin.lineTo(17, -35);
+    pin.lineTo(13, -40);
+    pin.quadTo(17, -40, 17, -36);
     pin.lineTo(17, -13);
     pin.quadTo(17, -10, 14, -10);
     pin.lineTo(8, -10);

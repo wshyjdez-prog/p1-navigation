@@ -9,6 +9,7 @@
 #include "app/user/UserPage.h"
 #include "contracts/ImportedDataset.h"
 #include "data/import/OsmImportParser.h"
+#include "ui/common/Dialogs.h"
 #include "ui/common/Theme.h"
 #include "ui/map/SimulatedDrive.h"
 #ifdef P1_VOICE_AVAILABLE
@@ -23,12 +24,11 @@
 #include <QComboBox>
 #include <QContextMenuEvent>
 #include <QElapsedTimer>
-#include <QInputDialog>
 #include <QLabel>
 #include <QListWidget>
 #include <QMenu>
-#include <QMessageBox>
 #include <QPointer>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -107,7 +107,7 @@ private slots:
         QVERIFY(window.setCurrentPage("import"));
         const auto select = [&](const app::ImportResult& entry) {
             for (int i = 0; i < list->count(); ++i)
-                if (list->item(i)->toolTip().startsWith(entry.cachePath)) { list->setCurrentRow(i); return true; }
+                if (list->item(i)->data(Qt::UserRole).toString() == entry.cachePath) { list->setCurrentRow(i); return true; }
             return false;
         };
         QTRY_VERIFY_WITH_TIMEOUT(select(used), 10000);
@@ -120,18 +120,18 @@ private slots:
         auto* drive = window.findChild<ui::SimulatedDrive*>("simulatedDrive");
         QVERIFY(drive && drive->start());
         remove->click();
-        QVERIFY(!page->findChild<QMessageBox*>("datasetRemoveConfirm"));
-        auto* blocked = page->findChild<QMessageBox*>("datasetRemoveBlocked");
+        QVERIFY(!page->findChild<ui::Dialog*>("datasetRemoveConfirm"));
+        auto* blocked = page->findChild<ui::Dialog*>("datasetRemoveBlocked");
         QVERIFY(blocked && blocked->text().contains(QStringLiteral("停止导航")));
         blocked->close();
         drive->stop();
 
         remove->click();
-        auto* confirm = page->findChild<QMessageBox*>("datasetRemoveConfirm");
+        auto* confirm = page->findChild<ui::Dialog*>("datasetRemoveConfirm");
         QVERIFY(confirm);
-        QVERIFY(confirm->informativeText().contains(QStringLiteral("地图页正在使用")));
-        QVERIFY(confirm->informativeText().contains(source));
-        for (auto* b : confirm->buttons()) if (b->text().contains(QStringLiteral("删除"))) { b->click(); break; }
+        QVERIFY(confirm->text().contains(QStringLiteral("地图页正在使用")));
+        QVERIFY(confirm->text().contains(source));
+        for (auto* b : confirm->findChildren<QPushButton*>()) if (b->text().contains(QStringLiteral("删除"))) { b->click(); break; }
         QTRY_COMPARE_WITH_TIMEOUT(removed.count(), 1, 10000);
         QCOMPARE(removed.at(0).at(1).toString(), QString());
 
@@ -250,7 +250,8 @@ private slots:
         QCOMPARE(window.findChild<QComboBox*>("historyLimitCombo")->currentData().toInt(), 50);
         QVERIFY(!window.findChild<QCheckBox*>("restoreMapCheck")->isChecked());
         QVERIFY(!window.restoreLastMap());  // 已关闭启动恢复
-        QVERIFY(window.findChild<QLabel*>("userDatabasePath")->text().contains(dir_->filePath("storage")));
+        // 界面上不出现数据存放的位置。
+        for (auto* text : window.findChildren<QLabel*>()) QVERIFY2(!text->text().contains(dir_->path()), qPrintable(text->text()));
     }
 
     // 收藏 CRUD、名称模糊匹配、就近匹配；历史 JSON 往返与按保留条数裁剪；页面列表、筛选与信号。
@@ -368,9 +369,9 @@ private slots:
             QVERIFY(favorite);
             favorite->trigger();
             menu->close();
-            auto* dialog = window.findChild<QInputDialog*>("favoriteAddDialog");
+            auto* dialog = window.findChild<ui::Dialog*>("favoriteAddDialog");
             QVERIFY(dialog);
-            dialog->setTextValue(QStringLiteral("地图中心"));
+            dialog->findChild<QLineEdit*>("dialogInput")->setText(QStringLiteral("地图中心"));
             dialog->accept();
             QTRY_COMPARE(window.userData()->favorites().size(), 1);
 

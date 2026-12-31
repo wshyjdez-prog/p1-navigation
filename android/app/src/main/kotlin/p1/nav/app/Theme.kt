@@ -1,5 +1,6 @@
 package p1.nav.app
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -9,22 +10,34 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import p1.nav.core.RouteModes
 import p1.nav.core.Settings
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.sqrt
 
 /** 导航栏、转向卡等深色条，以及主按钮的颜色。浅色主题里也是深色条。 */
 data class ChromeColors(
@@ -36,7 +49,9 @@ data class ChromeColors(
     val edge = Color(0x26FFFFFF)
     val fill = Brush.linearGradient(listOf(from, to))
     val bar = Brush.horizontalGradient(listOf(from, to))
-    val action = Brush.horizontalGradient(listOf(actionFrom, actionTo))
+    val action = Brush.linearGradient(listOf(actionFrom, actionTo))
+    /** 深色条上的按钮，与导航栏一样从下方受光。 */
+    val glass = Brush.verticalGradient(listOf(accent.copy(alpha = 0.1f), accent.copy(alpha = 0.3f)))
 }
 
 /** design.md 第 3 节与第 8.1 节的令牌，与桌面端相同。页面只从这里取色。 */
@@ -179,42 +194,97 @@ object Type {
     val nav = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold)
 }
 
-/** 右上与左下斜切、顶点磨圆，与桌面端的 shapePath() 相同。只用于驾驶指示。 */
-private class SignShape(private val cut: Dp, private val radius: Dp) : Shape {
-    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline = with(density) {
-        val most = size.minDimension / 2
-        val c = cut.toPx().coerceAtMost(most)
-        val r = radius.toPx().coerceAtMost(most)
-        val soft = minOf(r, c * 0.4f)
-        val w = size.width
-        val h = size.height
-        val corners = listOf(Offset(0f, 0f) to r, Offset(w - c, 0f) to soft, Offset(w, c) to soft, Offset(w, h) to r, Offset(c, h) to soft, Offset(0f, h - c) to soft)
-        fun towards(from: Offset, to: Offset, length: Float) = from + (to - from) * (length / (to - from).getDistance())
-        Outline.Generic(Path().apply {
-            corners.forEachIndexed { i, (at, reach) ->
-                val start = towards(at, corners[(i + 5) % 6].first, reach)
-                val end = towards(at, corners[(i + 1) % 6].first, reach)
-                if (i == 0) moveTo(start.x, start.y) else lineTo(start.x, start.y)
-                quadraticTo(at.x, at.y, end.x, end.y)
-            }
+/**
+ * 连续圆角：直边到弧顶之间曲率逐渐变化。与桌面端的 shapePath() 相同，算法说明见那里。
+ */
+internal data class ContinuousShape(val top: Dp, val bottom: Dp = top) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val room = size.minDimension / 2
+        fun radius(wanted: Dp) = with(density) { wanted.toPx() }.coerceAtMost(room)
+        fun reach(radius: Float) = (1.6f * radius).coerceAtMost(room)
+        fun pull(radius: Float) = (8 * (1 - sqrt(0.5f)) * radius - reach(radius)) / 3
+        val (right, bottomEdge) = size
+        val a = reach(radius(top))
+        val b = pull(radius(top))
+        val c = reach(radius(bottom))
+        val d = pull(radius(bottom))
+        return Outline.Generic(Path().apply {
+            moveTo(right - a, 0f)
+            cubicTo(right - b, 0f, right, b, right, a)
+            lineTo(right, bottomEdge - c)
+            cubicTo(right, bottomEdge - d, right - d, bottomEdge, right - c, bottomEdge)
+            lineTo(c, bottomEdge)
+            cubicTo(d, bottomEdge, 0f, bottomEdge - d, 0f, bottomEdge - c)
+            lineTo(0f, a)
+            cubicTo(0f, b, b, 0f, a, 0f)
             close()
         })
     }
 }
 
-/** 轮廓按用途取用，见 design.md 第 5 节。 */
+/**
+ * 浮层的阴影，代替 shadow()。连续圆角的阴影按普通圆角画：系统对它有专门的画法，任意曲线的阴影在转角处可能出现折角。
+ * 普通圆角比连续圆角略微外凸，半径放大到 1.3 倍后基本藏在浮层下面，模糊之后看不出差别。
+ */
+internal fun Modifier.lifted(elevation: Dp, shape: Shape): Modifier {
+    if (shape !is ContinuousShape) return shadow(elevation, shape)
+    val top = shape.top * 1.3f
+    val bottom = shape.bottom * 1.3f
+    return shadow(elevation, RoundedCornerShape(top, top, bottom, bottom), clip = false).clip(shape)
+}
+
+/** 底边的灯向上照出的光，不预乘透明度：下窄上宽的梯形，越往上越淡，两侧柔和。算法与桌面端 NavBar.cpp 的 paintBeam() 相同。 */
+internal fun beamPixels(width: Int, height: Int, light: Color) = IntArray(width * height) { i ->
+    val up = 1 - (i / width + 0.5f) / height
+    val half = width * (LAMP + 0.21f * up)
+    val away = abs(i % width + 0.5f - width / 2f)
+    val side = ((half - away) / (width * (0.03f + 0.05f * up)) + 0.5f).coerceIn(0f, 1f)
+    val alpha = (0.6f * exp(-2.8f * up) + 0.03f) * side * side * (3 - 2 * side) * (1 - 0.3f * away * away / (half * half))
+    light.copy(alpha = alpha.coerceIn(0f, 1f)).toArgb()
+}
+
+/** 灯的一半长度，占宽度的比例。 */
+private const val LAMP = 0.25f
+
+/** 导航栏选中页面的光：底边一条亮线，向上照出梯形。 */
+internal fun Modifier.navLight(light: Color) = drawWithCache {
+    val beam = size.width.coerceAtMost(132.dp.toPx())
+    // 光很柔和，用一半的分辨率计算再放大。
+    val w = (beam / 2).toInt().coerceAtLeast(1)
+    val h = (size.height / 2).toInt().coerceAtLeast(1)
+    val image = Bitmap.createBitmap(beamPixels(w, h, light), w, h, Bitmap.Config.ARGB_8888).asImageBitmap()
+    val left = (size.width - beam) / 2
+    val thick = 3.dp.toPx().coerceAtMost(size.height / 12)
+    val lamp = Rect(left + beam * (0.5f - LAMP), size.height - thick, left + beam * (0.5f + LAMP), size.height)
+    val line = Brush.horizontalGradient(0f to Color.Transparent, 0.18f to light, 0.82f to light, 1f to Color.Transparent, startX = lamp.left, endX = lamp.right)
+    onDrawBehind {
+        drawImage(image, dstOffset = IntOffset(left.toInt(), 0), dstSize = IntSize(beam.toInt(), size.height.toInt()), filterQuality = FilterQuality.Medium)
+        drawRect(line, lamp.topLeft, lamp.size)
+    }
+}
+
+/** 圆角分三类：胶囊、固定圆角，以及按外层算出的同心圆角 [inside]，见 design.md 第 5 节。 */
 object Shapes {
-    /** 按钮、搜索框、状态和标签；正方形时是圆。 */
+    private val sheetRadius = 26.dp
+    private val blockRadius = 20.dp
+
+    /** 搜索框、状态、标签和选项；正方形时是圆。 */
     val pill = CircleShape
-    /** 面板与卡片。 */
-    val sheet = RoundedCornerShape(22.dp)
-    /** 面板里的选项、输入框。 */
-    val tile = RoundedCornerShape(14.dp)
-    /** 转向卡，以及里面的图标底。 */
-    val sign: Shape = SignShape(22.dp, 9.dp)
-    val signTile: Shape = SignShape(15.dp, 7.dp)
-    /** 从屏幕底部升起的面板。 */
-    val bottomSheet = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+    /** 文字按钮：小圆角矩形，靠渐变分主次。 */
+    val button: Shape = ContinuousShape(11.dp)
+    /** 浮层与卡片。 */
+    val sheet: Shape = ContinuousShape(sheetRadius)
+    /** 卡片里的独立块。 */
+    val block: Shape = ContinuousShape(blockRadius)
+    /** 表单里的输入框，面板里的选项。 */
+    val field: Shape = ContinuousShape(14.dp)
+    /** 从屏幕底部升起的面板，接近手机屏幕的圆角。 */
+    val bottomSheet: Shape = ContinuousShape(34.dp, 0.dp)
+
+    /** 嵌在浮层或卡片里、四周相距 [inset] 的内层：两条圆弧同心，间距处处相等。离得远时不小于 10。 */
+    fun inside(inset: Dp): Shape = ContinuousShape(maxOf(sheetRadius - inset, 10.dp))
+    /** 同上，外层是 [block]。 */
+    fun insideBlock(inset: Dp): Shape = ContinuousShape(maxOf(blockRadius - inset, 10.dp))
 }
 
 val LocalP1Colors = staticCompositionLocalOf { LightColors }

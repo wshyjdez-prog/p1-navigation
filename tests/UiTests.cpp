@@ -1,9 +1,13 @@
 #include "app/MainWindow.h"
 #include "app/ImportPage.h"
+#include "ui/common/Components.h"
+#include "ui/common/Dialogs.h"
+#include "ui/common/NavBar.h"
 #include "ui/common/Theme.h"
 #include "ui/map/MapOverlays.h"
 #include <QApplication>
 #include <QCheckBox>
+#include <QAbstractItemView>
 #include <QComboBox>
 #include <QDialog>
 #include <QDir>
@@ -14,6 +18,7 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScreen>
+#include <QShortcut>
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QTemporaryFile>
@@ -23,6 +28,24 @@
 #include <QtTest>
 
 #include <cmath>
+
+namespace {
+double brightness(const QColor& c) {
+    const auto part = [](double v) { return v<=.04045 ? v/12.92 : std::pow((v+.055)/1.055,2.4); };
+    return .2126*part(c.redF())+.7152*part(c.greenF())+.0722*part(c.blueF());
+}
+double contrast(const QColor& a,const QColor& b) {
+    const double x = brightness(a), y = brightness(b);
+    return (std::max(x,y)+.05)/(std::min(x,y)+.05);
+}
+// 控件画在指定底色上的样子。
+QImage painted(QWidget& widget,const QColor& ground) {
+    QImage image(widget.size(),QImage::Format_RGB32);
+    image.fill(ground);
+    widget.render(&image,{},{},QWidget::DrawChildren);
+    return image;
+}
+}
 
 class UiTests : public QObject {
     Q_OBJECT
@@ -110,18 +133,13 @@ private slots:
 
     // 每套主题的文字对比度至少 4.5:1，控件边界和焦点框至少 3:1（design.md 第 3 节）。
     void themesAreReadable() {
-        const auto light = [](const QString& name) {
-            const QColor c(name);
-            const auto part = [](double v) { return v<=.04045 ? v/12.92 : std::pow((v+.055)/1.055,2.4); };
-            return .2126*part(c.redF())+.7152*part(c.greenF())+.0722*part(c.blueF());
-        };
         QSet<QString> ids;
         for (const auto& info : p1::ui::themes()) {
             ids.insert(info.id);
             const auto& c = info.colors;
             const auto check = [&](const char* what,double least,const QStringList& inks,const QStringList& grounds) {
                 for (const auto& ink : inks) for (const auto& ground : grounds) {
-                    const double a = light(ink), b = light(ground), ratio = (std::max(a,b)+.05)/(std::min(a,b)+.05);
+                    const double ratio = contrast(QColor(ink),QColor(ground));
                     QVERIFY2(ratio>=least,qPrintable(QString("%1 %2: %3 on %4 = %5").arg(info.id,what,ink,ground).arg(ratio)));
                 }
             };
@@ -136,6 +154,176 @@ private slots:
             check("edge",3,{c.control,c.focus},grounds);
         }
         QCOMPARE(ids.size(),p1::ui::themes().size());
+    }
+
+    void cornersAreContinuousAndConcentric() {
+        using namespace p1::ui;
+        QCOMPARE(inside(kSheet,12).radius,kSheet.radius-12);
+        QCOMPARE(inside(kSheet,24).radius,10.);
+        const auto worst = [](const QPainterPath& path) {  // 相邻两点之间方向变化的最大值，直角或折角会很大
+            double most = 0, before = path.angleAtPercent(0);
+            for (int i=1;i<=4000;++i) {
+                const double now = path.angleAtPercent(path.percentAtLength(path.length()*std::min(i/4000.,.99999)));
+                most = std::max(most,std::abs(std::remainder(now-before,360)));
+                before = now;
+            }
+            return most;
+        };
+        for (const QSizeF size : {QSizeF(396,153),QSizeF(60,67),QSizeF(80,56),QSizeF(300,40),QSizeF(57,57)}) {
+            const QRectF r(QPointF(3,5),size);
+            for (const auto& shape : {kSheet,kBlock,kField,kPill}) {
+                const auto path = shapePath(r,shape);
+                const double radius = std::min(shape.radius,std::min(r.width(),r.height())/2);
+                QVERIFY(r.adjusted(-.01,-.01,.01,.01).contains(path.boundingRect()));
+                QVERIFY2(worst(path)<6,qPrintable(QString("%1x%2 r%3: %4").arg(r.width()).arg(r.height()).arg(radius).arg(worst(path))));
+                // 四个角对称，角平分线上与普通圆角重合。
+                const double cut = radius*(1-std::sqrt(.5));
+                for (const QPointF way : {QPointF(1,1),QPointF(-1,1),QPointF(1,-1),QPointF(-1,-1)}) {
+                    const QPointF corner(way.x()>0?r.left():r.right(),way.y()>0?r.top():r.bottom());
+                    QVERIFY(path.contains(corner+way*(cut+.1)));
+                    QVERIFY(!path.contains(corner+way*(cut-.1)));
+                }
+            }
+        }
+        // 放得下时，曲线从离角 1.6 倍半径处就开始，比普通圆角早。
+        const auto panel = shapePath({0,0,396,153},kSheet);
+        QCOMPARE(QPointF(panel.elementAt(0)),QPointF(396-1.6*kSheet.radius,0));
+    }
+
+    // 选中的页面由底边的灯向上照亮：下窄上宽，越往上越淡；光里的图标和文字仍然清楚。
+    void navigationLightRisesFromTheEdge() {
+        using namespace p1::ui;
+        NavButton button("map",{});
+        button.setCheckable(true);
+        button.setChecked(true);
+        button.resize(150,NavBar::kHeight);
+        for (const auto& info : themes()) {
+            theme_->select(info.id);
+            const QColor ground(info.colors.chromeTo);
+            const auto image = painted(button,ground);
+            const auto lit = [&](int x,int y) { return brightness(image.pixelColor(x,y))-brightness(ground); };
+            const auto width = [&](int y) {
+                int count = 0;
+                for (int x=0;x<image.width();++x) count += lit(x,y)>lit(image.width()/2,y)/2;
+                return count;
+            };
+            QVERIFY2(width(4)>width(66)*1.4,qPrintable(info.id));
+            QVERIFY2(lit(75,70)>3*lit(75,4)&&lit(75,4)>0,qPrintable(info.id));
+            QVERIFY2(std::abs(lit(1,60))<.002,qPrintable(info.id));  // 光不铺满整个按钮
+            // 图标占 57–82，取它两侧、文字所在的高度。
+            for (int y=29;y<=49;++y) for (int x : {50,95}) {
+                QVERIFY2(contrast(QColor(info.colors.chromeText),image.pixelColor(x,y))>=4.5,qPrintable(info.id));
+                QVERIFY2(contrast(QColor(info.colors.chromeAccent),image.pixelColor(x,y))>=3,qPrintable(info.id));
+            }
+        }
+    }
+
+    // 渐变按钮：上下或左右的颜色不同，文字处的对比度至少 4.5:1。
+    void gradientButtonsAreReadable() {
+        using namespace p1::ui;
+        ActionButton button;
+        button.resize(160,44);
+        for (const auto& info : themes()) {
+            theme_->select(info.id);
+            const auto& c = info.colors;
+            for (const auto& [kind,ink] : {std::pair{"primary",c.onAction},{"",c.text},{"danger",c.error},{"chrome",c.chromeText}}) {
+                button.setProperty("variant",kind);
+                const auto image = painted(button,QColor(QString(kind)=="chrome" ? c.chromeTo : c.surface));
+                QVERIFY2(image.pixelColor(20,8)!=image.pixelColor(140,34),qPrintable(info.id+kind));
+                for (int y=12;y<=30;++y) for (int x=14;x<=146;x+=6)
+                    QVERIFY2(contrast(QColor(ink),image.pixelColor(x,y))>=4.5,qPrintable(QString("%1 %2 %3,%4").arg(info.id,kind).arg(x).arg(y)));
+            }
+        }
+    }
+
+    // 弹窗都用项目自己的样式：没有系统标题栏，圆角以外透明，按钮是中文，危险操作默认停在“取消”。
+    // 操作说明只在帮助里：每个快捷键都写到，页面上不出现。
+    void helpHoldsTheInstructions() {
+        for (const char* id : {"favorites","history","offline","import","settings","components"}) {
+            QVERIFY(window_->setCurrentPage(id));
+            for (auto* text : window_->findChildren<QLabel*>()) if (text->isVisible())
+                for (const char* words : {"Ctrl+","保存在本机","数据位置","保存位置","还没有收藏","暂无历史","还没有下载"})
+                    QVERIFY2(!text->text().contains(QString::fromUtf8(words)),qPrintable(QString("%1：%2").arg(id,text->text())));
+        }
+        auto* button = window_->findChild<QPushButton*>("helpButton");
+        QVERIFY(button->isVisible());
+        QTest::mouseClick(button,Qt::LeftButton);
+        QPointer<QDialog> help = window_->findChild<QDialog*>("helpDialog");
+        QVERIFY(help && help->isVisible());
+        QStringList keys;
+        for (auto* text : help->findChildren<QLabel*>()) {
+            if (text->property("role").toString()=="keycap") keys.append(text->text());
+            QVERIFY2(text->height()>=text->heightForWidth(text->width()),qPrintable(text->text()));
+        }
+        for (const auto* shortcut : window_->findChildren<QShortcut*>()) {
+            if (shortcut->context()==Qt::WidgetShortcut) continue;
+            const auto key = shortcut->key().toString().replace("Return","Enter");
+            QVERIFY2(keys.contains(key),qPrintable(key));
+        }
+        QTest::keyClick(help,Qt::Key_Escape);
+        QTRY_VERIFY(!help);
+        QVERIFY(button->isVisible());
+    }
+
+    void dialogsAndPopupsFollowTheDesign() {
+        using namespace p1::ui;
+        int cleared = 0;
+        const Question question{"probe","trash",QStringLiteral("清空历史"),QStringLiteral("清空全部 10 条路线历史？此操作不能撤销。"),{},QStringLiteral("清空"),QStringLiteral("取消"),true};
+        QPointer<Dialog> dialog = ask(window_,question,[&]{++cleared;});
+        QVERIFY(dialog->windowFlags() & Qt::FramelessWindowHint);
+        auto* cancel = dialog->findChild<QPushButton*>("dialogCancel");
+        auto* accept = dialog->findChild<QPushButton*>("dialogAccept");
+        QVERIFY(cancel->isDefault() && !accept->isDefault());
+        QCOMPARE(cancel->text(),QStringLiteral("取消"));
+        const auto image = dialog->grab().toImage();
+        for (const QPoint at : {QPoint(1,1),QPoint(image.width()-2,1),QPoint(1,image.height()-2),QPoint(image.width()-2,image.height()-2)}) QVERIFY(image.pixelColor(at).alpha()<40);
+        for (auto* text : dialog->findChildren<QLabel*>()) QVERIFY2(text->height()>=text->heightForWidth(text->width()),qPrintable(text->text()));
+        QTest::keyClick(dialog,Qt::Key_Return);
+        QTRY_VERIFY(!dialog);
+        QCOMPARE(cleared,0);
+        dialog = ask(window_,question,[&]{++cleared;});
+        dialog->findChild<QPushButton*>("dialogAccept")->click();
+        QTRY_VERIFY(!dialog);
+        QCOMPARE(cleared,1);
+
+        QString name;
+        dialog = askForText(window_,"probe","star",QStringLiteral("收藏地点"),QStringLiteral("名称"),QStringLiteral("  "),[&](const QString& text){name=text;});
+        auto* input = dialog->findChild<QLineEdit*>("dialogInput");
+        QVERIFY(!dialog->findChild<QPushButton*>("dialogAccept")->isEnabled());  // 名称不能为空
+        input->setText(QStringLiteral(" 公司 "));
+        QTest::keyClick(input,Qt::Key_Return);
+        QTRY_VERIFY(!dialog);
+        QCOMPARE(name,QStringLiteral("公司"));
+
+        // Qt 自己弹出的菜单也自动套用。
+        QLineEdit field;
+        QPointer<QMenu> menu = field.createStandardContextMenu();
+        menu->popup({40,40});
+        QVERIFY(menu->testAttribute(Qt::WA_TranslucentBackground));
+        QCOMPARE(menu->grab().toImage().pixelColor(0,0).alpha(),0);
+        delete menu;
+    }
+
+    void comboListIsRoundAndCoversItsBox() {
+        QWidget host;
+        host.resize(600,500);
+        QComboBox box(&host);
+        box.addItems({"A","B","C"});
+        box.setGeometry(60,200,240,42);
+        theme_->select("sky");
+        host.show();
+        // 必须是菜单式弹出：改成列表式时，靠近屏幕底部松开鼠标会误选一项。
+        QStyleOptionComboBox option;
+        option.initFrom(&box);
+        QVERIFY(box.style()->styleHint(QStyle::SH_ComboBox_Popup,&option,&box));
+        box.showPopup();
+        auto* list = box.view()->window();
+        QTRY_VERIFY(list->isVisible());
+        const auto image = list->grab().toImage();
+        for (const QPoint at : {QPoint(0,0),QPoint(image.width()-1,0),QPoint(0,image.height()-1),QPoint(image.width()-1,image.height()-1)})
+            QCOMPARE(image.pixelColor(at).alpha(),0);
+        QCOMPARE(image.pixelColor(image.width()/2,image.height()-4),QColor(p1::ui::themeColors().raised));
+        box.hidePopup();
     }
 
     void searchBoxFollowsTheThemeAndItsSize() {

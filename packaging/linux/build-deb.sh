@@ -65,7 +65,7 @@ Architecture: amd64
 Maintainer: P1 Linux Team <noreply@users.noreply.github.com>
 Installed-Size: $(du -sk "$root" | cut -f1)
 Depends: $depends, qt6-qpa-plugins, libssl3t64, ca-certificates
-Recommends: fonts-noto-cjk, geoclue-2.0, curl
+Recommends: fonts-noto-cjk, qt6-translations-l10n, geoclue-2.0, curl
 Section: utils
 Priority: optional
 Homepage: https://github.com/wshyjdez-prog/p1-navigation

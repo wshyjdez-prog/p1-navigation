@@ -6,7 +6,7 @@
 #include <QStyledItemDelegate>
 #include <QVBoxLayout>
 
-class QMenu;
+class QApplication;
 
 namespace p1::ui {
 class Theme;
@@ -14,12 +14,13 @@ QLabel* label(const QString& text, const char* role = "body", QWidget* parent = 
 QLabel* badge(const QString& text, const char* tone = "info", QWidget* parent = nullptr);
 QPushButton* button(const QString& text, bool primary = false, QWidget* parent = nullptr);
 QWidget* scrollable(QWidget* content);
-// 菜单是单独的窗口，圆角以外要透明；创建后立即调用。
-void roundMenu(QMenu* menu);
+// 菜单、下拉列表和提示气泡是单独的窗口，圆角以外要透明。装上后对程序里所有这类窗口生效，
+// 包括 Qt 自己弹出的，例如输入框的右键菜单。
+void stylePopups(QApplication& app);
 
-// 胶囊形按钮。外观取动态属性 variant：
-//   "primary" 主色渐变，每个区域最多一个；"danger" 错误色文字；"link" 只有品牌色文字；
-//   "chrome" 深色条上的描边按钮；未设置为普通描边按钮。
+// 小圆角矩形按钮，靠渐变和投影分主次。外观取动态属性 variant：
+//   "primary" 主色渐变，每个区域最多一个；"danger" 淡红渐变；"link" 只有品牌色文字；
+//   "chrome" 深色条上从下方受光的按钮；未设置为普通按钮。
 // iconName 按主题与状态取色；setIcon() 设置的图标原样绘制。
 class ActionButton : public QPushButton {
 public:

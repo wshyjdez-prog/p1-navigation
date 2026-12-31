@@ -4,6 +4,7 @@
 #include "app/voice/VoiceService.h"
 #include "contracts/VoiceFfi.h"
 #include "ui/common/Components.h"
+#include "ui/common/Dialogs.h"
 #include "ui/common/Theme.h"
 
 #include <QDateTime>
@@ -12,7 +13,6 @@
 #include <QHBoxLayout>
 #include <QLineEdit>
 #include <QListWidget>
-#include <QMessageBox>
 #include <QShowEvent>
 
 namespace p1::app {
@@ -35,8 +35,6 @@ public:
         // ── 服务状态 ──────────────────────────────────────────────
         auto* service = new Card(theme);
         service->body()->addWidget(label("语音服务", "sectionTitle"));
-        service->body()->addWidget(label("本地离线中文语音：speak() 调用本地 TTS，listen() 调用本地 ASR，"
-                                         "回调经 C ABI（FFI）返回核心层。", "secondary"));
         auto* form = new QFormLayout;
         // 后端按 DEC-20261123-1-voice-backend-01 选定：Piper 播报 + Vosk 识别。
         auto* engines = label("Piper（zh_CN-huayan）播报 · Vosk（普通话小模型）识别 · 全部离线", "body");
@@ -87,8 +85,6 @@ public:
         // ── 语音指令 ──────────────────────────────────────────────
         auto* listenCard = new Card(theme);
         listenCard->body()->addWidget(label("语音指令", "sectionTitle"));
-        listenCard->body()->addWidget(label("可说：开始导航 / 暂停导航 / 继续导航 / 停止导航 / 重新规划路线 / "
-                                            "还有多远 / 放大地图 / 导航到某地 / 关闭语音播报", "secondary"));
         auto* listenRow = new QHBoxLayout;
         listen_ = button("开始说话", true);
         listen_->setObjectName("voiceListen");
@@ -109,7 +105,7 @@ public:
         auto* manualRow = new QHBoxLayout;
         manual_ = new QLineEdit;
         manual_->setObjectName("voiceManualText");
-        manual_->setPlaceholderText("没有麦克风时，可输入识别文本测试指令解析");
+        manual_->setPlaceholderText("输入指令文字");
         manual_->setAccessibleName("模拟识别文本");
         auto* manualGo = button("解析");
         manualGo->setObjectName("voiceManualParse");
@@ -261,9 +257,9 @@ private:
 
 bool confirmMicrophoneUse(QWidget* parent, VoiceService* voice) {
     if (voice->microphoneConsent()) return true;
-    const auto r = QMessageBox::question(parent, QStringLiteral("使用麦克风"),
-        QStringLiteral("语音指令需要使用麦克风。音频只在本机离线识别，不保存、不上传。\n\n使用在线地图时，识别出的文字会连同当前位置、起终点和地图中心发给所连接的地图服务器，用来查找地点；服务器不保存。\n\n是否允许使用麦克风？"));
-    voice->setMicrophoneConsent(r == QMessageBox::Yes);
+    voice->setMicrophoneConsent(confirm(parent, {"microphoneConsent", "mic", QStringLiteral("允许使用麦克风吗？"),
+        QStringLiteral("语音指令需要使用麦克风。音频只在本机离线识别，不保存、不上传。"),
+        QStringLiteral("使用在线地图时，识别出的文字会连同当前位置、起终点和地图中心发给所连接的地图服务器，用来查找地点；服务器不保存。"), QStringLiteral("允许"), QStringLiteral("不允许")}));
     return voice->microphoneConsent();
 }
 

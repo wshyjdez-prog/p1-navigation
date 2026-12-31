@@ -9,6 +9,8 @@
 #include "data/osmx/OsmxStore.h"
 
 #include "ui/common/Components.h"
+#include "ui/common/Dialogs.h"
+#include "ui/common/Panel.h"
 #include "ui/common/Theme.h"
 
 #include <QDateTime>
@@ -20,7 +22,6 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLocale>
-#include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QPushButton>
@@ -163,14 +164,12 @@ void ImportPage::buildUi() {
     auto* picker = new ui::Card(theme_);
     picker->setObjectName("importPickerCard");
     auto* pickerBody = picker->body();
-    pickerBody->addWidget(ui::label(QStringLiteral("01  /  添加数据"), "eyebrow"));
     pickerBody->addWidget(ui::label(QStringLiteral("导入本地地图数据"), "sectionTitle"));
-    pickerBody->addWidget(ui::label(QStringLiteral("支持 OSMX 统一路网、PBF、OSM XML，以及 gzip/bzip2 压缩的 OSM 文件。"),
-                                    "secondary"));
 
     fileName_ = ui::label(QStringLiteral("尚未选择文件"), "cardTitle");
     fileName_->setObjectName("selectedFileName");
-    fileInfo_ = ui::label(QStringLiteral("原文件保持不变；解析结果保存到本机，可在下次启动时查看。"), "secondary");
+    fileInfo_ = ui::label({}, "secondary");
+    fileInfo_->hide();
     fileName_->setTextFormat(Qt::PlainText); fileInfo_->setTextFormat(Qt::PlainText);
     pickerBody->addWidget(fileName_);
     pickerBody->addWidget(fileInfo_);
@@ -192,7 +191,8 @@ void ImportPage::buildUi() {
     cancelButton_->setEnabled(false);
     pickerBody->addWidget(cancelButton_);
 
-    statusBadge_ = ui::badge(QStringLiteral("!  尚未选择文件"), "warning");
+    statusBadge_ = ui::badge({}, "warning");
+    statusBadge_->hide();
     pickerBody->addWidget(statusBadge_);
     left->addWidget(picker);
 
@@ -237,7 +237,6 @@ void ImportPage::buildUi() {
         card->body()->addWidget(ui::label(title, "secondary"));
         value = ui::label(QStringLiteral("—"), "metric");
         card->body()->addWidget(value);
-        card->body()->addWidget(ui::label(QStringLiteral("本次导入"), "caption"));
         return card;
     };
     metrics->addWidget(makeMetric(QStringLiteral("节点"), nodesValue_));
@@ -293,7 +292,6 @@ void ImportPage::buildUi() {
     logView_->setMaximumBlockCount(2000);
     logView_->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     logView_->setAccessibleName(QStringLiteral("导入日志"));
-    logView_->setPlaceholderText(QStringLiteral("导入开始后在此显示阶段、统计与错误信息。"));
     logView_->setMinimumHeight(148);
     logView_->setFrameShape(QFrame::NoFrame);
     detailsTabs_->addTab(logView_, "当前导入信息");
@@ -307,10 +305,11 @@ void ImportPage::buildUi() {
         const auto& colors = theme_.colors();
         logView_->setStyleSheet(QStringLiteral(
                                     "QPlainTextEdit { background: %1; color: %2; border: 1px solid %3;"
-                                    " border-radius: 14px; padding: 8px; }")
+                                    " border-radius: %4px; padding: 10px; }")
                                     .arg(colors.raised)
                                     .arg(colors.text)
-                                    .arg(colors.border));
+                                    .arg(colors.border)
+                                    .arg(ui::kBlock.radius));
     };
     applyLogStyle();
     connect(&theme_, &ui::Theme::changed, this, applyLogStyle);
@@ -319,6 +318,7 @@ void ImportPage::buildUi() {
 void ImportPage::selectFile(const QString& path) {
     if (importing_ || removing_) return;
     const QFileInfo info(path);
+    fileInfo_->show();
     if (!info.exists() || !info.isFile() || !info.isReadable()) {
         fileInfo_->setText(QStringLiteral("无法读取所选文件，请检查路径与文件权限后重新选择。"));
         setStatusBadge(QStringLiteral("!  文件不可读"), "warning");
@@ -354,8 +354,7 @@ void ImportPage::startImport() {
     if (importing_ || removing_) return;
     if (selectedPath_.isEmpty()) {
         appendLog(QStringLiteral("尚未选择文件，无法开始导入。"));
-        QMessageBox::information(this, QStringLiteral("尚未选择文件"),
-                                 QStringLiteral("请先选择一个 OpenStreetMap 数据文件。"));
+        ui::ask(this, {"importNoFile", "folder", QStringLiteral("尚未选择文件"), QStringLiteral("请先选择一个 OpenStreetMap 数据文件。")});
         return;
     }
 
@@ -368,7 +367,7 @@ void ImportPage::startImport() {
                                     .arg(ImportFactory::supportedExtensions().join(QStringLiteral(", ")));
         appendLog(message);
         setStatusBadge(QStringLiteral("!  格式不受支持"), "error");
-        QMessageBox::warning(this, QStringLiteral("无法导入"), message);
+        ui::ask(this, {"importUnsupported", "info", QStringLiteral("无法导入"), message});
         return;
     }
 
@@ -390,7 +389,7 @@ void ImportPage::openSelectedDataset() {
         const QString message = QStringLiteral("只有 OSMX 统一路网数据集可以从本机重新加载。");
         appendLog(message);
         setStatusBadge(QStringLiteral("!  无法加载"), "error");
-        QMessageBox::warning(this, QStringLiteral("无法加载数据集"), message);
+        ui::ask(this, {"datasetUnsupported", "info", QStringLiteral("无法加载数据集"), message});
         return;
     }
     appendLog(QStringLiteral("从本机缓存加载数据集 %1（%2）").arg(entry.fileName, entry.datasetId));
@@ -406,12 +405,7 @@ void ImportPage::requestRemoveSelectedDataset() {
     const DatasetUsage usage = usage_ ? usage_(entry) : DatasetUsage{};
     if (!usage.blocked.isEmpty()) {
         appendLog(QStringLiteral("未删除 %1：%2").arg(entry.fileName, usage.blocked));
-        auto* box = new QMessageBox(QMessageBox::Information, QStringLiteral("暂时不能删除"), usage.blocked,
-                                    QMessageBox::Ok, this);
-        box->setObjectName("datasetRemoveBlocked");
-        box->button(QMessageBox::Ok)->setText(QStringLiteral("知道了"));
-        box->setAttribute(Qt::WA_DeleteOnClose);
-        box->open();
+        ui::ask(this, {"datasetRemoveBlocked", "info", QStringLiteral("暂时不能删除"), usage.blocked});
         return;
     }
     QStringList details{QStringLiteral("将删除保存在本机的数据（%1）和它的地图缓存，不能撤销。").arg(formatSize(localSize(entry)))};
@@ -420,18 +414,9 @@ void ImportPage::requestRemoveSelectedDataset() {
                        ? QStringLiteral("原始文件不会删除，之后可以重新导入：%1").arg(QDir::toNativeSeparators(entry.filePath))
                        : QStringLiteral("注意：没有找到当初导入的原始文件，删除后需要重新取得该文件才能再次导入。"));
     details.append(QStringLiteral("收藏和路线历史会保留。"));
-    auto* box = new QMessageBox(QMessageBox::Warning, QStringLiteral("删除本地数据集"),
-                                QStringLiteral("删除“%1”（%2 导入）？").arg(entry.fileName, importTime(entry)),
-                                QMessageBox::Cancel, this);
-    box->setObjectName("datasetRemoveConfirm");
-    box->setTextFormat(Qt::PlainText);
-    box->setInformativeText(details.join(QLatin1Char('\n')));
-    box->setAttribute(Qt::WA_DeleteOnClose);
-    box->setDefaultButton(QMessageBox::Cancel);
-    box->button(QMessageBox::Cancel)->setText(QStringLiteral("取消"));
-    auto* confirm = box->addButton(QStringLiteral("删除"), QMessageBox::DestructiveRole);
-    connect(confirm, &QPushButton::clicked, this, [this, entry] { removeDataset(entry); });
-    box->open();
+    ui::ask(this, {"datasetRemoveConfirm", "trash", QStringLiteral("删除本地数据集"), QStringLiteral("删除“%1”（%2 导入）？").arg(entry.fileName, importTime(entry)),
+                   details.join(QLatin1Char('\n')), QStringLiteral("删除"), QStringLiteral("取消"), true},
+            [this, entry] { removeDataset(entry); });
 }
 
 void ImportPage::removeDataset(const ImportResult& dataset) {
@@ -527,7 +512,7 @@ void ImportPage::onCompleted(const ImportResult& result) {
     }
 
     progressBar_->setValue(100);
-    setStatusBadge(result.warnings.isEmpty()?QStringLiteral("✓  已保存到本机"):QStringLiteral("!  已保存，含数据警告"), result.warnings.isEmpty()?"success":"warning");
+    setStatusBadge(result.warnings.isEmpty()?QStringLiteral("✓  导入完成"):QStringLiteral("!  已保存，含数据警告"), result.warnings.isEmpty()?"success":"warning");
     const bool osmx = result.sourceFormat.compare(QLatin1String("osmx"), Qt::CaseInsensitive) == 0;
     if (osmx) {
         stageLabel_->setText(result.warnings.isEmpty()
@@ -555,7 +540,7 @@ void ImportPage::showSummary(const ImportResult& result) {
     // stored for search and are not drawn on the map.
     featuresValue_->setText(result.sourceFormat.compare(QLatin1String("osmx"), Qt::CaseInsensitive) == 0
                                 ? QStringLiteral("—")
-                                : QStringLiteral("POI %1 · 道路 %2 · 面 %3（POI 不在地图上显示）")
+                                : QStringLiteral("POI %1 · 道路 %2 · 面 %3")
                                       .arg(formatCount(result.stats.pois), formatCount(result.stats.roads),
                                            formatCount(result.stats.areas)));
 
@@ -609,6 +594,7 @@ void ImportPage::resetResultView() {
 void ImportPage::setStatusBadge(const QString& text, const char* tone) {
     if (statusBadge_ == nullptr) return;
     statusBadge_->setText(text);
+    statusBadge_->show();
     statusBadge_->setProperty("badge", QString::fromLatin1(tone));
     statusBadge_->style()->unpolish(statusBadge_);
     statusBadge_->style()->polish(statusBadge_);
@@ -686,16 +672,15 @@ void ImportPage::refreshCatalog() {
                                                   : QStringLiteral("已保存，含数据警告"),
                              importTime(r)),
                     datasetList_);
-                item->setToolTip(r.cachePath + '\n' + r.importedAt + '\n' + r.warnings.join('\n'));
+                item->setData(Qt::UserRole, r.cachePath);
+                item->setToolTip((QStringList(r.importedAt) + r.warnings).join('\n'));
                 if (r.stats.directedEdges > 0) {
                     item->setToolTip(item->toolTip() + QStringLiteral("\n可导航道路 %1 / 有向边 %2")
                                                            .arg(formatCount(r.stats.routableWays),
                                                                 formatCount(r.stats.directedEdges)));
                 }
             }
-            if (datasets_.isEmpty()) {
-                datasetList_->addItem(QStringLiteral("尚无导入数据。选择文件并开始导入。"));
-            } else if (!importing_) {
+            if (!datasets_.isEmpty() && !importing_) {
                 datasetList_->setCurrentRow(0);
                 detailsTabs_->setCurrentWidget(datasetTab_);
             }

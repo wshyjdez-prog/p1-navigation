@@ -2,6 +2,13 @@ package p1.nav.app
 
 import android.app.Application
 import android.content.Context
+import android.graphics.Region
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -15,6 +22,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import p1.nav.core.Bounds
 import p1.nav.core.Dataset
 import p1.nav.core.Favorite
@@ -27,6 +35,7 @@ import p1.nav.core.RouteModes
 import p1.nav.core.TileInfo
 import p1.nav.core.VectorTiles
 import p1.nav.core.routeChoices
+import kotlin.math.sqrt
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
@@ -51,6 +60,34 @@ class AppPartsTest {
         assertEquals(RouteModes.SHORTEST, SettingsRepository(context, Reverse).settings.value.routeMode)
         first.update { it.copy(token = "") }
         assertFalse(stored.contains("token"))
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) fun cornersAreContinuousAndConcentric() {
+        assertEquals(ContinuousShape(16.dp), Shapes.inside(10.dp))
+        assertEquals(ContinuousShape(10.dp), Shapes.inside(24.dp))
+        for (density in listOf(1f, 2.75f)) for (size in listOf(Size(360f, 150f), Size(60f, 67f), Size(80f, 56f), Size(300f, 40f))) for (shape in listOf(ContinuousShape(26.dp), ContinuousShape(14.dp), ContinuousShape(34.dp, 0.dp))) {
+            val at = "$shape $size $density"
+            val path = (shape.createOutline(size, LayoutDirection.Ltr, Density(density)) as Outline.Generic).path
+            val box = path.getBounds()
+            assertTrue("$at $box", box.left > -0.01f && box.top > -0.01f && box.right < size.width + 0.01f && box.bottom < size.height + 0.01f)
+            assertEquals(at, size.width, box.width, 0.01f)
+            // 角平分线上与普通圆角重合。
+            val radius = minOf(shape.top.value, size.minDimension / 2 / density) * density
+            val cut = radius * (1 - sqrt(0.5f))
+            val area = Region().apply { setPath(path.asAndroidPath(), Region(0, 0, size.width.toInt(), size.height.toInt())) }
+            assertTrue(at, area.contains((cut + 1.5f).toInt(), (cut + 1.5f).toInt()))
+            if (cut >= 2.5f) assertFalse(at, area.contains((cut - 1.5f).toInt(), (cut - 1.5f).toInt()))
+        }
+    }
+
+    @Test fun navigationLightRisesFromTheEdge() {
+        val pixels = beamPixels(120, 60, androidx.compose.ui.graphics.Color.White)
+        fun alpha(x: Int, y: Int) = pixels[y * 120 + x] ushr 24
+        fun width(y: Int) = (0 until 120).count { alpha(it, y) > alpha(60, y) / 2 }
+        assertTrue(width(3) > width(56) * 1.4)
+        assertTrue(alpha(60, 56) > 4 * alpha(60, 3) && alpha(60, 3) > 0)
+        assertEquals(0, alpha(2, 50))
+        for (y in 0 until 60) for (x in 0 until 60) assertEquals(alpha(x, y), alpha(119 - x, y))
     }
 
     @Test fun mapStyleAndContent() {

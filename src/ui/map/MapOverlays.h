@@ -161,7 +161,7 @@ class LanePanel final : public Panel {
 public:
     explicit LanePanel(QWidget* parent);
     void setLanes(const QStringList& lanes, contracts::GuidanceKind kind);
-    int widthNeeded() const { return 20 + 60 * int(lanes_.size()); }
+    int widthNeeded() const { return 12 + 60 * int(lanes_.size()); }
 
 protected:
     void paintEvent(QPaintEvent* event) override;

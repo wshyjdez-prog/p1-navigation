@@ -58,7 +58,6 @@ public:
     bool available() const { return available_; }
     QString lastError() const { return lastError_; }
     contracts::StorageAdapter* adapter() const { return adapter_.get(); }
-    QString databasePath() const;
 
     // --- 偏好 ---
     QString preference(const char* scope, const char* key, const QString& fallback = {}) const;

@@ -3,13 +3,13 @@
 #include "app/ImportTypes.h"
 #include "data/osmx/OsmxCache.h"
 #include "data/osmx/OsmxStore.h"
+#include "ui/common/Dialogs.h"
 #include "ui/common/Theme.h"
 
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QListWidget>
-#include <QMessageBox>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -185,8 +185,6 @@ void ImportPageTests::importsOsmxThroughPageAndPublishesSharedDataset() {
     QCOMPARE(dataset->outgoingEdgeCount(1), quint32(2));
 
     // The catalog of the same page lists the dataset that was just published.
-    // An earlier empty scan may already have placed the placeholder row, so wait
-    // for the row text instead of only the row count.
     auto* list = page.findChild<QListWidget*>(QStringLiteral("importedDatasets"));
     QVERIFY(list);
     QTRY_VERIFY_WITH_TIMEOUT(list->count() == 1 && list->item(0)->text().contains(QStringLiteral("wuhan-mini.osmx")),
@@ -246,8 +244,6 @@ void ImportPageTests::deletesSelectedDatasetAfterConfirmation() {
     auto* list = page.findChild<QListWidget*>(QStringLiteral("importedDatasets"));
     auto* remove = page.findChild<QPushButton*>(QStringLiteral("removeDatasetButton"));
     QVERIFY(list && remove);
-    QTRY_COMPARE_WITH_TIMEOUT(list->count(), 1, 10000);  // placeholder row
-    list->setCurrentRow(0);
     QVERIFY(!remove->isEnabled());
 
     const ImportResult imported = runImport(page, path);
@@ -255,9 +251,9 @@ void ImportPageTests::deletesSelectedDatasetAfterConfirmation() {
     QTRY_VERIFY_WITH_TIMEOUT(remove->isEnabled(), 10000);
     QSignalSpy removed(&page, &ImportPage::datasetRemoved);
     const auto answer = [&page](const char* box, const QString& button) {
-        auto* dialog = page.findChild<QMessageBox*>(QString::fromLatin1(box));
+        auto* dialog = page.findChild<ui::Dialog*>(QString::fromLatin1(box));
         if (!dialog) return false;
-        for (auto* b : dialog->buttons())
+        for (auto* b : dialog->findChildren<QPushButton*>())
             if (b->text().contains(button)) { b->click(); return true; }
         return false;
     };
@@ -265,20 +261,21 @@ void ImportPageTests::deletesSelectedDatasetAfterConfirmation() {
     // Blocked by the application (e.g. navigating): explained, nothing deleted.
     page.setDatasetUsageQuery([](const ImportResult&) { return ImportPage::DatasetUsage{true, QStringLiteral("正在导航")}; });
     remove->click();
-    QVERIFY(!page.findChild<QMessageBox*>(QStringLiteral("datasetRemoveConfirm")));
-    auto* blocked = page.findChild<QMessageBox*>(QStringLiteral("datasetRemoveBlocked"));
+    QVERIFY(!page.findChild<ui::Dialog*>(QStringLiteral("datasetRemoveConfirm")));
+    auto* blocked = page.findChild<ui::Dialog*>(QStringLiteral("datasetRemoveBlocked"));
     QVERIFY(blocked);
     blocked->close();
     page.setDatasetUsageQuery({});
 
     // Cancel is the default and keeps the data.
     remove->click();
-    auto* confirm = page.findChild<QMessageBox*>(QStringLiteral("datasetRemoveConfirm"));
+    auto* confirm = page.findChild<ui::Dialog*>(QStringLiteral("datasetRemoveConfirm"));
     QVERIFY(confirm);
-    QCOMPARE(confirm->defaultButton(), confirm->button(QMessageBox::Cancel));
+    auto* cancel = confirm->findChild<QPushButton*>("dialogCancel");
+    QVERIFY(cancel && cancel->isDefault());
     QVERIFY(confirm->text().contains(QStringLiteral("wuhan-mini.osmx")));
-    confirm->button(QMessageBox::Cancel)->click();
-    QTRY_VERIFY(!page.findChild<QMessageBox*>(QStringLiteral("datasetRemoveConfirm")));
+    cancel->click();
+    QTRY_VERIFY(!page.findChild<ui::Dialog*>(QStringLiteral("datasetRemoveConfirm")));
     QVERIFY(QFileInfo(imported.cachePath).isDir());
 
     remove->click();
@@ -289,7 +286,7 @@ void ImportPageTests::deletesSelectedDatasetAfterConfirmation() {
     QVERIFY(!QFileInfo::exists(imported.cachePath));
     QVERIFY(QFile::exists(path));
     QVERIFY(!data::OsmxStore::shared().active());
-    QTRY_VERIFY_WITH_TIMEOUT(list->count() == 1 && list->item(0)->text().contains(QStringLiteral("尚无导入数据")), 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(list->count() == 0, 10000);
     QVERIFY(!remove->isEnabled());
 }
 

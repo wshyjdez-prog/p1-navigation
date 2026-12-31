@@ -11,9 +11,11 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLibraryInfo>
 #include <QWindow>
 #include <QScreen>
 #include <QTimer>
+#include <QTranslator>
 #include <cstdio>
 #include <functional>
 #include <memory>
@@ -66,6 +68,9 @@ int main(int argc, char* argv[]) {
     QCoreApplication::setApplicationName("p1-navigation");
     QCoreApplication::setApplicationVersion(QStringLiteral("1.3.0"));
     QCoreApplication::setOrganizationName("P1Linux");
+    // Qt 自带控件的文字，例如输入框右键菜单。系统没有安装 qt6-translations-l10n 时仍为英文。
+    QTranslator chinese;
+    if (chinese.load(QStringLiteral("qtbase_zh_CN"), QLibraryInfo::path(QLibraryInfo::TranslationsPath))) app.installTranslator(&chinese);
     QCommandLineParser args;
     args.setApplicationDescription("P1 Linux navigation · offline road map, A* and FMM workflow");
     args.addHelpOption(); args.addVersionOption();

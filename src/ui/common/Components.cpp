@@ -3,7 +3,9 @@
 #include "ui/common/Panel.h"
 #include "ui/common/Theme.h"
 
+#include <QAbstractItemView>
 #include <QApplication>
+#include <QComboBox>
 #include <QEvent>
 #include <QLinearGradient>
 #include <QMenu>
@@ -42,6 +44,7 @@ QWidget* scrollable(QWidget* content) {
     return scroll;
 }
 
+namespace {
 void roundMenu(QMenu* menu) {
     menu->setAttribute(Qt::WA_TranslucentBackground);
     // Wayland 要求子菜单的窗口挂在上一级菜单上。同一个菜单有时是子菜单、有时单独弹出，所以每次弹出前再定。
@@ -52,6 +55,55 @@ void roundMenu(QMenu* menu) {
         menu->winId();  // 先建窗口才有 windowHandle()
         menu->windowHandle()->setTransientParent(above->windowHandle());
     });
+}
+
+struct Unpainted : QObject {
+    using QObject::QObject;
+    bool eventFilter(QObject*, QEvent* e) override { return e->type() == QEvent::Paint; }
+};
+
+void roundCombo(QComboBox* box) {
+    box->setItemDelegate(new QStyledItemDelegate(box));  // 默认的画法不理会样式表里一行的圆角
+    auto* popup = box->view()->window();
+    // 外框会铺一层方形底色，不让它画。样式表的 combobox-popup: 0 也能去掉底色，但不能用：
+    // 列表靠近屏幕底部时会被桌面推到鼠标下面，松开鼠标就误选一项。
+    popup->installEventFilter(new Unpainted(popup));
+    popup->setWindowFlags(popup->windowFlags() | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint);
+    popup->setAttribute(Qt::WA_TranslucentBackground);
+}
+
+// 控件第一次显示之前会收到一次 Polish，这时窗口还没有建立。
+struct PopupStyler : QObject {
+    using QObject::QObject;
+    bool eventFilter(QObject* object, QEvent* e) override {
+        if (e->type() != QEvent::Polish) return false;
+        if (auto* menu = qobject_cast<QMenu*>(object)) roundMenu(menu);
+        else if (auto* box = qobject_cast<QComboBox*>(object)) roundCombo(box);
+        else if (object->inherits("QTipLabel")) static_cast<QWidget*>(object)->setAttribute(Qt::WA_TranslucentBackground);
+        return false;
+    }
+};
+}
+
+void stylePopups(QApplication& app) {
+    const QString name = QStringLiteral("popupStyler");
+    if (app.findChild<QObject*>(name, Qt::FindDirectChildrenOnly)) return;
+    auto* styler = new PopupStyler(&app);
+    styler->setObjectName(name);
+    app.installEventFilter(styler);
+}
+
+namespace {
+QColor blend(const QColor& a, const QColor& b, double t) {
+    return QColor::fromRgbF(a.redF() + (b.redF() - a.redF()) * t, a.greenF() + (b.greenF() - a.greenF()) * t, a.blueF() + (b.blueF() - a.blueF()) * t);
+}
+QColor faded(QColor color, double alpha) { color.setAlphaF(alpha); return color; }
+QLinearGradient gradient(QPointF from, QPointF to, const QColor& a, const QColor& b) {
+    QLinearGradient fill(from, to);
+    fill.setColorAt(0, a);
+    fill.setColorAt(1, b);
+    return fill;
+}
 }
 
 ActionButton::ActionButton(const QString& text, QWidget* parent) : QPushButton(text, parent) {
@@ -90,9 +142,20 @@ void ActionButton::paintEvent(QPaintEvent*) {
     const bool on = isEnabled(), hover = on && underMouse(), down = isDown() || (isCheckable() && isChecked());
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
-    const QRectF r = QRectF(rect()).adjusted(1, 1, -1, -1);
-    const auto path = shapePath(r, kPill);
-    QColor ink(c.text);
+    // 下方留出投影的位置；按下时投影消失，按钮下移 1。
+    const QRectF r = QRectF(rect()).adjusted(2, down ? 2 : 1, -2, down ? -3 : -4);
+    const auto path = shapePath(r, kButton);
+    // 投影向下扩散，颜色随按钮；rim 是上缘的亮边。
+    const auto shadow = [&](const QColor& color, double strength) {
+        p.setPen(Qt::NoPen);
+        for (int i = 3; i > 0; --i) { p.setBrush(faded(color, strength / 3)); p.drawPath(shapePath(r.adjusted(.9 - i * .3, 2, i * .3 - .9, i), kButton)); }
+    };
+    const auto rim = [&](double strength) {
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(QBrush(gradient(r.topLeft(), QPointF(r.left(), r.center().y()), faded(Qt::white, strength), faded(Qt::white, 0))), 1.2));
+        p.drawPath(shapePath(r.adjusted(.8, .8, -.8, -.8), inside(kButton, .8, 0)));
+    };
+    QColor ink(c.text), iconInk;
     if (timer_) {
         p.setPen(Qt::NoPen);
         p.setBrush(QColor(c.selected));
@@ -105,39 +168,50 @@ void ActionButton::paintEvent(QPaintEvent*) {
     } else if (primary) {
         ink = QColor(c.onAction);
         if (on) {
-            QLinearGradient fill(r.topLeft(), r.topRight());
             QColor from(c.actionFrom), to(c.actionTo);
             if (down) { from = from.darker(118); to = to.darker(118); }
             else if (hover) { from = from.lighter(108); to = to.lighter(108); }
-            fill.setColorAt(0, from);
-            fill.setColorAt(1, to);
-            p.setBrush(fill);
+            if (!down) shadow(to, hover ? .6 : .42);
+            p.setBrush(gradient(r.topLeft(), r.bottomRight(), from, to));
         } else {
             p.setBrush(QColor(c.border));
             ink = QColor(c.disabled);
         }
         p.setPen(Qt::NoPen);
         p.drawPath(path);
+        if (on && !down) rim(.55);
     } else if (chrome) {
         ink = QColor(on ? c.chromeText : c.chromeMuted);
-        QColor fill(c.chromeAccent);
-        fill.setAlpha(down ? 70 : hover ? 56 : 34);
-        p.setPen(QPen(QColor(255, 255, 255, 90), 1));
-        p.setBrush(fill);
+        const QColor light(c.chromeAccent);
+        const double more = down ? .16 : hover ? .1 : 0;
+        p.setPen(QPen(faded(light, .55), 1));
+        p.setBrush(gradient(r.topLeft(), r.bottomLeft(), faded(light, .1 + more), faded(light, .3 + more)));  // 与导航条一样从下方受光
         p.drawPath(path);
-    } else if (link || danger) {
-        ink = on ? QColor(danger ? c.error : c.primary) : QColor(c.disabled);
-        if (hover || down) { p.setPen(Qt::NoPen); p.setBrush(QColor(danger ? c.errorBg : c.hover)); p.drawPath(path); }
+    } else if (link) {
+        ink = QColor(on ? c.primary : c.disabled);
+        if (hover || down) { p.setPen(Qt::NoPen); p.setBrush(QColor(c.hover)); p.drawPath(path); }
+    } else if (!on) {
+        ink = QColor(c.disabled);
+        p.setPen(QPen(QColor(c.border), 1));
+        p.setBrush(QColor(c.surface));
+        p.drawPath(path);
     } else {
-        ink = QColor(on ? c.text : c.disabled);
-        p.setPen(QPen(QColor(on ? c.control : c.border), 1));
-        p.setBrush(QColor(!on ? c.surface : down ? c.selected : hover ? c.hover : c.raised));
+        // 普通按钮由底色渐变到一点主色，危险操作渐变到淡红。
+        const QColor tint(danger ? c.error : c.primary), base(danger ? c.errorBg : c.raised);
+        ink = QColor(danger ? c.error : c.text);
+        iconInk = tint;
+        if (!down) shadow(blend(tint, QColor(12, 34, 58), .5), hover ? .26 : .16);
+        const QColor from = danger ? blend(base, QColor(c.raised), .75) : base, to = danger ? base : blend(base, tint, .1);
+        p.setPen(QPen(danger ? faded(tint, hover || down ? .9 : .5) : hover || down ? tint : QColor(c.control), 1));
+        p.setBrush(gradient(r.topLeft(), r.bottomLeft(), down ? to : hover ? blend(from, to, .5) : from, to));
         p.drawPath(path);
     }
+    if (!iconInk.isValid()) iconInk = ink;
     if (hasFocus()) {
         p.setBrush(Qt::NoBrush);
         p.setPen(QPen(QColor(primary && on ? c.onAction : chrome ? c.chromeAccent : c.focus), 2));
-        p.drawPath(shapePath(r.adjusted(primary ? 3 : 0, primary ? 3 : 0, primary ? -3 : 0, primary ? -3 : 0), kPill));
+        const double in = primary ? 3 : 0;
+        p.drawPath(shapePath(r.adjusted(in, in, -in, -in), inside(kButton, in, 0)));
     }
     QFont f = font();
     f.setBold(true);
@@ -149,14 +223,14 @@ void ActionButton::paintEvent(QPaintEvent*) {
     const QString shown = fm.elidedText(text(), Qt::ElideRight, std::max(0, available));
     double x = (width() - fm.horizontalAdvance(shown) - (picture ? 20 + gap : 0) - arrow) / 2.;
     if (picture) {
-        const QRectF at(x, height() / 2. - 10, 20, 20);
-        if (!iconName_.isEmpty()) paintIcon(p, iconName_, at, ink, 2);
+        const QRectF at(x, r.center().y() - 10, 20, 20);
+        if (!iconName_.isEmpty()) paintIcon(p, iconName_, at, iconInk, 2);
         else icon().paint(&p, at.toRect(), Qt::AlignCenter, on ? QIcon::Normal : QIcon::Disabled);
         x += 20 + gap;
     }
     p.setPen(ink);
-    p.drawText(QRectF(x, 0, width(), height() - (timer_ ? 4 : 0)), Qt::AlignLeft | Qt::AlignVCenter, shown);
-    if (arrow) paintIcon(p, "chevron", QRectF(width() - 28, height() / 2. - 7, 14, 14), ink, 2.4);
+    p.drawText(QRectF(x, r.top(), width(), r.height() - (timer_ ? 4 : 0)), Qt::AlignLeft | Qt::AlignVCenter, shown);
+    if (arrow) paintIcon(p, "chevron", QRectF(width() - 28, r.center().y() - 7, 14, 14), ink, 2.4);
 }
 
 IconButton::IconButton(const QString& icon, const QString& name, Tone tone, QWidget* parent)
@@ -183,7 +257,7 @@ void IconButton::paintEvent(QPaintEvent*) {
     if (!isEnabled()) ink.setAlpha(100);
     if (filled_) {
         p.setPen(Qt::NoPen);
-        p.setBrush(QColor(c.actionFrom));
+        p.setBrush(gradient(r.topLeft(), r.bottomRight(), QColor(c.actionFrom), QColor(c.actionTo)));
         p.drawPath(shapePath(r, kPill));
         ink = QColor(c.onAction);
     } else if (hover) {
@@ -219,10 +293,12 @@ void RowDelegate::paint(QPainter* p, const QStyleOptionViewItem& option, const Q
     p->save();
     p->setRenderHint(QPainter::Antialiasing);
     const QRect r = option.rect;
+    // 底色与外面一层同心：列表框，或没有框的列表所在的面板。两者都离这一行 7，底色再缩进 2。
+    const Shape tile = inside(option.widget && option.widget->property("bare").toBool() ? kSheet : kBlock, 9);
     if (chosen || hover) {
         p->setPen(Qt::NoPen);
         p->setBrush(QColor(chosen ? c.selected : c.hover));
-        p->drawPath(shapePath(QRectF(r).adjusted(2, 2, -2, -2), kTile));
+        p->drawPath(shapePath(QRectF(r).adjusted(2, 2, -2, -2), tile));
         // 选中除了底色，左侧还有一根短条。
         if (chosen) { p->setBrush(QColor(c.primary)); p->drawRoundedRect(QRectF(r.left() + 6, r.center().y() - 11, 4, 23), 2, 2); }
     } else if (index.row() + 1 < index.model()->rowCount()) {
@@ -268,7 +344,7 @@ void RowDelegate::paint(QPainter* p, const QStyleOptionViewItem& option, const Q
     if (option.state & QStyle::State_HasFocus && chosen) {
         p->setBrush(Qt::NoBrush);
         p->setPen(QPen(QColor(c.focus), 1.5));
-        p->drawPath(shapePath(QRectF(r).adjusted(2, 2, -2, -2), kTile));
+        p->drawPath(shapePath(QRectF(r).adjusted(2, 2, -2, -2), tile));
     }
     p->restore();
 }

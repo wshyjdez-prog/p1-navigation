@@ -7,6 +7,7 @@
 #include "protocol/Protocol.h"
 #include "remote/HttpPackageSource.h"
 #include "ui/common/Components.h"
+#include "ui/common/Dialogs.h"
 #include "ui/common/Theme.h"
 
 #include <QFileDialog>
@@ -14,7 +15,6 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QLocale>
-#include <QMessageBox>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QVBoxLayout>
@@ -142,30 +142,21 @@ OfflinePage::OfflinePage(Theme& theme, StorageAdapter* storage, QWidget* parent)
     localActions->addStretch();
     local->body()->addLayout(mapActions);
     local->body()->addLayout(localActions);
-    paths_ = label({}, "caption");
-    paths_->setObjectName("offlinePaths");
-    paths_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    if (storage_) {
-        const auto& p = storage_->paths();
-        paths_->setText(QStringLiteral("保存位置：%1").arg(p.userPackageRoot));
-        paths_->setToolTip(QStringLiteral("随应用分发的数据：\n%1").arg(p.bundledPackageRoots.join(QLatin1Char('\n'))));
-    }
-    local->body()->addWidget(paths_);
     columns->addWidget(local, 1);
 
     // ---- 下载 / 更新 ----
     auto* remote = new Card(theme_);
     remote->body()->addWidget(label(QStringLiteral("下载与更新"), "sectionTitle"));
-    remote->body()->addWidget(label(QStringLiteral("填写地图服务器地址，也可以选择 U 盘等本地目录。可以下载后离线使用，也可以直接在线打开。"), "secondary"));
     auto* sourceRow = new QHBoxLayout;
     sourceInput_ = new QLineEdit;
     sourceInput_->setObjectName("offlineSourceInput");
-    sourceInput_->setPlaceholderText(QStringLiteral("例如 http://127.0.0.1:%1").arg(protocol::kDefaultPort));
+    sourceInput_->setPlaceholderText(QStringLiteral("服务器地址或本地目录"));
     sourceInput_->setAccessibleName(QStringLiteral("服务器地址或本地目录"));
     tokenInput_ = new QLineEdit;
     tokenInput_->setObjectName("offlineToken");
     tokenInput_->setEchoMode(QLineEdit::Password);
-    tokenInput_->setPlaceholderText(QStringLiteral("访问令牌（服务器要求时填写，不会保存）"));
+    tokenInput_->setPlaceholderText(QStringLiteral("访问令牌（可选）"));
+    tokenInput_->setToolTip(QStringLiteral("服务器要求时填写，不会保存"));
     tokenInput_->setAccessibleName(QStringLiteral("服务器访问令牌"));
     tokenInput_->setText(QString::fromLatin1(qgetenv("P1_SERVER_TOKEN")));
     browseSource_ = button(QStringLiteral("浏览…"));
@@ -177,8 +168,9 @@ OfflinePage::OfflinePage(Theme& theme, StorageAdapter* storage, QWidget* parent)
     sourceRow->addWidget(openSource_);
     remote->body()->addLayout(sourceRow);
     remote->body()->addWidget(tokenInput_);
-    sourceLabel_ = label(QStringLiteral("尚未连接。"), "caption");
+    sourceLabel_ = label({}, "caption");
     sourceLabel_->setObjectName("offlineSourceLabel");
+    sourceLabel_->hide();
     remote->body()->addWidget(sourceLabel_);
     sourceList_ = new QListWidget;
     sourceList_->setObjectName("offlineCandidateList");
@@ -242,25 +234,12 @@ OfflinePage::OfflinePage(Theme& theme, StorageAdapter* storage, QWidget* parent)
         if (!row) return;
         const MapUsage usage = usageOf(row);
         if (!usage.blocked.isEmpty()) {
-            auto* box = new QMessageBox(QMessageBox::Information, QStringLiteral("暂时不能删除"), usage.blocked, QMessageBox::Ok, this);
-            box->setObjectName("offlineRemoveBlocked");
-            box->button(QMessageBox::Ok)->setText(QStringLiteral("知道了"));
-            box->setAttribute(Qt::WA_DeleteOnClose);
-            box->open();
+            ask(this, {"offlineRemoveBlocked", "info", QStringLiteral("暂时不能删除"), usage.blocked});
             return;
         }
-        auto* box = new QMessageBox(QMessageBox::Warning, QStringLiteral("删除离线地图"),
-                                    QStringLiteral("删除“%1”（%2）？删除后需要重新下载。").arg(row->info.name, bytesText(row->info.totalBytes)),
-                                    QMessageBox::Cancel, this);
-        box->setObjectName("offlineRemoveConfirm");
-        box->setTextFormat(Qt::PlainText);
-        if (usage.inUse) box->setInformativeText(QStringLiteral("地图页正在使用这张地图，删除后地图、起终点和路线会清空。"));
-        box->setAttribute(Qt::WA_DeleteOnClose);
-        box->setDefaultButton(QMessageBox::Cancel);
-        box->button(QMessageBox::Cancel)->setText(QStringLiteral("取消"));
-        auto* confirm = box->addButton(QStringLiteral("删除"), QMessageBox::DestructiveRole);
-        connect(confirm, &QPushButton::clicked, this, &OfflinePage::removeSelected);
-        box->open();
+        ask(this, {"offlineRemoveConfirm", "trash", QStringLiteral("删除离线地图"), QStringLiteral("删除“%1”（%2）？删除后需要重新下载。").arg(row->info.name, bytesText(row->info.totalBytes)),
+                   usage.inUse ? QStringLiteral("地图页正在使用这张地图，删除后地图、起终点和路线会清空。") : QString(), QStringLiteral("删除"), QStringLiteral("取消"), true},
+            [this] { removeSelected(); });
     });
     connect(install_, &QPushButton::clicked, this, [this] {
         auto* dialog = new QFileDialog(this, QStringLiteral("选择含 manifest.json 的离线包目录"));
@@ -324,6 +303,7 @@ OfflinePage::MapUsage OfflinePage::usageOf(const InstalledRow* row) const {
 void OfflinePage::refresh() {
     if (!storage_ || !storage_->isOpen() || taskId_ != 0 || listing_) return;
     summary_->setText(QStringLiteral("正在读取…"));
+    summary_->show();
     auto* watcher = new QFutureWatcher<Listing>(this);
     listing_ = watcher;
     connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher] {
@@ -374,10 +354,11 @@ void OfflinePage::showInstalled(const Listing& listing) {
         packages_->addItem(item);
         if (row.info.id == keep) packages_->setCurrentItem(item);
     }
-    QString text = maps == 0 ? QStringLiteral("还没有下载地图。请在右侧连接服务器后下载，或从目录安装。")
-                             : QStringLiteral("%1 张地图，共 %2。选中后可直接打开导航，不需要联网。").arg(maps).arg(bytesText(total));
-    if (!listing.problems.isEmpty()) text += QStringLiteral("\n已跳过 %1 个损坏条目：%2").arg(listing.problems.size()).arg(listing.problems.first());
-    summary_->setText(text);
+    QStringList text;
+    if (maps > 0) text.append(QStringLiteral("%1 张地图，共 %2").arg(maps).arg(bytesText(total)));
+    if (!listing.problems.isEmpty()) text.append(QStringLiteral("已跳过 %1 个损坏条目：%2").arg(listing.problems.size()).arg(listing.problems.first()));
+    summary_->setText(text.join(QLatin1Char('\n')));
+    summary_->setVisible(!text.isEmpty());
     updateActions();
     if (!reopenId_.isEmpty()) {
         const auto* row = installedRow(std::exchange(reopenId_, QString()));
@@ -394,6 +375,7 @@ void OfflinePage::openSelectedMap() {
 }
 
 void OfflinePage::openSource(const QString& location) {
+    sourceLabel_->show();
     if (!storage_ || !storage_->isOpen() || taskId_ != 0 || planning_) return;
     if (location.isEmpty()) {
         sourceLabel_->setText(QStringLiteral("请先填写服务器地址，或选择本地目录。"));

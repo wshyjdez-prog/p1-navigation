@@ -271,9 +271,9 @@ internal fun markers(context: Context, colors: P1Colors): Map<String, Bitmap> {
             drawCircle(14f, 14f, 12f, fill(white))
             drawCircle(14f, 14f, 8f, stroke(blue, 4.5f))
         },
-        // 红色旗标：切角方块加尖脚。
+        // 红色旗标：圆角方块加尖脚。
         MapStyle.END to draw(40, 50) {
-            val pin = path(6f, 3f, 30f, 3f, 37f, 10f, 37f, 34f, 27f, 34f, 20f, 47f, 13f, 34f, 3f, 34f, 3f, 6f)
+            val pin = path(27f, 34f, 20f, 47f, 13f, 34f).apply { addRoundRect(3f, 3f, 37f, 34f, 7f, 7f, Path.Direction.CW) }
             drawPath(pin, stroke(white, 4f))
             drawPath(pin, fill(PinColor.toArgb()))
             val flag = stroke(white, 2.4f)

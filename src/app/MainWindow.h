@@ -129,7 +129,6 @@ private:
     ui::Toast* toast_;      // 应用层提示，显示在窗口上缘
     QStackedWidget* pages_;
     QLabel* title_;
-    QLabel* description_;
     QMap<QString, Page> registry_;
     struct LazyPage { QString title, description; std::function<QWidget*()> factory; };
     QMap<QString, LazyPage> lazy_;

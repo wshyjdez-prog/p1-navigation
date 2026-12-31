@@ -27,7 +27,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.painterResource
@@ -241,7 +240,7 @@ private fun Attribution(state: NavigatorState, city: Boolean) {
     val buildings = dataset.vectorTiles?.attribution?.takeIf { city && it.isNotEmpty() }
     Text(
         listOfNotNull(dataset.attribution, "在线地图", buildings).joinToString(" · "),
-        Modifier.background(c.panel.copy(alpha = 0.82f), Shapes.tile).padding(horizontal = 7.dp, vertical = 2.dp),
+        Modifier.background(c.panel.copy(alpha = 0.82f), Shapes.field).padding(horizontal = 7.dp, vertical = 2.dp),
         c.secondary, style = Type.caption,
     )
 }
@@ -268,7 +267,7 @@ private fun Messages(state: NavigatorState, navigator: Navigator) {
     val live = when (val v = state.voice) {
         Voice.Idle -> null
         Voice.Preparing -> "正在准备语音识别…"
-        is Voice.Listening -> v.partial.ifEmpty { "正在聆听，请说话…" }
+        is Voice.Listening -> v.partial.ifEmpty { "正在聆听…" }
         is Voice.Thinking -> "正在处理“${v.heard}”…"
     }
     if (live != null || notice != null) {
@@ -281,12 +280,11 @@ private fun Messages(state: NavigatorState, navigator: Navigator) {
                 if (live == null) PlainIconButton(R.drawable.ic_close, "关闭提示", tint = ink) { navigator.dismissNotice(notice!!.id) }
             }
         }
-        if (error) Column(Modifier.shadow(8.dp, Shapes.sheet).background(c.errorBg, Shapes.sheet).border(1.dp, c.error.copy(alpha = 0.35f), Shapes.sheet)) { body(c.error, c.error) } else ChromePanel(padding = 0.dp) { body(Chrome.text, Chrome.accent) }
+        if (error) Column(Modifier.lifted(8.dp, Shapes.sheet).background(c.errorBg, Shapes.sheet).border(1.dp, c.error.copy(alpha = 0.35f), Shapes.sheet)) { body(c.error, c.error) } else ChromePanel(padding = 0.dp) { body(Chrome.text, Chrome.accent) }
     }
     state.question?.let { question ->
         Panel(Modifier.fillMaxWidth()) {
-            Text(question, Modifier.semantics { liveRegion = LiveRegionMode.Assertive }, style = Type.cardTitle)
-            Text("也可以点麦克风说“确认”或“取消”", Modifier.padding(top = 2.dp, bottom = 12.dp), c.secondary, style = Type.caption)
+            Text(question, Modifier.padding(bottom = 12.dp).semantics { liveRegion = LiveRegionMode.Assertive }, style = Type.cardTitle)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 SecondaryButton("取消", Modifier.weight(1f)) { navigator.answer(false) }
                 PrimaryButton("确认", Modifier.weight(1f), height = 48.dp) { navigator.answer(true) }

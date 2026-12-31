@@ -55,7 +55,6 @@ UserDataService::~UserDataService() {
     if (adapter_) adapter_->close();
 }
 
-QString UserDataService::databasePath() const { return adapter_ ? adapter_->paths().databaseFile : QString(); }
 
 bool UserDataService::check(const StorageError& error, const QString& action) const {
     if (error.isOk()) return true;

@@ -3,7 +3,12 @@
 #include <QHBoxLayout>
 #include <QPushButton>
 
+class QPainter;
+
 namespace p1::ui {
+// 选中页面的光：底边一条亮线，向上照出下窄上宽的梯形。主题小样也用它。
+void paintNavLight(QPainter& painter, const QRectF& rect, const QColor& light);
+
 class NavButton final : public QPushButton {
 public:
     NavButton(const QString& icon, const QString& text, QWidget* parent = nullptr);

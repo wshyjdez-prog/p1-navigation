@@ -421,6 +421,13 @@ class ScreensTest {
             checkControls("设置")
             capture("settings-${if (dark) "dark" else "light"}")
         }
+        // 操作说明只在帮助里。
+        compose.onNodeWithText("长按地图", substring = true).assertDoesNotExist()
+        compose.onNodeWithContentDescription("帮助").performClick()
+        compose.onNodeWithText("长按地图", substring = true).assertIsDisplayed()
+        capture("settings-help")
+        compose.onNodeWithText("知道了").performScrollTo().performClick()
+        compose.onNodeWithText("长按地图", substring = true).assertDoesNotExist()
         compose.onNodeWithContentDescription("墨金，深色主题").performScrollTo().performClick()
         assertEquals("ink" to true, theme)
         // 令牌不以明文出现在界面上。
@@ -501,7 +508,8 @@ class ScreensTest {
         compose.onAllNodesWithText("去这里").onFirst().performClick()
         assertEquals("公司", target!!.name)
         show { page(false, Tab.FAVORITES) { FavoritesScreen(Settings(), null, noFavorite) } }
-        compose.onNodeWithText("还没有收藏").assertIsDisplayed()
+        compose.onNodeWithContentDescription("还没有收藏").assertIsDisplayed()
+        compose.onNodeWithText("还没有收藏").assertDoesNotExist()
         capture("favorites-empty")
     }
 }

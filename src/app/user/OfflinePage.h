@@ -136,7 +136,6 @@ private:
     QLabel* summary_ = nullptr;
     QLabel* sourceLabel_ = nullptr;
     QLabel* stage_ = nullptr;
-    QLabel* paths_ = nullptr;
     QProgressBar* progress_ = nullptr;
     QLineEdit *sourceInput_ = nullptr, *tokenInput_ = nullptr;
     QPushButton *open_ = nullptr, *refresh_ = nullptr, *verify_ = nullptr, *remove_ = nullptr, *install_ = nullptr;

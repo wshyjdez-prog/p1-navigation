@@ -2,31 +2,30 @@
 #include "ui/common/Theme.h"
 
 #include <QContextMenuEvent>
-#include <QLineF>
 #include <QLinearGradient>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QWheelEvent>
 
 #include <algorithm>
+#include <cmath>
 
 namespace p1::ui {
+
 QPainterPath shapePath(const QRectF& r, const Shape& shape) {
-    QPainterPath path;
-    const double most = std::min(r.width(), r.height()) / 2, radius = std::min(shape.radius, most), cut = std::min(shape.cut, most);
-    if (cut <= 0) { path.addRoundedRect(r, radius, radius); return path; }
-    // 六个顶点都磨圆，斜切两端磨得少一些；reach 为圆弧离顶点的距离。
-    struct Corner { QPointF at; double reach; };
-    const double soft = std::min(radius, cut * .4);
-    const Corner corners[] = {{r.topLeft(), radius}, {{r.right() - cut, r.top()}, soft}, {{r.right(), r.top() + cut}, soft},
-        {r.bottomRight(), radius}, {{r.left() + cut, r.bottom()}, soft}, {{r.left(), r.bottom() - cut}, soft}};
-    const auto towards = [](QPointF from, QPointF to, double length) { QLineF line(from, to); line.setLength(length); return line.p2(); };
-    for (int i = 0; i < 6; ++i) {
-        const auto& corner = corners[i];
-        const QPointF in = towards(corner.at, corners[(i + 5) % 6].at, corner.reach);
-        if (i == 0) path.moveTo(in); else path.lineTo(in);
-        path.quadTo(corner.at, towards(corner.at, corners[(i + 1) % 6].at, corner.reach));
-    }
+    const double room = std::min(r.width(), r.height()) / 2, radius = std::min(shape.radius, room);
+    // 每个角一段三次曲线，从离角 1.6 倍半径处开始弯（普通圆角是 1 倍），短边放不下时提前；成为胶囊时就是半圆。
+    // 两个控制点都在直边上，离角 pull，这个距离使弧顶与同半径的圆弧重合。
+    const double reach = std::min(1.6 * radius, room), pull = (8 * (1 - std::sqrt(.5)) * radius - reach) / 3;
+    const double left = r.left(), top = r.top(), right = r.right(), bottom = r.bottom();
+    QPainterPath path(QPointF(right - reach, top));
+    path.cubicTo(right - pull, top, right, top + pull, right, top + reach);
+    path.lineTo(right, bottom - reach);
+    path.cubicTo(right, bottom - pull, right - pull, bottom, right - reach, bottom);
+    path.lineTo(left + reach, bottom);
+    path.cubicTo(left + pull, bottom, left, bottom - pull, left, bottom - reach);
+    path.lineTo(left, top + reach);
+    path.cubicTo(left, top + pull, left + pull, top, left + reach, top);
     path.closeSubpath();
     return path;
 }
@@ -39,7 +38,7 @@ void paintPanelShadow(QPainter& p, const QRectF& rect, const Shape& shape, bool 
     for (int i = 0; i < steps; ++i) {
         const double grow = (kPanelShadow - 3) * (1 - double(i) / steps);
         p.setBrush(QColor(12, 34, 58, dark ? 13 : 8));
-        p.drawPath(shapePath(rect.adjusted(-grow, -grow + 3, grow, grow + 2), {shape.radius + grow, shape.cut > 0 ? shape.cut + grow * .6 : 0}));
+        p.drawPath(shapePath(rect.adjusted(-grow, -grow + 3, grow, grow + 2), {shape.radius + grow}));
     }
     p.restore();
 }

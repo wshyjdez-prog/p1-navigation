@@ -164,7 +164,7 @@ class MainActivity : ComponentActivity() {
                 Text("地图上的位置", color = c.text, style = Type.place)
                 val wide = Modifier.fillMaxWidth()
                 if (naming) {
-                    OutlinedTextField(name, { name = it.take(40) }, wide, label = { Text("名称，例如“公司”") }, singleLine = true, shape = Shapes.tile)
+                    OutlinedTextField(name, { name = it.take(40) }, wide, label = { Text("名称") }, singleLine = true, shape = Shapes.field)
                     PrimaryButton("保存", wide, enabled = name.isNotBlank(), onClick = act { navigator.addFavorite(name.trim(), at); navigator.notify("已收藏为${name.trim()}") })
                 } else {
                     if (drive?.simulated == true) SecondaryButton("把模拟车辆移到这里", wide, icon = R.drawable.ic_vehicle, onClick = act { navigator.moveVehicle(at) })

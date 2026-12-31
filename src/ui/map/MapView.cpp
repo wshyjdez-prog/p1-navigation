@@ -303,7 +303,6 @@ public:
             connect(action,&QAction::triggered,this,[this,id=info.id]{theme_.select(id);});
         }
         connect(themeMenu,&QMenu::aboutToShow,this,[this,themeGroup]{for(auto* a:themeGroup->actions())a->setChecked(a->data().toString()==theme_.current().id);});
-        for(auto* menu:{layerMenu_,menu_,datasets_,routeMode,algorithmMenu,clarity,themeMenu})roundMenu(menu);
         connect(menu_,&QMenu::aboutToShow,this,[this]{onlyMap_->setChecked(window()->property("mapOnly").toBool());refreshDatasets();updateTrackActions();});
         connect(place_->plan,&QPushButton::clicked,this,&MapPage::planFromCard);
         auto* planShortcut=new QShortcut(QKeySequence("Ctrl+Return"),this);planShortcut->setContext(Qt::WidgetWithChildrenShortcut);
@@ -737,9 +736,7 @@ private:
             widget->setCompact(groups.size()>2);widget->setChecked(group.contains(shown));widget->setChoice(card);widget->show();
         }
         QString problem;for(int i=0;i<kChoices&&problem.isEmpty();++i) if(!choices_[i].problem.isEmpty()) problem=QStringLiteral("没有“%1”：%2").arg(app::routeModeTitle(kCardModes[i]),choices_[i].problem);
-        const bool byLimit=std::any_of(groups.cbegin(),groups.cend(),[this](const auto& group){return choices_[group.front()].result.travelSeconds>=0;});
-        routes_->setNote(!flow_->state().notice.isEmpty()?flow_->state().notice:byLimit?QStringLiteral("时间按限速估算，不含等红绿灯和实时路况"):QStringLiteral("时间按平均 30 km/h 估算，不含实时路况"),
-                         problem.isEmpty()?map_->info().routeModeLimitation:problem);
+        routes_->setNote(flow_->state().notice,problem.isEmpty()?map_->info().routeModeLimitation:problem);
         const bool allowed=canNavigate();routes_->start->setEnabled(allowed&&!flow_->busy());
         routes_->start->setToolTip(allowed?QString():map_->info().limitation);
     }
@@ -1202,7 +1199,7 @@ private:
         if(!map_) return;
         const QPointF point=geoPoint({double(position.x())/canvas_->width(),double(position.y())/canvas_->height()});
         if(std::abs(point.x())>180||std::abs(point.y())>85) return;
-        auto* menu=new QMenu(canvas_);menu->setObjectName("mapPointMenu");roundMenu(menu);menu->setAttribute(Qt::WA_DeleteOnClose);
+        auto* menu=new QMenu(canvas_);menu->setObjectName("mapPointMenu");menu->setAttribute(Qt::WA_DeleteOnClose);
         auto* start=menu->addAction("设为起点");start->setObjectName("setMapStart");
         auto* end=menu->addAction("设为终点");end->setObjectName("setMapEnd");
         auto* track=menu->addAction(QString("设为轨迹点（第 %1 个）").arg(flow_->trackPoints().size()+1));track->setObjectName("setTrackPoint");
@@ -1283,7 +1280,7 @@ private:
         choosePlace({poi.longitude,poi.latitude},poi.name,placeAddress(poi));
     }
     void showPoiMenu(int i) {
-        auto* menu=new QMenu(canvas_);menu->setObjectName("poiMenu");roundMenu(menu);menu->setAttribute(Qt::WA_DeleteOnClose);
+        auto* menu=new QMenu(canvas_);menu->setObjectName("poiMenu");menu->setAttribute(Qt::WA_DeleteOnClose);
         auto* go=menu->addAction("到这去");go->setObjectName("poiGoHere");
         const QPointF target(pois_[i].poi.longitude,pois_[i].poi.latitude);const auto name=pois_[i].poi.name;
         const auto address=placeAddress(pois_[i].poi);

@@ -89,6 +89,9 @@ const QHash<QString, Draw>& icons() {
         {"sun", [](QPainter& p, const QColor&) { p.drawEllipse(QPointF(12, 12), 4, 4); p.save(); p.translate(12, 12); for (int i = 0; i < 8; ++i) { line(p, 0, -10, 0, -7.6); p.rotate(45); } p.restore(); }},
         {"moon", [](QPainter& p, const QColor&) { QPainterPath a, b; a.addEllipse(QPointF(11.5, 12.5), 8, 8); b.addEllipse(QPointF(15.5, 9), 7, 7); p.drawPath(a.subtracted(b)); }},
         {"check", [](QPainter& p, const QColor&) { polyline(p, {{5, 12.5}, {10, 17.3}, {19, 7}}); }},
+        {"trash", [](QPainter& p, const QColor&) { line(p, 4, 6.5, 20, 6.5); polyline(p, {{9, 6.5}, {9, 3.5}, {15, 3.5}, {15, 6.5}}); polyline(p, {{6, 6.5}, {7, 20.5}, {17, 20.5}, {18, 6.5}}); line(p, 10, 10.5, 10, 16.5); line(p, 14, 10.5, 14, 16.5); }},
+        {"edit", [](QPainter& p, const QColor&) { polygon(p, {{4, 20}, {5, 15.5}, {16, 4.5}, {19.5, 8}, {8.5, 19}}); line(p, 13.5, 7, 17, 10.5); }},
+        {"help", [](QPainter& p, const QColor& ink) { p.drawEllipse(QPointF(12, 12), 8.8, 8.8); QPainterPath hook(QPointF(9.3, 9.7)); hook.cubicTo(9.3, 6.3, 14.7, 6.3, 14.7, 9.6); hook.cubicTo(14.7, 11.7, 12, 11.7, 12, 13.8); p.drawPath(hook); dot(p, ink, 12, 16.7, 1.2); }},
         {"info", [](QPainter& p, const QColor& ink) { p.drawEllipse(QPointF(12, 12), 8.8, 8.8); line(p, 12, 11, 12, 16.4); dot(p, ink, 12, 7.8, 1.2); }},
     };
     return all;

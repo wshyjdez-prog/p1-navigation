@@ -35,7 +35,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
@@ -94,7 +93,7 @@ fun SearchScreen(
     }
     Column(Modifier.fillMaxSize().background(c.canvas).safeDrawingPadding()) {
         Row(
-            Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp).fillMaxWidth().heightIn(min = 54.dp).shadow(4.dp, Shapes.pill).background(c.panel, Shapes.pill).border(1.dp, c.panelEdge, Shapes.pill).padding(horizontal = 4.dp),
+            Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp).fillMaxWidth().heightIn(min = 54.dp).lifted(4.dp, Shapes.pill).background(c.panel, Shapes.pill).border(1.dp, c.panelEdge, Shapes.pill).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             PlainIconButton(R.drawable.ic_back, "返回地图", tint = c.text, onClick = close)
@@ -121,18 +120,17 @@ fun SearchScreen(
                 Text("正在搜索…", Modifier.padding(start = 12.dp), c.text, style = Type.body)
             }
             problem != null -> EmptyState(R.drawable.ic_info, "搜索失败", problem.orEmpty())
-            found != null && found.pois.isEmpty() -> EmptyState(R.drawable.ic_search, "没有找到", "可以换个名称或类别")
+            found != null && found.pois.isEmpty() -> EmptyState(R.drawable.ic_search, "没有找到")
             found != null -> LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(found.pois, key = { it.id }) { poi ->
                     val detail = listOfNotNull(poi.kindLabel.ifEmpty { null }, poi.distanceMeters?.let(::distanceText)).joinToString(" · ")
                     PlaceRow(Place(poi.name, poi.at, poi.kindLabel), placeIcon(poi.kindLabel), detail, canSetStart, use)
                 }
-                if (found.truncated) item { Text("只显示最近的 ${found.pois.size} 个，可以输入更完整的名称", Modifier.padding(12.dp), c.secondary, style = Type.caption) }
+                if (found.truncated) item { Text("只显示最近的 ${found.pois.size} 个", Modifier.padding(12.dp), c.secondary, style = Type.caption) }
             }
             favorites.isNotEmpty() -> LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(favorites, key = { it.name }) { PlaceRow(Place(it.name, it.at, "收藏"), R.drawable.ic_star, "收藏", canSetStart, use) }
             }
-            else -> EmptyState(R.drawable.ic_search, "想去哪里？", "输入名称，或选择上面的类别。收藏的地点也会显示在这里。")
         }
     }
 }

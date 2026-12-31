@@ -124,7 +124,9 @@ add_library(p1_ui_common STATIC ${P1_UI_RESOURCES}
     src/ui/common/Panel.cpp
     src/ui/common/Panel.h
     src/ui/common/Components.cpp
-    src/ui/common/Components.h)
+    src/ui/common/Components.h
+    src/ui/common/Dialogs.cpp
+    src/ui/common/Dialogs.h)
 target_include_directories(p1_ui_common PUBLIC src include)
 target_link_libraries(p1_ui_common PUBLIC p1_map_tiles Qt6::Widgets)
 add_subdirectory(src/app)

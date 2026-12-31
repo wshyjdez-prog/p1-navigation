@@ -44,8 +44,8 @@ fun ColumnScope.FavoritesScreen(settings: Settings, here: GeoPoint?, actions: Fa
     var asking by remember { mutableStateOf<Favorite?>(null) }
     BackHandler(onBack = actions.close)
     Column(Modifier.weight(1f).fillMaxSize().background(c.canvas).pageInsets()) {
-        PageHeader("收藏", "只保存在这台手机上", settings.dark, actions.setDark)
-        if (settings.favorites.isEmpty()) return@Column EmptyState(R.drawable.ic_star, "还没有收藏", "在地图上长按一个位置，或选好目的地后点星标；也可以说“把这里收藏为公司”")
+        PageHeader("收藏", settings.dark, actions.setDark)
+        if (settings.favorites.isEmpty()) return@Column EmptyState(R.drawable.ic_star, null, name = "还没有收藏")
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             items(settings.favorites, key = { it.name }) { f ->
                 P1Card {

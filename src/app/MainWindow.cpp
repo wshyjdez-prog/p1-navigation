@@ -15,6 +15,7 @@
 #include "app/voice/VoiceService.h"
 #endif
 #include "ui/common/Components.h"
+#include "ui/common/Dialogs.h"
 #include "ui/common/NavBar.h"
 #include "ui/common/ThemePicker.h"
 #include "ui/map/MapOverlays.h"
@@ -28,6 +29,7 @@
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QFutureWatcher>
+#include <QGridLayout>
 #include <QGuiApplication>
 #include <QLine>
 #include <QLineEdit>
@@ -79,12 +81,12 @@ MainWindow::MainWindow(Theme& theme, QWidget* parent, const QString& importCache
     back_->setObjectName("pageBack");
     connect(back_,&QPushButton::clicked,this,[this]{setCurrentPage("settings");});
     header->addWidget(back_);
-    auto* headings = new QVBoxLayout;
-    headings->setSpacing(4);
     title_ = label({},"pageTitle"); title_->setObjectName("pageTitle");
-    description_ = label({},"secondary");
-    headings->addWidget(title_); headings->addWidget(description_);
-    header->addLayout(headings,1);
+    header->addWidget(title_,1);
+    auto* help = new IconButton("help",QStringLiteral("帮助与快捷键"),IconButton::Tone::Panel);
+    help->setObjectName("helpButton");
+    header->addWidget(help);
+    connect(help,&QPushButton::clicked,this,&MainWindow::showHelp);
     themeButton_ = new IconButton("moon",QStringLiteral("切换浅色或深色主题"),IconButton::Tone::Panel);
     themeButton_->setObjectName("themeButton");
     themeButton_->setCheckable(true);
@@ -180,7 +182,7 @@ MainWindow::MainWindow(Theme& theme, QWidget* parent, const QString& importCache
     auto mapVoiceStatus=[map](const QString& text){QMetaObject::invokeMethod(map,"showVoiceStatus",Q_ARG(QString,text));};
     connect(map,SIGNAL(voiceControlRequested()),this,SLOT(toggleMapVoiceControl()));
     connect(voice,&VoiceService::listeningChanged,map,[this,map](bool on){QMetaObject::invokeMethod(map,"setVoiceListening",Q_ARG(bool,on));bar_->assistant()->setChecked(on);});
-    connect(voice,&VoiceService::listenStarted,map,[mapVoiceStatus]{mapVoiceStatus(QStringLiteral("正在聆听…请说出指令，如“开始导航”“导航到公司”"));});
+    connect(voice,&VoiceService::listenStarted,map,[mapVoiceStatus]{mapVoiceStatus(QStringLiteral("正在聆听…"));});
     connect(voice,&VoiceService::listenPartial,map,[mapVoiceStatus](std::uint64_t,const QString& t){mapVoiceStatus(QStringLiteral("听到：%1 …").arg(t));});
     connect(voiceBridge,&VoiceNavigationBridge::commandRecognized,map,[mapVoiceStatus](const VoiceCommand& c){
         if(c.kind==VoiceCommandKind::None) return;  // 由应用层回答，见 MainWindowVoice.cpp
@@ -217,7 +219,7 @@ MainWindow::MainWindow(Theme& theme, QWidget* parent, const QString& importCache
         [this](const ImportResult& result) { if(result.ok) openDataset(result,{},{},true); });
     connectDatasetRemoval();
     favorites_ = new FavoritesPage(theme,userData_);
-    registerPage("favorites","收藏","常去的地点。选中后可以直接导航，也可以设为起点。",favorites_);
+    registerPage("favorites","收藏","收藏的地点",favorites_);
     connect(favorites_,&FavoritesPage::navigateToRequested,this,[this](QPointF geo,const QString& name){navigateTo(geo,name);});
     connect(favorites_,&FavoritesPage::setStartRequested,this,[this](QPointF geo,const QString& name){
         workflow_->setEndpoint(true,geo);nameEndpoint(true,geo,name);setCurrentPage("map");
@@ -228,20 +230,20 @@ MainWindow::MainWindow(Theme& theme, QWidget* parent, const QString& importCache
         QMetaObject::invokeMethod(map_,"setFavorites",Q_ARG(QVariantList,places));};
     connect(userData_,&UserDataService::favoritesChanged,this,shareFavorites);shareFavorites();
     auto* history = new HistoryPage(theme,userData_);
-    registerPage("history","历史","规划过的路线。选中后可以按原来的起终点再次导航。",history);
+    registerPage("history","历史","规划过的路线",history);
     connect(history,&HistoryPage::routeAgainRequested,this,[this](QPointF start,QPointF end,const QString& startName,const QString& endName){
         navigateTo(end,endName,start,startName);});
     trace("userPage");
     auto* offlinePage=new OfflinePage(theme,userData_->available()?userData_->adapter():nullptr);
-    registerPage("offline","离线地图","从地图服务器下载和更新地图；下载后不联网也能看图、搜索、规划和导航。",offlinePage);
+    registerPage("offline","离线地图","下载、更新和打开地图",offlinePage);
     connectOfflineMaps(offlinePage);
     trace("offlinePage");
     registerLazyPage("components","组件预览","检查公共控件与交互状态。此页为独立演示，不导入业务数据。",[this]{return makeGallery();});
-    registerPage("settings","设置",userData_->available()?"偏好保存在本机，重启后保留。":"本地数据不可用，偏好仅在本次会话中保留。",makeSettings());
+    registerPage("settings","设置","数据与工具、外观与启动、导航偏好",makeSettings());
     trace("galleryAndSettings");
     connect(&theme_, &Theme::changed, this, &MainWindow::refreshNavigation);
-    auto* help = new QShortcut(QKeySequence::HelpContents,this);
-    connect(help,&QShortcut::activated,this,&MainWindow::showHelp);
+    auto* helpShortcut = new QShortcut(QKeySequence::HelpContents,this);
+    connect(helpShortcut,&QShortcut::activated,this,&MainWindow::showHelp);
     auto* importShortcut = new QShortcut(QKeySequence("Ctrl+1"),this);
     connect(importShortcut,&QShortcut::activated,this,[this]{setCurrentPage("import");});
     auto* settingsShortcut = new QShortcut(QKeySequence("Ctrl+,"),this);
@@ -325,7 +327,7 @@ bool MainWindow::setCurrentPage(const QString& id) {
     currentId_ = id;
     pages_->setCurrentWidget(found->widget);
     if (id == "map") found->widget->setFocus();  // 方向键、加减号直接操作地图
-    title_->setText(found->title); description_->setText(found->description);
+    title_->setText(found->title); title_->setAccessibleDescription(found->description);  // 说明只供读屏软件使用
     // 从设置进入的页面仍属于“设置”，页面上有返回按钮。
     const QString entry = primary_.contains(id) ? id : QStringLiteral("settings");
     for (auto it=buttons_.begin();it!=buttons_.end();++it) it.value()->setChecked(it.key()==entry);
@@ -373,7 +375,7 @@ void MainWindow::refreshNavigation() {
     const auto map=workflow_?workflow_->map():nullptr;
     static const QRegularExpression fileType(QStringLiteral("(\\.(osm|osmx|pbf|gz|bz2|xml|sqlite))+$"),QRegularExpression::CaseInsensitiveOption);
     bar_->place()->setText(map?QString(map->info().name).remove(fileType):QStringLiteral("未打开地图"));
-    bar_->place()->setDetail(!map?QStringLiteral("点这里选择"):map->localData()?QStringLiteral("离线"):QStringLiteral("在线"));
+    bar_->place()->setDetail(!map?QStringLiteral(" "):map->localData()?QStringLiteral("离线"):QStringLiteral("在线"));
     bar_->place()->setToolTip(map?QStringLiteral("当前地图：%1。点一下切换地图").arg(map->info().name):QStringLiteral("选择已导入的地图"));
     bar_->place()->setAccessibleName(bar_->place()->toolTip());
 #ifdef P1_VOICE_AVAILABLE
@@ -446,26 +448,7 @@ QWidget* MainWindow::makeGallery() {
     auto* dialogButton = button("打开演示对话框",true);
     dialogButton->setObjectName("demoDialogButton");
     connect(dialogButton,&QPushButton::clicked,this,[this] {
-        auto* dialog = new QDialog(this);
-        dialog->setObjectName("demoDialog");
-        dialog->setAttribute(Qt::WA_DeleteOnClose);
-        dialog->setWindowTitle("组件演示"); dialog->setMinimumWidth(480);
-        auto* body = new QVBoxLayout(dialog);
-        body->setContentsMargins(24,24,24,24); body->setSpacing(24);
-        body->addWidget(label("准备好开始了吗？","sectionTitle"));
-        body->addWidget(label("此对话框演示确认、取消和键盘焦点。确认后只关闭窗口，不会修改数据。","secondary"));
-        auto* buttons = new QHBoxLayout;
-        buttons->setSpacing(16);
-        auto* cancel = button("取消");
-        auto* confirm = button("确认",true);
-        buttons->addStretch();
-        buttons->addWidget(cancel);
-        buttons->addWidget(confirm);
-        connect(cancel,&QPushButton::clicked,dialog,&QDialog::reject);
-        connect(confirm,&QPushButton::clicked,dialog,&QDialog::accept);
-        body->addLayout(buttons);
-        dialog->setWindowModality(Qt::WindowModal);
-        dialog->open(); cancel->setFocus();
+        ask(this, {"demoDialog", "info", "准备好开始了吗？", "此对话框演示确认、取消和键盘焦点。确认后只关闭窗口，不会修改数据。", {}, "确认"});
     });
     actions->addWidget(dialogButton);
     auto* disabled = button("不可用操作"); disabled->setEnabled(false);
@@ -715,17 +698,14 @@ QWidget* MainWindow::makeSettings() {
     auto* content = new QWidget;
     auto* layout = new QVBoxLayout(content);
     layout->setContentsMargins(0,0,8,12); layout->setSpacing(18);
-    const bool persistent = userData_->available();
     auto* appearance = new Card(theme_);
     appearance->body()->addWidget(label("外观与启动", "sectionTitle"));
-    appearance->body()->addWidget(label("点一下立即换主题。页面右上角的日月按钮和语音“夜间模式”“白天模式”，在最近用过的浅色和深色主题之间切换。地图底图只分浅色和深色。", "secondary"));
     appearance->body()->addWidget(new ThemePicker(theme_));
     auto* restore = new QCheckBox("启动时恢复上次使用的地图与区域");
     restore->setObjectName("restoreMapCheck");
     restore->setChecked(userData_->boolPreference(UserDataService::kScopeApp,UserDataService::kRestoreLastMap,true));
     appearance->body()->addWidget(restore);
-    appearance->body()->addWidget(persistent ? badge("✓  偏好保存在本机 SQLite，重启后保留","success")
-                                             : badge("!  本地数据不可用：偏好仅在本次会话中保留","warning"));
+    if(!userData_->available()) appearance->body()->addWidget(badge("!  本地数据不可用：偏好仅在本次会话中保留","warning"));
     connect(&theme_,&Theme::changed,appearance,[this]{
         userData_->setBoolPreference(UserDataService::kScopeApp,UserDataService::kThemeDark,theme_.isDark());
         userData_->setPreference(UserDataService::kScopeApp,theme_.isDark()?UserDataService::kThemeDarkName:UserDataService::kThemeLightName,theme_.current().id);
@@ -753,11 +733,6 @@ QWidget* MainWindow::makeSettings() {
     keep->setCurrentIndex(std::max(0,keep->findData(userData_->historyLimit())));
     navForm->addRow("历史记录",keep);
     navigation->body()->addLayout(navForm);
-    if(persistent) {
-        auto* where=label(QStringLiteral("数据位置：%1").arg(userData_->databasePath()),"caption");
-        where->setObjectName("userDatabasePath");where->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        navigation->body()->addWidget(where);
-    }
     connect(routeMode,&QComboBox::currentIndexChanged,this,[this,routeMode](int index){
         const auto key=routeMode->itemData(index).toString();
         if(workflow_) workflow_->setRouteMode(routeModeFromKey(key));
@@ -781,7 +756,6 @@ QWidget* MainWindow::makeSettings() {
 
     auto* tools = new Card(theme_);
     tools->body()->addWidget(label("数据与工具", "sectionTitle"));
-    tools->body()->addWidget(label("导入地图文件、检查语音服务，或在算法页比较路径规划与地图匹配。", "secondary"));
     auto* entries = new QHBoxLayout;
     entries->setSpacing(12);
     for (const char* id : {"import","voice","algorithms","components"}) { entries->addWidget(buttons_[id]); buttons_[id]->show(); }
@@ -789,32 +763,45 @@ QWidget* MainWindow::makeSettings() {
     tools->body()->addLayout(entries);
     layout->insertWidget(0,tools);
 
-    auto* help = new Card(theme_);
-    help->body()->addWidget(label("快捷键", "sectionTitle"));
-    help->body()->addWidget(label("Ctrl+F  搜索目的地\nCtrl+M  只显示地图 / 恢复界面\nCtrl+Enter  规划路线\nCtrl+1  数据导入\nCtrl+,  设置\nF1  帮助\nEsc  返回上一步或关闭对话框", "secondary"));
-    auto* helpButton = button("关于当前版本");
-    connect(helpButton,&QPushButton::clicked,this,&MainWindow::showHelp);
-    help->body()->addWidget(helpButton);
-    layout->addWidget(help); layout->addStretch();
+    layout->addStretch();
     return scrollable(content);
 }
 
+// 页面上不写操作说明，都放在这里。
 void MainWindow::showHelp() {
-    auto* dialog = new QDialog(this);
-    dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->setWindowTitle("关于 P1 导航"); dialog->setMinimumWidth(480);
-    auto* layout = new QVBoxLayout(dialog);
-    layout->setContentsMargins(24,24,24,24); layout->setSpacing(24);
-    layout->addWidget(label(QStringLiteral("P1 导航 · %1").arg(QCoreApplication::applicationVersion()), "sectionTitle"));
-    layout->addWidget(label("1. 打开地图：在“离线地图”下载，或在“设置 → 数据导入”导入 OSMX、PBF、OSM XML 文件；下次启动自动恢复上次的地图。\n"
-        "2. 选择目的地：在左上角搜索，或在地图上右键“设为终点”。目的地卡片可以收藏、调整落点。\n"
-        "3. 规划路线：点“开始规划”。没有设置起点时从当前位置出发；也可以右键地图设起点。路线方案里可以比较时间最短、少红绿灯、路程最短和一般路线。\n"
-        "4. 导航：选择模拟定位或真实定位后点“开始导航”。下方行程条可以暂停、倍速、开关播报、查看全程和结束导航。\n"
-        "5. 语音：点“语音助手”后说话，例如“导航到公司”“重新规划”“还有多远”“放大”。\n"
-        "6. 图层按钮里有 3D 城市、清晰度、GPS 点、路线模式、路径规划算法和轨迹匹配。\n\n"
-        "完整说明见安装目录 share/doc/p1-navigation/user-manual.md。", "secondary"));
-    auto* close = button("知道了",true);
-    connect(close,&QPushButton::clicked,dialog,&QDialog::accept);
-    layout->addWidget(close); dialog->open(); close->setFocus();
+    auto* dialog = new Dialog("help", QStringLiteral("帮助"), this);
+    dialog->setObjectName("helpDialog");
+    dialog->setFixedWidth(640);
+    dialog->body()->addWidget(label("快捷键", "cardTitle"));
+    constexpr std::pair<const char*, const char*> shortcuts[]{
+        {"Ctrl+F", "搜索目的地"}, {"方向键", "移动地图"}, {"Ctrl+Enter", "规划路线"}, {"+  −", "放大、缩小"},
+        {"Ctrl+M", "只显示地图或恢复"}, {"Shift+方向键", "旋转和倾斜 3D 地图"}, {"Ctrl+1", "数据导入"}, {"Ctrl+,", "设置"},
+        {"F1", "帮助"}, {"Esc", "返回上一步"}};
+    auto* keys = new QGridLayout;
+    keys->setHorizontalSpacing(12); keys->setVerticalSpacing(8);
+    keys->setColumnStretch(1,1); keys->setColumnStretch(3,1);
+    int cell = 0;
+    for (const auto& [key, action] : shortcuts) {
+        auto* cap = label(QString::fromUtf8(key), "keycap");
+        cap->setWordWrap(false); cap->setAlignment(Qt::AlignCenter);
+        keys->addWidget(cap, cell / 4, cell % 4, Qt::AlignLeft | Qt::AlignVCenter);
+        keys->addWidget(label(QString::fromUtf8(action)), cell / 4, cell % 4 + 1, Qt::AlignVCenter);
+        cell += 2;
+    }
+    dialog->body()->addLayout(keys);
+    dialog->body()->addSpacing(8);
+    dialog->body()->addWidget(label("使用", "cardTitle"));
+    constexpr std::pair<const char*, const char*> usage[]{
+        {"选点", "在地图上右键，设起点、终点或收藏。没有设起点时，从当前位置出发。"},
+        {"路线", "时间按限速或平均 30 km/h 估算，不含等红绿灯和实时路况。"},
+        {"语音", "点“语音助手”后说“导航到公司”“暂停导航”“还有多远”“夜间模式”等。"},
+        {"图层", "3D 城市、清晰度、路线模式和规划算法在地图右上角的图层按钮里。"}};
+    auto* notes = new QFormLayout;
+    notes->setHorizontalSpacing(16); notes->setVerticalSpacing(8);
+    for (const auto& [name, text] : usage) notes->addRow(label(QString::fromUtf8(name), "secondary"), label(QString::fromUtf8(text)));
+    dialog->body()->addLayout(notes);
+    dialog->addText(QStringLiteral("P1 导航 %1").arg(QCoreApplication::applicationVersion()), "caption");
+    dialog->addButton("知道了", "primary", QDialog::Accepted)->setDefault(true);
+    dialog->open();
 }
 }

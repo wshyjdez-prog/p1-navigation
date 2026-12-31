@@ -3,16 +3,14 @@
 
 #include "app/user/UserDataService.h"
 #include "ui/common/Components.h"
+#include "ui/common/Dialogs.h"
 #include "ui/common/Theme.h"
 
 #include <QDateTime>
 #include <QHBoxLayout>
-#include <QInputDialog>
 #include <QLineEdit>
 #include <QListWidget>
-#include <QMessageBox>
 #include <QPushButton>
-#include <QStyle>
 #include <QVBoxLayout>
 
 namespace p1::app {
@@ -41,7 +39,7 @@ QString distanceText(double m) {
 
 QString modeText(const QString& key) { return routeModeTitle(routeModeFromKey(key)); }
 
-// 页面上缘：筛选框与存储状态。
+// 页面上缘：筛选框；存储出错时右侧写明原因。
 QLineEdit* addToolbar(QVBoxLayout* outer, UserDataService* data, const QString& id, const QString& hint) {
     auto* top = new QHBoxLayout;
     top->setSpacing(16);
@@ -51,15 +49,14 @@ QLineEdit* addToolbar(QVBoxLayout* outer, UserDataService* data, const QString& 
     filter->setAccessibleName(hint);
     filter->setClearButtonEnabled(true);
     top->addWidget(filter, 1);
-    auto* status = badge(data->available() ? QStringLiteral("保存在本机，重启后仍在") : data->lastError(), data->available() ? "success" : "error");
+    auto* status = badge(data->lastError(), "error");
     status->setObjectName(id + "StorageStatus");
+    status->setVisible(!data->available());
     top->addWidget(status);
     outer->addLayout(top);
     QObject::connect(data, &UserDataService::storageError, status, [status](const QString& message) {
         status->setText(message);
-        status->setProperty("badge", "error");
-        status->style()->unpolish(status);
-        status->style()->polish(status);
+        status->show();
     });
     return filter;
 }
@@ -101,8 +98,8 @@ FavoritesPage::FavoritesPage(Theme& theme, UserDataService* data, QWidget* paren
     row->setSpacing(10);
     go_ = action(row, "favoriteNavigate", QStringLiteral("导航到这里"), "navigate", "primary");
     start_ = action(row, "favoriteSetStart", QStringLiteral("设为起点"), "locate");
-    rename_ = action(row, "favoriteRename", QStringLiteral("重命名"), "sliders");
-    remove_ = action(row, "favoriteRemove", QStringLiteral("删除收藏"), "close", "danger");
+    rename_ = action(row, "favoriteRename", QStringLiteral("重命名"), "edit");
+    remove_ = action(row, "favoriteRemove", QStringLiteral("删除收藏"), "trash", "danger");
     row->addStretch();
     addEnd_ = action(row, "favoriteAddEnd", QStringLiteral("收藏当前终点"), "star", "link");
     addStart_ = action(row, "favoriteAddStart", QStringLiteral("收藏当前起点"), "star", "link");
@@ -121,28 +118,15 @@ FavoritesPage::FavoritesPage(Theme& theme, UserDataService* data, QWidget* paren
     connect(rename_, &QPushButton::clicked, this, [this] {
         const qint64 id = selected();
         if (id <= 0) return;
-        auto* dialog = new QInputDialog(this);
-        dialog->setObjectName("favoriteRenameDialog");
-        dialog->setAttribute(Qt::WA_DeleteOnClose);
-        dialog->setWindowTitle(QStringLiteral("重命名收藏"));
-        dialog->setLabelText(QStringLiteral("收藏名称"));
-        dialog->setTextValue(list_->currentItem()->data(kNameRole).toString());
-        connect(dialog, &QInputDialog::textValueSelected, this, [this, id](const QString& name) {
-            if (!name.trimmed().isEmpty()) data_->renameFavorite(id, name);
-        });
-        dialog->open();
+        askForText(this, "favoriteRenameDialog", "edit", QStringLiteral("重命名收藏"), QStringLiteral("收藏名称"), list_->currentItem()->data(kNameRole).toString(),
+                   [this, id](const QString& name) { data_->renameFavorite(id, name); });
     });
     connect(remove_, &QPushButton::clicked, this, [this] {
         const qint64 id = selected();
         if (id <= 0) return;
         const QString name = list_->currentItem()->data(kNameRole).toString();
-        auto* box = new QMessageBox(QMessageBox::Warning, QStringLiteral("删除收藏"),
-                                    QStringLiteral("删除收藏“%1”？此操作不能撤销。").arg(name), QMessageBox::Cancel, this);
-        box->setObjectName("favoriteRemoveConfirm");
-        box->setAttribute(Qt::WA_DeleteOnClose);
-        auto* confirm = box->addButton(QStringLiteral("删除"), QMessageBox::DestructiveRole);
-        connect(confirm, &QPushButton::clicked, this, [this, id] { data_->removeFavorite(id); });
-        box->open();
+        ask(this, {"favoriteRemoveConfirm", "trash", QStringLiteral("删除收藏"), QStringLiteral("删除收藏“%1”？此操作不能撤销。").arg(name), {}, QStringLiteral("删除"), QStringLiteral("取消"), true},
+            [this, id] { data_->removeFavorite(id); });
     });
     connect(addEnd_, &QPushButton::clicked, this, [this] { if (endPoint_) requestAddFavorite(*endPoint_, QStringLiteral("终点")); });
     connect(addStart_, &QPushButton::clicked, this, [this] { if (startPoint_) requestAddFavorite(*startPoint_, QStringLiteral("起点")); });
@@ -157,17 +141,9 @@ void FavoritesPage::setCurrentEndpoints(std::optional<QPointF> start, std::optio
 
 void FavoritesPage::requestAddFavorite(QPointF geo, const QString& suggestedName) {
     if (!data_->available()) return;
-    auto* dialog = new QInputDialog(window());
-    dialog->setObjectName("favoriteAddDialog");
-    dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->setWindowTitle(QStringLiteral("收藏地点"));
-    dialog->setLabelText(QStringLiteral("名称（%1）").arg(UserDataService::formatPoint(geo)));
-    dialog->setTextValue(suggestedName.trimmed().isEmpty() ? QStringLiteral("收藏地点 %1").arg(list_->count() + 1)
-                                                           : suggestedName.trimmed());
-    connect(dialog, &QInputDialog::textValueSelected, this, [this, geo](const QString& name) {
-        if (!name.trimmed().isEmpty()) data_->addFavorite(name, geo);
-    });
-    dialog->open();
+    const QString name = suggestedName.trimmed();
+    askForText(window(), "favoriteAddDialog", "star", QStringLiteral("收藏地点"), QStringLiteral("名称（%1）").arg(UserDataService::formatPoint(geo)),
+               name.isEmpty() ? QStringLiteral("收藏地点 %1").arg(list_->count() + 1) : name, [this, geo](const QString& name) { data_->addFavorite(name, geo); });
 }
 
 void FavoritesPage::reload() {
@@ -186,9 +162,8 @@ void FavoritesPage::reload() {
         list_->addItem(item);
         if (f.id == keep) list_->setCurrentItem(item);
     }
-    empty_->setVisible(list_->count() == 0);
-    empty_->setText(filter.isEmpty() ? QStringLiteral("还没有收藏。在地图上选好目的地后点星标，或右键任意位置选“收藏此地点”。收藏后可以说“导航到”加收藏名称。")
-                                     : QStringLiteral("没有名称包含“%1”的收藏。").arg(filter));
+    empty_->setVisible(list_->count() == 0 && !filter.isEmpty());
+    empty_->setText(QStringLiteral("没有名称包含“%1”的收藏。").arg(filter));
     updateActions();
 }
 
@@ -220,7 +195,7 @@ HistoryPage::HistoryPage(Theme& theme, UserDataService* data, QWidget* parent) :
     again_ = action(row, "historyRouteAgain", QStringLiteral("再次导航"), "navigate", "primary");
     remove_ = action(row, "historyRemove", QStringLiteral("删除记录"), "close");
     row->addStretch();
-    clear_ = action(row, "historyClear", QStringLiteral("清空历史"), "close", "danger");
+    clear_ = action(row, "historyClear", QStringLiteral("清空历史"), "trash", "danger");
     card->body()->addLayout(row);
     outer->addWidget(card, 1);
 
@@ -235,14 +210,8 @@ HistoryPage::HistoryPage(Theme& theme, UserDataService* data, QWidget* parent) :
     connect(list_, &QListWidget::itemActivated, this, again);
     connect(remove_, &QPushButton::clicked, this, [this] { if (const qint64 id = selected(); id > 0) data_->removeHistory(id); });
     connect(clear_, &QPushButton::clicked, this, [this] {
-        auto* box = new QMessageBox(QMessageBox::Warning, QStringLiteral("清空历史"),
-                                    QStringLiteral("清空全部 %1 条路线历史？此操作不能撤销。").arg(list_->count()),
-                                    QMessageBox::Cancel, this);
-        box->setObjectName("historyClearConfirm");
-        box->setAttribute(Qt::WA_DeleteOnClose);
-        auto* confirm = box->addButton(QStringLiteral("清空"), QMessageBox::DestructiveRole);
-        connect(confirm, &QPushButton::clicked, this, [this] { data_->clearHistory(); });
-        box->open();
+        ask(this, {"historyClearConfirm", "trash", QStringLiteral("清空历史"), QStringLiteral("清空全部 %1 条路线历史？此操作不能撤销。").arg(list_->count()), {}, QStringLiteral("清空"), QStringLiteral("取消"), true},
+            [this] { data_->clearHistory(); });
     });
     reload();
 }
@@ -264,9 +233,8 @@ void HistoryPage::reload() {
         list_->addItem(item);
         if (r.id == keep) list_->setCurrentItem(item);
     }
-    empty_->setVisible(list_->count() == 0);
-    empty_->setText(filter.isEmpty() ? QStringLiteral("暂无历史。规划过的路线会出现在这里；保留条数可在“设置”中调整。")
-                                     : QStringLiteral("没有包含“%1”的历史路线。").arg(filter));
+    empty_->setVisible(list_->count() == 0 && !filter.isEmpty());
+    empty_->setText(QStringLiteral("没有包含“%1”的历史路线。").arg(filter));
     updateActions();
 }
 

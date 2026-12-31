@@ -8,6 +8,7 @@
 #include "contracts/ImportedDataset.h"
 #include "data/import/OsmImportParser.h"
 #include "pal/linux/storage/AsyncStorageService.h"
+#include "ui/common/Dialogs.h"
 #include "ui/common/Theme.h"
 #include "ui/map/SimulatedDrive.h"
 
@@ -19,7 +20,6 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
-#include <QMessageBox>
 #include <QProcess>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -315,7 +315,7 @@ private slots:
         w.window.setCurrentPage("offline");
         QVERIFY(w.selectMap("city"));
         w.click("offlineRemove");
-        auto* blocked = w.page->findChild<QMessageBox*>("offlineRemoveBlocked");
+        auto* blocked = w.page->findChild<ui::Dialog*>("offlineRemoveBlocked");
         QVERIFY(blocked && blocked->text().contains(QStringLiteral("停止导航")));
         blocked->close();
         QVERIFY(QFileInfo::exists(file));
@@ -355,9 +355,9 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!w.page->busy(), 10000);
         QVERIFY(w.selectMap("city"));
         w.click("offlineRemove");
-        auto* confirm = w.page->findChild<QMessageBox*>("offlineRemoveConfirm");
-        QVERIFY(confirm && confirm->informativeText().contains(QStringLiteral("正在使用")));
-        for (auto* b : confirm->buttons()) if (b->text().contains(QStringLiteral("删除"))) { b->click(); break; }
+        auto* confirm = w.page->findChild<ui::Dialog*>("offlineRemoveConfirm");
+        QVERIFY(confirm && confirm->text().contains(QStringLiteral("正在使用")));
+        for (auto* b : confirm->findChildren<QPushButton*>()) if (b->text().contains(QStringLiteral("删除"))) { b->click(); break; }
         QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 2, 10000);
         QVERIFY(finished[1][1].toBool() && !QFileInfo::exists(file) && !flow->state().network);
         QVERIFY(w.window.userData()->preference(app::UserDataService::kScopeApp, app::UserDataService::kLastDataset).isEmpty());

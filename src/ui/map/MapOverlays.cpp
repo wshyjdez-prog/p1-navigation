@@ -367,6 +367,7 @@ RouteCard::RouteCard(QWidget* parent) : QPushButton(parent) {
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     setCompact(false);
 }
+constexpr int kRouteInset = 13;  // 路线卡与面板左右边的距离
 void RouteCard::setCompact(bool on) { setFixedHeight(on ? 80 : 98); }
 void RouteCard::setChoice(const RouteChoice& choice) {
     choice_ = choice;
@@ -381,16 +382,17 @@ void RouteCard::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     const QRectF r = QRectF(rect()).adjusted(1, 1, -1, -1);
+    constexpr Shape tile = inside(kSheet, kRouteInset + 1);
     const bool on = isChecked();
     if (on || underMouse()) {
         QColor tint = choice_.colour;
         tint.setAlpha(on ? 28 : 12);
         p.setBrush(tint);
         p.setPen(on ? QPen(choice_.colour, 1.4) : QPen(Qt::NoPen));
-        p.drawPath(shapePath(r, kTile));
+        p.drawPath(shapePath(r, tile));
         if (on) { p.setPen(Qt::NoPen); p.setBrush(choice_.colour); p.drawRoundedRect(QRectF(r.left() + 7, r.top() + 14, 4, r.height() - 28), 2, 2); }
     }
-    if (hasFocus()) { p.setBrush(Qt::NoBrush); p.setPen(QPen(QColor(c.focus), 2)); p.drawPath(shapePath(r.adjusted(2, 2, -2, -2), {kTile.radius - 2})); }
+    if (hasFocus()) { p.setBrush(Qt::NoBrush); p.setPen(QPen(QColor(c.focus), 2)); p.drawPath(shapePath(r.adjusted(2, 2, -2, -2), inside(tile, 2))); }
     const bool compact = r.height() < 90;
     const double x = r.left() + 19, first = r.top() + (compact ? 16 : 20), last = r.top() + (compact ? 64 : 78);
     p.setPen(Qt::NoPen);
@@ -439,7 +441,7 @@ RoutePanel::RoutePanel(QWidget* parent) : Panel(PanelTone::Light, parent), back(
     start(button(QStringLiteral("开始导航"), true)), source(new QComboBox), from_(elided(16, true)), to_(elided(16, true)), note_(elided(12, false, "muted")), missing_(elided(12, false, "muted")) {
     setObjectName("routePanel");
     auto* column = new QVBoxLayout(this);
-    column->setContentsMargins(S + 13, S + 8, S + 13, S + 23);
+    column->setContentsMargins(S + kRouteInset, S + 8, S + kRouteInset, S + 23);
     column->setSpacing(6);
     auto* head = new QHBoxLayout;
     head->setContentsMargins(0, 0, 8, 0);
@@ -485,6 +487,7 @@ RoutePanel::RoutePanel(QWidget* parent) : Panel(PanelTone::Light, parent), back(
 void RoutePanel::setEndpoints(const QString& from, const QString& to) { setElided(from_, from); setElided(to_, to); update(); }
 void RoutePanel::setNote(const QString& text, const QString& missing) {
     setElided(note_, text);
+    note_->setVisible(!text.isEmpty());
     setElided(missing_, missing);
     missing_->setVisible(!missing.isEmpty());
 }
@@ -506,7 +509,6 @@ void RoutePanel::paintEvent(QPaintEvent* e) {
 
 GuidanceCard::GuidanceCard(QWidget* parent) : Panel(PanelTone::Dark, parent), state_(elided(13, false, "chromeAccent")) {
     setObjectName("guidanceCard");
-    setShape(kSign);
     state_->setParent(this);
     state_->setObjectName("navigationState");
 }
@@ -525,10 +527,11 @@ void GuidanceCard::paintEvent(QPaintEvent* e) {
     const auto& c = themeColors();
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
-    const QRectF r = body(), box(r.left() + 12, r.top() + 12, 108, r.height() - 24);
+    constexpr double inset = 12;
+    const QRectF r = body(), box(r.left() + inset, r.top() + inset, 108, r.height() - 2 * inset);
     p.setPen(Qt::NoPen);
     p.setBrush(actionFill(box));
-    p.drawPath(shapePath(box, kSignTile));
+    p.drawPath(shapePath(box, inside(kSheet, inset)));
     paintTurn(p, kind_, QRectF(box.center().x() - 34, box.center().y() - 34, 68, 68), QColor(c.onAction), 3.1);
     const double x = box.right() + 21, w = r.right() - 20 - x;
     const bool footer = state_->isVisibleTo(this);
@@ -602,7 +605,7 @@ void SpeedCard::paintEvent(QPaintEvent* e) {
     p.drawText(QRectF(centre.x() - 30, centre.y() - 30, 60, 60), Qt::AlignCenter, QString::number(limit_));
 }
 
-LanePanel::LanePanel(QWidget* parent) : Panel(PanelTone::Dark, parent) { setObjectName("lanePanel"); setShape(kSign); }
+LanePanel::LanePanel(QWidget* parent) : Panel(PanelTone::Dark, parent) { setObjectName("lanePanel"); }
 void LanePanel::setLanes(const QStringList& lanes, GuidanceKind kind) { lanes_ = lanes; kind_ = kind; setProperty("laneCount", int(lanes.size())); update(); }
 void LanePanel::paintEvent(QPaintEvent* e) {
     Panel::paintEvent(e);
@@ -610,13 +613,14 @@ void LanePanel::paintEvent(QPaintEvent* e) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     const QRectF r = body();
+    constexpr double inset = 10, gap = 4;  // 每条车道的底色左右各让出 gap
     for (int i = 0; i < lanes_.size(); ++i) {
-        const QRectF cell(r.left() + 10 + 60 * i, r.top() + 9, 60, r.height() - 18);
+        const QRectF cell(r.left() + inset - gap + 60 * i, r.top() + inset, 60, r.height() - 2 * inset);
         const bool use = app::guidance::laneServes(lanes_[i], kind_);
         if (use) {
             p.setPen(Qt::NoPen);
             p.setBrush(actionFill(cell));
-            p.drawPath(shapePath(cell.adjusted(4, 0, -4, 0), kTile));
+            p.drawPath(shapePath(cell.adjusted(gap, 0, -gap, 0), inside(kSheet, inset)));
         }
         if (i > 0) {
             p.setPen(QPen(QColor(255, 255, 255, 70), 1.4, Qt::DashLine));
@@ -642,7 +646,6 @@ void RoadChip::paintEvent(QPaintEvent* e) {
 
 Toast::Toast(QWidget* parent) : Panel(PanelTone::Dark, parent), text_(overlayText({}, 16, true, "chrome", this)) {
     setObjectName("mapToast");
-    setShape({26});  // 一行时是胶囊，多行时是圆角
     text_->setObjectName("mapToastText");
     text_->setWordWrap(true);
 }
@@ -808,7 +811,7 @@ void TripBar::paintEvent(QPaintEvent*) {
 
 ConfirmBar::ConfirmBar(QWidget* parent) : Panel(PanelTone::Light, parent), no(button(QStringLiteral("取消"))), yes(button(QStringLiteral("确认"), true)), text_(overlayText({}, 15, true)) {
     setObjectName("voiceConfirm");
-    setShape(kPill);
+    setShape({kButton.radius + 12});  // 与右端的按钮同心
     auto* row = new QHBoxLayout(this);
     row->setContentsMargins(S + 28, S + 11, S + 12, S + 11);
     row->setSpacing(10);
@@ -833,9 +836,6 @@ EmptyMapCard::EmptyMapCard(QWidget* parent) : Panel(PanelTone::Light, parent), d
     column->setContentsMargins(S + 28, S + 26, S + 28, S + 26);
     column->setSpacing(12);
     column->addWidget(overlayText(QStringLiteral("还没有打开地图"), 22, true));
-    auto* text = overlayText(QStringLiteral("从地图服务器下载，或导入 OSM 地图文件。打开后可以搜索地点、规划路线和导航。"), 14, false, "muted");
-    text->setWordWrap(true);
-    column->addWidget(text);
     column->addSpacing(6);
     download->setObjectName("emptyMapDownload");
     static_cast<ActionButton*>(download)->setIconName("download");

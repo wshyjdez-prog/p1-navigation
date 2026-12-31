@@ -110,7 +110,6 @@ private fun ColumnScope.PlacePanel(state: NavigatorState, settings: Settings, na
         val about = listOfNotNull(place.detail.ifEmpty { null }, away.takeIf { !place.isHere })
         if (about.isNotEmpty()) Text(about.joinToString(" · "), Modifier.padding(top = 2.dp), c.secondary, style = Type.body)
         HorizontalDivider(Modifier.padding(vertical = 12.dp), color = c.border)
-        Text(if (destination != null) "选择从哪里出发，也可以长按地图选择起点" else "接下来选择终点，也可以长按地图", Modifier.padding(bottom = 10.dp), c.secondary, style = Type.caption)
     }
     if (destination != null) PrimaryButton(if (state.locating) "正在定位…" else "从我的位置出发", Modifier.fillMaxWidth(), enabled = !state.locating, icon = R.drawable.ic_locate, onClick = actions.locate)
     else PrimaryButton("搜索目的地", Modifier.fillMaxWidth(), icon = R.drawable.ic_search, onClick = actions.openSearch)
@@ -209,10 +208,9 @@ private fun Routes(state: NavigatorState, route: Route, settings: Settings, navi
     }
     val about = listOfNotNull(route.mainRoads().ifEmpty { null }?.joinToString(" · "), route.turnCount.takeIf { route.maneuvers.isNotEmpty() }?.let { "转向 $it 次" })
     if (about.isNotEmpty()) Text(about.joinToString("，"), Modifier.padding(top = 10.dp), c.text, style = Type.body, maxLines = 2, overflow = TextOverflow.Ellipsis)
-    Row(Modifier.padding(top = if (about.isEmpty()) 10.dp else 2.dp), verticalAlignment = Alignment.CenterVertically) {
+    if (state.comparing || route.estimatedSeconds == null) Row(Modifier.padding(top = if (about.isEmpty()) 10.dp else 2.dp), verticalAlignment = Alignment.CenterVertically) {
         if (state.comparing) CircularProgressIndicator(Modifier.padding(end = 8.dp).size(14.dp), strokeWidth = 1.5.dp)
-        val note = if (route.estimatedSeconds == null) "没有时间估算" else "时间按限速估算，不含等红绿灯和实时路况"
-        Text(if (state.comparing) "正在比较其他路线…" else note, color = c.secondary, style = Type.caption)
+        Text(if (state.comparing) "正在比较其他路线…" else "没有时间估算", color = c.secondary, style = Type.caption)
     }
     // 新版服务端、但这张地图没有红绿灯数据。
     state.dataset?.routeModes?.let { if (RouteModes.FASTEST in it && RouteModes.FEWER_SIGNALS !in it) Text("这张地图没有红绿灯数据，不能规划“少红绿灯”", color = c.secondary, style = Type.caption) }
@@ -230,8 +228,8 @@ private fun RouteCard(choice: RouteChoice, selected: Boolean, recommended: Boole
     val spoken = listOfNotNull(choice.title, "推荐".takeIf { recommended }, seconds?.let { "约 ${durationText(it)}" }, distanceText(route.distanceMeters), lights).joinToString("，")
     Box(modifier) {
         Column(
-            Modifier.fillMaxWidth().fillMaxHeight().clip(Shapes.tile).background(if (selected) colour.copy(alpha = if (c.dark) 0.2f else 0.11f) else c.raised)
-                .border(if (selected) 2.dp else 1.dp, if (selected) colour else c.border, Shapes.tile)
+            Modifier.fillMaxWidth().fillMaxHeight().clip(Shapes.field).background(if (selected) colour.copy(alpha = if (c.dark) 0.2f else 0.11f) else c.raised)
+                .border(if (selected) 2.dp else 1.dp, if (selected) colour else c.border, Shapes.field)
                 .selectable(selected, role = Role.RadioButton, onClick = choose).semantics { contentDescription = spoken }.padding(start = 11.dp, end = 6.dp, top = 11.dp, bottom = 9.dp),
         ) {
             Text(choice.title, color = colour, style = Type.label.copy(fontSize = 13.sp, lineHeight = 18.sp))

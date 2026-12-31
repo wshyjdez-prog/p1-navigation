@@ -22,7 +22,7 @@ QString ImportFactory::pageTitle() {
 }
 
 QString ImportFactory::pageDescription() {
-    return QStringLiteral("导入 OSMX 统一路网或标准 OSM 数据，并保存到本机。");
+    return QStringLiteral("导入 OSMX 统一路网或标准 OSM 数据");
 }
 
 QStringList ImportFactory::supportedExtensions() {

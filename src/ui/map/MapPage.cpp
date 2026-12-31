@@ -33,19 +33,17 @@ public:
         radius_=coordinate("regionRadiusKm",0.2,10,1);radius_->setDecimals(1);radius_->setSuffix(" km");radius_->setSingleStep(0.2);
         form->addRow("中心纬度",lat_);form->addRow("中心经度",lon_);form->addRow("工作半径",radius_);dl->addLayout(form);
         auto* load=button("加载真实地图",true);load->setObjectName("loadRoadNetwork");dl->addWidget(load);
-        auto* note=label("标准 OSM 按区域加载完整道路；OSMX 加载整个已裁剪路网。规划与匹配限已加载范围。","caption");note->setWordWrap(true);dl->addWidget(note);dl->addStretch();tabs->addTab(dataPage,"数据");
+        dl->addStretch();tabs->addTab(dataPage,"数据");
         auto* routePage=new QWidget;auto* rl=new QVBoxLayout(routePage);auto* rf=new QFormLayout;
         startLat_=coordinate("routeStartLatitude",-90,90,30.593);startLon_=coordinate("routeStartLongitude",-180,180,114.305);
         endLat_=coordinate("routeEndLatitude",-90,90,30.597);endLon_=coordinate("routeEndLongitude",-180,180,114.309);
         rf->addRow("起点纬度",startLat_);rf->addRow("起点经度",startLon_);rf->addRow("终点纬度",endLat_);rf->addRow("终点经度",endLon_);rl->addLayout(rf);
         auto* pickStart=button("地图选起点");auto* pickEnd=button("地图选终点");pickStart->setObjectName("pickRouteStart");pickEnd->setObjectName("pickRouteEnd");rl->addWidget(pickStart);rl->addWidget(pickEnd);
         route_=button("计算路线",true);route_->setObjectName("calculateRoute");rl->addWidget(route_);
-        auto* routeNote=label("WGS84 度；500 m 内吸附节点。通用路网距离最短，可包含步行/骑行道路；行车模式只走机动车道并遵守数据中标注的转向限制（不含分时段限制与实时路况）。","caption");routeNote->setWordWrap(true);rl->addWidget(routeNote);rl->addStretch();tabs->addTab(routePage,"路线");
+        rl->addStretch();tabs->addTab(routePage,"路线");
         auto* matchPage=new QWidget;auto* ml=new QVBoxLayout(matchPage);
-        auto* format=label("CSV 首行：latitude,longitude\n后续每行一对 WGS84 纬度、经度。支持 2–256 点；相邻点沿路距离不超过 2000 m。","secondary");format->setWordWrap(true);ml->addWidget(format);
-        match_=button("选择轨迹并运行 FMM",true);match_->setObjectName("matchTrajectory");ml->addWidget(match_);
+        match_=button("选择轨迹并运行 FMM",true);match_->setObjectName("matchTrajectory");match_->setToolTip("CSV 首行：latitude,longitude\n后续每行一对 WGS84 纬度、经度，2–256 点，相邻点沿路距离不超过 2000 m");ml->addWidget(match_);
         auto* exportRoute=button("导出路线为测试轨迹");exportRoute->setObjectName("exportRouteTrajectory");ml->addWidget(exportRoute);
-        auto* legend=label("绿线：原始轨迹\n橙线：FMM/HMM 匹配路径\n蓝线：规划路线\n\n后台生成本区域 UBODT；取消会终止子进程，任务结束清理临时文件。","caption");legend->setWordWrap(true);ml->addWidget(legend);
         auto* replay=button("开始模拟 GPS 回放");replay->setObjectName("startNavigationReplay");ml->addWidget(replay);
         auto* pause=button("暂停导航");pause->setObjectName("pauseNavigationReplay");ml->addWidget(pause);
         auto* stop=button("停止导航");stop->setObjectName("stopNavigationReplay");ml->addWidget(stop);
@@ -54,10 +52,10 @@ public:
         auto* cancel=button("取消当前任务");cancel->setObjectName("cancelNavigationTask");l->addWidget(cancel);
         status_=label(flow_->status(),"secondary");status_->setObjectName("navigationStatus");status_->setWordWrap(true);l->addWidget(status_);
         metrics_=label({},"caption");metrics_->setObjectName("algorithmMetrics");metrics_->setWordWrap(true);l->addWidget(metrics_);
-        auto* live=label({},"caption");live->setObjectName("workerStatus");live->setWordWrap(true);l->addWidget(live);
+        auto* live=label({},"caption");live->setObjectName("workerStatus");live->setToolTip("进程 RSS/HWM 含界面与渲染，非算法独占内存");live->setWordWrap(true);l->addWidget(live);
         auto* heartbeat=new QTimer(this);heartbeat->setInterval(100);auto clock=std::make_shared<QElapsedTimer>();clock->start();
         connect(heartbeat,&QTimer::timeout,this,[this,live,clock]{const auto gap=clock->restart();
-            live->setText(QString("UI 心跳间隔 %1 ms · %2\n进程 RSS/HWM 含界面与渲染，非算法独占内存").arg(gap).arg(flow_->runtimeStatus()));});heartbeat->start();
+            live->setText(QString("UI 心跳间隔 %1 ms · %2").arg(gap).arg(flow_->runtimeStatus()));});heartbeat->start();
         connect(refresh,&QPushButton::clicked,this,&Controls::refresh);
         connect(load,&QPushButton::clicked,this,[this]{int i=datasets_->currentIndex();if(i>=0&&i<entries_.size())flow_->load(entries_[i],lat_->value(),lon_->value(),radius_->value());});
         connect(route_,&QPushButton::clicked,this,[this]{flow_->plan({startLon_->value(),startLat_->value()},{endLon_->value(),endLat_->value()});});
@@ -116,7 +114,7 @@ private:
 };
 }
 QWidget* createAlgorithmsPage(Theme& theme,app::NavigationWorkflow* flow,const QString& cache,QWidget* parent){auto* page=new QWidget(parent);page->setObjectName("algorithmsPage");
-    auto* l=new QVBoxLayout(page);l->setContentsMargins(0,0,0,0);l->setSpacing(12);l->addWidget(label("A* / FMM 算法工作台","sectionTitle"));
-    auto* note=label("与地图页共享路网及结果。Boost.Graph A*（h=0）与固定版本 FMM/HMM 均在后台运行；完成后到地图页查看路径。","secondary");note->setWordWrap(true);l->addWidget(note);l->addWidget(scrollable(new Controls(theme,flow,cache)),1);return page;}
+    auto* l=new QVBoxLayout(page);l->setContentsMargins(0,0,0,0);l->setSpacing(12);
+    l->addWidget(scrollable(new Controls(theme,flow,cache)),1);return page;}
 }
 #include "MapPage.moc"
