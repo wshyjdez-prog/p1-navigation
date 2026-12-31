@@ -22,6 +22,7 @@ class NavigationWorkflow;
 class UserDataService;
 class FavoritesPage;
 class OfflinePage;
+class OnlinePage;
 struct ImportResult;
 class VoiceNavigationBridge;
 struct VoiceCommand;
@@ -99,6 +100,7 @@ private:
     void notify(const QString& message);
     void connectDatasetRemoval();
     void connectOfflineMaps(OfflinePage* page);
+    void connectOnlineMaps(OnlinePage* page);
     // 地图页是否正在使用这份数据；blocked 非空时说明现在不能删除或替换的原因。
     struct DatasetUse { bool inUse = false; QString blocked; };
     DatasetUse datasetUse(const QString& cachePath) const;

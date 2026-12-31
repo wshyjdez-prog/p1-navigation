@@ -1,6 +1,7 @@
 #pragma once
 // 1 号：“离线地图”页面（原“离线数据”页）：从 p1-map-server 或本地目录下载、更新地图，
 // 打开已下载的地图导航，校验和删除。服务端关闭后已下载的地图照常使用。
+// 不下载、直接使用服务器上的地图在 OnlinePage。
 //
 // 只经 2 号公共契约与 AsyncStorageService 工作：
 //   - 列表 / 增量计划：OfflineStore::listPackages()/planUpdate() 放到 QtConcurrent 工作线程；
@@ -33,8 +34,7 @@ class QProgressBar;
 class QPushButton;
 
 namespace p1::storage { class AsyncStorageService; }
-namespace p1::remote { class ApiClient; class HttpPackageSource; }
-namespace p1::protocol { struct DatasetOffer; }
+namespace p1::remote { class HttpPackageSource; }
 namespace p1::ui { class Theme; }
 
 namespace p1::app {
@@ -52,8 +52,8 @@ public:
         QString blocked;     // 非空：现在不能关闭这张地图的原因，例如正在导航
     };
     void setMapUsageQuery(std::function<MapUsage(const ImportResult& map)> query) { usage_ = std::move(query); }
-    // 上次成功连接的服务器；只填入输入框，不自动联网。
-    void setServerAddress(const QString& address);
+    // 填入服务器，不联网。来源框里已有别的内容时不改动。令牌只留在内存里。
+    void setServer(const QString& address, const QString& token = {});
     int packageCount() const { return int(installed_.size()); }
     int candidateCount() const { return int(candidates_.size()); }
 
@@ -67,8 +67,6 @@ public slots:
     void verifySelected();
     void removeSelected();
     void updateSelectedCandidate();
-    // 不下载，直接在线查看所选地图。
-    void openSelectedOnline();
     void cancelTask();
 
 signals:
@@ -79,8 +77,7 @@ signals:
     void mapReleasing(const p1::app::ImportResult& map);
     // 替换或删除已结束；removed 表示文件已不存在。
     void mapReleased(const p1::app::ImportResult& map, bool removed);
-    void serverConnected(const QString& address);
-    void openOnlineRequested(const std::shared_ptr<p1::remote::ApiClient>& client, const p1::protocol::DatasetOffer& offer);
+    void serverConnected(const QString& address, const QString& token);
 
 private:
     struct CandidateRow {
@@ -114,7 +111,6 @@ private:
     contracts::StorageAdapter* storage_;
     storage::AsyncStorageService* tasks_ = nullptr;
     std::shared_ptr<contracts::PackageSourceReader> source_;
-    std::shared_ptr<remote::HttpPackageSource> server_;      // source_ 是服务器时与它相同
     std::shared_ptr<remote::HttpPackageSource> connecting_;  // 正在获取列表的服务器，用于取消
     QString sourceLocation_;
     QStringList sourceProblems_;
@@ -139,7 +135,7 @@ private:
     QProgressBar* progress_ = nullptr;
     QLineEdit *sourceInput_ = nullptr, *tokenInput_ = nullptr;
     QPushButton *open_ = nullptr, *refresh_ = nullptr, *verify_ = nullptr, *remove_ = nullptr, *install_ = nullptr;
-    QPushButton *openSource_ = nullptr, *browseSource_ = nullptr, *update_ = nullptr, *online_ = nullptr, *cancel_ = nullptr;
+    QPushButton *openSource_ = nullptr, *browseSource_ = nullptr, *update_ = nullptr, *cancel_ = nullptr;
 };
 
 }  // namespace p1::app

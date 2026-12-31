@@ -180,10 +180,7 @@ OfflinePage::OfflinePage(Theme& theme, StorageAdapter* storage, QWidget* parent)
     update_ = button(QStringLiteral("下载 / 更新所选"));
     update_->setObjectName("offlineUpdate");
     auto* remoteActions = new QHBoxLayout;
-    online_ = button(QStringLiteral("在线打开"));
-    online_->setObjectName("offlineOpenOnline");
     remoteActions->addWidget(update_);
-    remoteActions->addWidget(online_);
     remoteActions->addStretch();
     remote->body()->addLayout(remoteActions);
     columns->addWidget(remote, 1);
@@ -264,7 +261,6 @@ OfflinePage::OfflinePage(Theme& theme, StorageAdapter* storage, QWidget* parent)
     connect(sourceInput_, &QLineEdit::returnPressed, this, [this] { openSource(sourceInput_->text().trimmed()); });
     connect(tokenInput_, &QLineEdit::returnPressed, this, [this] { openSource(sourceInput_->text().trimmed()); });
     connect(update_, &QPushButton::clicked, this, &OfflinePage::updateSelectedCandidate);
-    connect(online_, &QPushButton::clicked, this, &OfflinePage::openSelectedOnline);
     connect(cancel_, &QPushButton::clicked, this, &OfflinePage::cancelTask);
     connect(packages_, &QListWidget::itemSelectionChanged, this, &OfflinePage::updateActions);
     connect(sourceList_, &QListWidget::itemSelectionChanged, this, &OfflinePage::updateActions);
@@ -287,8 +283,9 @@ OfflinePage::~OfflinePage() {
     if (planning_) planning_->waitForFinished();
 }
 
-void OfflinePage::setServerAddress(const QString& address) {
-    if (sourceInput_->text().isEmpty()) sourceInput_->setText(address);
+void OfflinePage::setServer(const QString& address, const QString& token) {
+    if (sourceInput_->text().trimmed().isEmpty()) sourceInput_->setText(address);
+    if (sourceInput_->text().trimmed() == address && !token.isEmpty()) tokenInput_->setText(token);
 }
 
 const OfflinePage::InstalledRow* OfflinePage::installedRow(const QString& id) const {
@@ -388,7 +385,6 @@ void OfflinePage::openSource(const QString& location) {
         source = server = remote::HttpPackageSource::fromAddress(location, tokenInput_->text().trimmed().toUtf8(), &error);
     else source = storage::LocalMirrorPackageSource::fromLocation(location, &error);
     source_.reset();
-    server_.reset();
     candidates_.clear();
     sourceProblems_.clear();
     showCandidates();
@@ -397,12 +393,12 @@ void OfflinePage::openSource(const QString& location) {
         return;
     }
     source_ = source;
-    connecting_ = server_ = server;
+    connecting_ = server;
     sourceLocation_ = location;
     sourceLabel_->setText(server ? QStringLiteral("正在连接 %1 …").arg(server->address()) : QStringLiteral("正在比较 %1 …").arg(location));
     auto* watcher = new QFutureWatcher<SourceListing>(this);
     planning_ = watcher;
-    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, server] {
+    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, server, token = tokenInput_->text().trimmed()] {
         const SourceListing listing = watcher->result();
         planning_ = nullptr;
         connecting_.reset();
@@ -411,7 +407,6 @@ void OfflinePage::openSource(const QString& location) {
         sourceProblems_ = listing.problems;
         if (!listing.error.isEmpty()) {
             source_.reset();
-            server_.reset();
             showCandidates();
             sourceLabel_->setText(QStringLiteral("无法连接：%1。已下载的地图仍可使用。").arg(listing.error));
             return;
@@ -420,7 +415,7 @@ void OfflinePage::openSource(const QString& location) {
         if (server) {
             if (server->sendsTokenInClear())
                 sourceLabel_->setText(sourceLabel_->text() + QStringLiteral("\n注意：令牌未加密传输，同一网络中的人可能看到；建议使用 https 地址。"));
-            emit serverConnected(server->address());
+            emit serverConnected(server->address(), token);
         }
     });
     auto* storage = storage_;
@@ -530,13 +525,6 @@ void OfflinePage::updateSelectedCandidate() {
     startTask(tasks_->updateFromSource(source_.get(), info.id, options), QStringLiteral("下载 ") + info.name);
 }
 
-void OfflinePage::openSelectedOnline() {
-    const int i = selectedCandidate();
-    if (!server_ || i < 0 || i >= candidates_.size()) return;
-    const auto offer = server_->offer(candidates_[i].info.id);
-    if (offer && offer->tiles) emit openOnlineRequested(server_->client(), *offer);
-}
-
 void OfflinePage::checkReleaseGate() {
     if (!gate_ || !gate_->requested || gate_->ready) return;
     const auto* row = installedRow(taskPackageId_);
@@ -613,10 +601,6 @@ void OfflinePage::updateActions() {
         actionable = candidate.planned && candidate.plan.action != PackageUpdateAction::UpToDate && candidate.plan.action != PackageUpdateAction::Blocked;
     }
     update_->setEnabled(idle && actionable);
-    const auto offer = server_ && !connecting_ && c >= 0 && c < candidates_.size() ? server_->offer(candidates_[c].info.id) : std::nullopt;
-    online_->setEnabled(offer && offer->tiles);
-    online_->setToolTip(!server_ ? QStringLiteral("连接服务器后可用") : c < 0 ? QStringLiteral("请先在列表中选择一张地图")
-                        : online_->isEnabled() ? QStringLiteral("不下载，直接在线看图、搜索和规划路线（需要保持联网）") : QStringLiteral("该服务器不支持在线地图"));
     cancel_->setEnabled(taskId_ != 0 || connecting_);
 }
 

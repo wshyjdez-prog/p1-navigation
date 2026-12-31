@@ -47,6 +47,7 @@ const QHash<QString, Draw>& icons() {
         {"starFilled", [](QPainter& p, const QColor& ink) { filled(p, ink, star()); p.drawPath(star()); }},
         {"history", [](QPainter& p, const QColor&) { p.drawArc(QRectF(3.5, 3.5, 17, 17), -150 * 16, 300 * 16); polyline(p, {{3.2, 4.8}, {3.8, 9.2}, {8.2, 8.6}}); polyline(p, {{12, 7.5}, {12, 12.3}, {15.5, 14.2}}); }},
         {"download", [](QPainter& p, const QColor&) { line(p, 12, 3.5, 12, 15); polyline(p, {{7.5, 10.8}, {12, 15.2}, {16.5, 10.8}}); polyline(p, {{3.5, 15}, {3.5, 20}, {20.5, 20}, {20.5, 15}}); }},
+        {"globe", [](QPainter& p, const QColor&) { p.drawEllipse(QPointF(12, 12), 8.8, 8.8); p.drawEllipse(QPointF(12, 12), 3.9, 8.8); line(p, 3.2, 12, 20.8, 12); }},
         {"upload", [](QPainter& p, const QColor&) { line(p, 12, 15, 12, 4); polyline(p, {{7.5, 8.4}, {12, 4}, {16.5, 8.4}}); polyline(p, {{3.5, 15}, {3.5, 20}, {20.5, 20}, {20.5, 15}}); }},
         {"sliders", [](QPainter& p, const QColor&) {
              const double y[3] = {6, 12, 18}, x[3] = {15.5, 8.5, 14};

@@ -17,6 +17,7 @@
 #include "data/osmx/OsmxCache.h"
 #include "pal/linux/renderer/LinuxRenderer.h"
 #include "pal/linux/renderer/GpuSupport.h"
+#include "pal/linux/renderer/OffscreenGround.h"
 #include "pal/linux/renderer/MapCamera.h"
 #include "MapFrame.h"
 #include "MapOverlays.h"
@@ -83,8 +84,9 @@ public:
     bool draggingMarker() const {return markerDrag_;}
     void setFrame(const QImage& frame,QRectF view) {frame_=frame;frameView_=view;setProperty("hasFrame",true);refresh();}
     void setViewport(const MapCamera& camera,QColor background) {camera_=camera;view_=camera.view;background_=background;refresh();}
-    // GPU rendering: the scene is painted straight into the OpenGL layer for
-    // the current view, instead of a frame prepared by the CPU worker.
+    // Live drawing: the scene is painted for the current view whenever that changes,
+    // instead of a frame prepared by the CPU worker. With a GPU into the OpenGL layer;
+    // without one onto the widget itself, with the 3D ground from OffscreenGround.
     using ScenePainter=std::function<void(QPainter&,const MapCamera&)>;
     // Tilted view: ground and buildings, drawn with OpenGL below the scene.
     void setGround(std::shared_ptr<const renderer::GroundScene> ground) {ground_=std::move(ground);refresh();}
@@ -92,19 +94,23 @@ public:
         if(camera_.flat()||!ground_||!view_.isValid())return;
         QElapsedTimer timer;timer.start();
         if(!layer.draw(camera_,*ground_,framebuffer)){QMetaObject::invokeMethod(this,[this,error=layer.error()]{emit groundFailed(error);},Qt::QueuedConnection);return;}
-        const auto& stats=layer.stats();setProperty("groundPaintMs",timer.nsecsElapsed()/1e6);
-        setProperty("buildingTiles",stats.tiles);setProperty("buildingCount",stats.buildings);setProperty("buildingTriangles",stats.triangles);
-        setProperty("buildingGpuBytes",stats.gpuBytes);
-    },[this](QPainter& p){
-        QElapsedTimer timer;timer.start();
-        if(scene_&&view_.isValid())scene_(p,camera_);else p.fillRect(rect(),background_);
-        setProperty("gpuPaintMs",timer.nsecsElapsed()/1e6);setProperty("gpuFrames",property("gpuFrames").toULongLong()+1);});}
-    bool gpuActive() const {return gl_&&gl_->isVisibleTo(this);}
-    void setGpuActive(bool on) {
-        if(!gl_||on==gpuActive()) return;
-        if(on){gl_->setGeometry(rect());gl_->lower();gl_->show();} // below the navigation bar and POI card
-        // Keep the last picture until the CPU worker delivers its first frame.
-        else{if(gl_->isValid()&&scene_){frame_=gl_->grabFramebuffer();frame_.setDevicePixelRatio(1);frameView_=view_;}gl_->hide();scene_=nullptr;}
+        showStats(layer.stats(),timer);
+    },[this](QPainter& p){paintScene(p);});}
+    bool live() const {return live_;}
+    void setLive(bool on) {
+        if(on==live_) return;
+        if(on){live_=true;if(gl_){gl_->setGeometry(rect());gl_->lower();gl_->show();}} // below the navigation bar and POI card
+        else {
+            // Keep the last picture until the CPU worker delivers its first frame.
+            if(scene_&&gl_&&gl_->isValid()){frame_=gl_->grabFramebuffer();frame_.setDevicePixelRatio(1);frameView_=view_;}
+            else if(scene_&&!gl_&&view_.isValid()) {
+                const double ratio=devicePixelRatioF();QImage last((QSizeF(size())*ratio).toSize(),QImage::Format_RGB32);last.setDevicePixelRatio(ratio);
+                {QPainter p(&last);paintLive(p);}
+                last.setDevicePixelRatio(1);frame_=last;frameView_=view_;
+            }
+            if(gl_)gl_->hide();
+            live_=false;scene_=nullptr;emulated_.reset();groundImage_=QImage();drawnGround_.reset();
+        }
         refresh();
     }
     void setScene(ScenePainter scene) {scene_=std::move(scene);setProperty("hasFrame",true);refresh();}
@@ -123,8 +129,10 @@ signals:
     void markerDragFinished();
 protected:
     void paintEvent(QPaintEvent*) override {
-        if(gpuActive()) return; // covered by the OpenGL layer
-        QPainter p(this);p.fillRect(rect(),background_);
+        if(live_&&gl_) return; // covered by the OpenGL layer
+        QPainter p(this);
+        if(live_){paintLive(p);return;}
+        p.fillRect(rect(),background_);
         if(!frame_.isNull()) p.drawImage(mapFrameTargetRect(frameView_,view_,size()),frame_);
     }
     void resizeEvent(QResizeEvent*) override {if(gl_)gl_->setGeometry(rect());emit resized();}
@@ -176,14 +184,47 @@ protected:
         e->accept();
     }
 private:
-    void refresh() {if(gpuActive())gl_->update();else update();}
+    void refresh() {if(live_&&gl_)gl_->update();else update();}
+    void paintScene(QPainter& p) {
+        QElapsedTimer timer;timer.start();
+        // Just turned on: the last CPU picture until the first scene arrives.
+        if(scene_&&view_.isValid())scene_(p,camera_);else{p.fillRect(rect(),background_);if(!frame_.isNull())p.drawImage(mapFrameTargetRect(frameView_,view_,size()),frame_);}
+        setProperty("gpuPaintMs",timer.nsecsElapsed()/1e6);setProperty("gpuFrames",property("gpuFrames").toULongLong()+1);
+    }
+    void showStats(const renderer::BuildingFrameStats& stats,const QElapsedTimer& timer) {
+        setProperty("groundPaintMs",timer.nsecsElapsed()/1e6);
+        setProperty("buildingTiles",stats.tiles);setProperty("buildingCount",stats.buildings);setProperty("buildingTriangles",stats.triangles);
+        setProperty("buildingGpuBytes",stats.gpuBytes);
+    }
+    // Without a GPU: the ground from emulated OpenGL, everything else by the raster painter.
+    void paintLive(QPainter& p) {
+        p.setRenderHints(QPainter::Antialiasing|QPainter::TextAntialiasing|QPainter::SmoothPixmapTransform);
+        if(scene_&&!camera_.flat()&&ground_&&view_.isValid()) {
+            // Repainting for a button above the map does not draw the ground again.
+            const QSize pixels=(QSizeF(size())*devicePixelRatioF()).toSize();
+            const auto same=[](const MapCamera& a,const MapCamera& b){return a.view==b.view&&a.size==b.size&&a.pitch==b.pitch&&a.bearing==b.bearing;};
+            if(groundImage_.isNull()||drawnGround_!=ground_||drawnPixels_!=pixels||!same(drawnCamera_,camera_)) {
+                QElapsedTimer timer;timer.start();
+                if(!emulated_)emulated_=std::make_unique<renderer::OffscreenGround>();
+                groundImage_=emulated_->draw(camera_,*ground_,pixels);drawnGround_=ground_;drawnPixels_=pixels;drawnCamera_=camera_;
+                if(groundImage_.isNull()) {
+                    p.fillRect(rect(),background_);
+                    QMetaObject::invokeMethod(this,[this,error=emulated_->error()]{emit groundFailed(error);},Qt::QueuedConnection);return;
+                }
+                showStats(emulated_->stats(),timer);
+            }
+            p.drawImage(QRectF(rect()),groundImage_);
+        }
+        paintScene(p);
+    }
     bool overHandle(QPointF position) const {
         for(const auto& handle:handles_)if(QLineF(handle,position).length()<=kHandleRadius)return true;
         return false;}
     QImage frame_;QRectF frameView_,view_;QColor background_{"#F2F3F4"};
     QPointF pressed_,last_;bool drag_=false,moved_=false,markerDrag_=false,orbit_=false;
     QVector<QPointF> handles_;
-    MapGlLayer* gl_=nullptr;ScenePainter scene_;
+    MapGlLayer* gl_=nullptr;ScenePainter scene_;bool live_=false; // gl_: only with a GPU
+    std::unique_ptr<renderer::OffscreenGround> emulated_;QImage groundImage_;std::shared_ptr<const renderer::GroundScene> drawnGround_;MapCamera drawnCamera_;QSize drawnPixels_;
     MapCamera camera_;std::shared_ptr<const renderer::GroundScene> ground_;
 };
 class MapPage final : public QWidget {
@@ -223,9 +264,8 @@ public:
         // The layers button opens this menu; everything that is not needed while driving sits below 更多操作.
         layerMenu_=new QMenu(this);layerMenu_->setObjectName("mapLayerMenu");layerMenu_->setToolTipsVisible(true);
         menu_=new QMenu(QStringLiteral("更多操作"),this);menu_->setObjectName("mapMainMenu");
-        datasets_=new QMenu(QStringLiteral("选择已导入地图"),this);datasets_->setObjectName("mapDatasetsMenu");
-        menu_->addMenu(datasets_);
-        auto* server=menu_->addAction("离线地图与在线地图…");server->setObjectName("mapServerPage");connect(server,&QAction::triggered,this,[this]{emit pageRequested("offline");});
+        datasets_=new QMenu(QStringLiteral("切换地图"),this);datasets_->setObjectName("mapDatasetsMenu");
+        menu_->addMenu(datasets_);showDatasets({});
         connect(menu_->addAction("导入地图…"),&QAction::triggered,this,[this]{emit pageRequested("import");});
         connect(menu_->addAction("算法与详细信息…"),&QAction::triggered,this,[this]{emit pageRequested("algorithms");});
         menu_->addSeparator();
@@ -540,6 +580,7 @@ private:
         if(auto* model=qobject_cast<QStandardItemModel*>(routes_->source->model())) {auto* item=model->item(1);item->setEnabled(false);
             item->setToolTip("本程序构建时缺少 Qt6::DBus，未包含 GeoClue2 定位");}
 #endif
+        connect(empty_->online,&QPushButton::clicked,this,[this]{emit pageRequested("online");});
         connect(empty_->download,&QPushButton::clicked,this,[this]{emit pageRequested("offline");});
         connect(empty_->import,&QPushButton::clicked,this,[this]{emit pageRequested("import");});
         connect(empty_->choose,&QPushButton::clicked,this,[this]{datasets_->popup(empty_->choose->mapToGlobal(QPoint(0,empty_->choose->height())));});
@@ -884,9 +925,9 @@ private:
     void flyTo(QRectF target) {
         stopFollow();flyTimer_.stop();
         const auto from=camera().view;
-        // Animated only where every frame is drawn by the GPU, and only over distances that stay readable.
+        // Animated only while the map is drawn live, and only over distances that stay readable.
         const bool near=QLineF(from.center(),target.center()).length()<6*std::max(from.width(),target.width())&&target.width()/from.width()<30&&from.width()/target.width()<30;
-        if(!canvas_->gpuActive()||!isVisible()||!near||!pyramidBase_.width()) {view_=target;clampView();schedule();regionTimer_.start();return;}
+        if(!canvas_->live()||!isVisible()||!near||!pyramidBase_.width()) {view_=target;clampView();schedule();regionTimer_.start();return;}
         flyFrom_=from;flyTarget_=target;flyStart_=now();flyTimer_.start();
     }
     void flyStep() {
@@ -972,18 +1013,30 @@ private:
         if(on)autoTilt_=true;else if(drive_->active())autoTilt_=false;
         setCity(on);
     }
-    // The 3D city layer; needs GPU rendering. It tilts only while the map is close enough
-    // for buildings; further out it is the flat map.
+    // The 3D city layer. Without a GPU the CPU emulates the OpenGL it needs.
+    // It tilts only while the map is close enough for buildings; further out it is the flat map.
     void setCity(bool on,bool atOnce=false) {
-        on=on&&canvas_->gpuActive()&&(!map_||map_->info().buildings3d);const bool changed=on!=city_;if(!on)stopFollow();
-        city_=on;(on?cityLayer_:flatLayer_)->setChecked(true);canvas_->setProperty("map3d",on);
+        on=on&&renderer::gpuInfo().openGl&&(!map_||map_->info().buildings3d);const bool changed=on!=city_;if(!on)stopFollow();
+        city_=on;(on?cityLayer_:flatLayer_)->setChecked(true);canvas_->setProperty("map3d",on);updateLive();
         if(changed) {
             layerButton_->setAccented(on);cityPitch_=followPitch_=kStartTilt;cityBearing_=0;labels_.invalidate();updateVehicle();updateNotice();
             if(on&&drive_&&drive_->active()){startFollow();return;}
-            if(on&&map_&&!closeEnough()){workflowStatus_="放大地图后显示 3D 建筑";noticeTimer_.start();updateNotice();}
+            QStringList notes;
+            if(on&&map_&&!closeEnough())notes+="放大地图后显示 3D 建筑";
+            if(on&&!renderer::gpuInfo().available&&!std::exchange(emulationNoted_,true))notes+="没有 GPU，3D 由处理器绘制，可能较慢";
+            if(!notes.isEmpty()){workflowStatus_=notes.join("。");noticeTimer_.start();updateNotice();}
         }
         if(changed)schedule();
         if(atOnce&&!on&&(tilted_||pitch_!=0||bearing_!=0)){tilted_=false;endTilt();}
+    }
+    // The flat map is drawn live only when the GPU switch is on; the 3D city always is,
+    // until the map lies flat again.
+    void updateLive() {
+        const bool on=gpuOn_||city_||pitch_!=0||bearing_!=0;
+        if(on==canvas_->live()) return;
+        canvas_->setLive(on);canvas_->setProperty("gpuActive",on);
+        // The CPU path starts again from the current base map.
+        cache_=tile_=QImage();key_.clear();tileKey_.clear();schedule();
     }
     static double levelOf(double pixelsPerMetre) {return std::log2(40075016.68557849*pixelsPerMetre/256);}
     bool closeEnough() const {return levelOf(camera().pixelsPerMetre())>=BuildingStore::kMinViewZoom-(tilted_?kLevelSlack:0);}
@@ -1001,7 +1054,7 @@ private:
     }
     void endTilt() {
         tiltTimer_.stop();pitch_=tilted_?cityPitch_:0;bearing_=tilted_?cityBearing_:0;canvas_->setProperty("map3dShown",tilted_);
-        showView();render();regionTimer_.start();
+        updateLive();showView();render();regionTimer_.start();
     }
     bool routeReady() const {return flow_->state().route.size()>=2;}
     void navigate() {
@@ -1028,8 +1081,9 @@ private:
         for(const auto mode:app::kRouteModes) if(auto* action=routeModeAction(mode)) {
             const bool on=info.routeModes.contains(mode);action->setEnabled(on);action->setToolTip(on?QString():info.routeModeLimitation);}
         if(!info.buildings3d) setCity(false,true);
-        cityLayer_->setEnabled(canvas_->gpuActive()&&info.buildings3d);
-        cityLayer_->setText(!info.buildings3d?QStringLiteral("3D 城市图层（%1）").arg(info.buildings3dLimitation):canvas_->gpuActive()?QStringLiteral("3D 城市图层"):QStringLiteral("3D 城市图层（需要 GPU 渲染）"));
+        const auto& gpu=renderer::gpuInfo();const QString missing=!info.buildings3d?info.buildings3dLimitation:gpu.openGl?QString():gpu.reason;
+        cityLayer_->setEnabled(missing.isEmpty());
+        cityLayer_->setText(missing.isEmpty()?QStringLiteral("3D 城市图层"):QStringLiteral("3D 城市图层（%1）").arg(missing));
         canvas_->setProperty("mapName",info.name);
         updateNavigationControls();updateTrackActions();
     }
@@ -1040,7 +1094,7 @@ private:
         drive_->setSpeedMultiplier(multiplier_);fitted_=false;
         const bool started=realSelected()?drive_->startReal(realLocation()):drive_->start();
         if(!started) {workflowStatus_=drive_->lastError();noticeTimer_.stop();updateNotice();}
-        else if(!city_&&autoTilt_&&canvas_->gpuActive()){follow_.resetZoom();setCity(true);} // glides from the current view
+        else if(!city_&&autoTilt_&&gpuOn_){follow_.resetZoom();setCity(true);} // glides from the current view
         else if(city_){vehicle_.reset();vehicleAt_.reset();updateVehicle();follow_.resetZoom();startFollow();}
         else fitResults();
         updateNavigationControls();schedule();
@@ -1347,24 +1401,32 @@ private:
         covered_=area.adjusted(-extra,-extra,extra,extra);coveredScale_=view.pixelsPerMetre();loadedAt_=now();
         pyramid_.request(area,(area.size()*view.pixelsPerMetre()).toSize(),theme_.isDark(),names);
     }
+    // Maps on this computer, then the pages for online maps and for downloads.
+    void showDatasets(const QVector<app::ImportResult>& entries) {
+        datasets_->clear();
+        for(const auto& entry:entries) {
+            auto* action=datasets_->addAction(entry.fileName);action->setToolTip(entry.sourceFormat);
+            action->setCheckable(true);action->setChecked(flow_->activeDataset()&&flow_->activeDataset()->cachePath==entry.cachePath);
+            connect(action,&QAction::triggered,this,[this,entry] {
+                // 依次尝试当前视图中心、武汉演示点；区域内没有道路时由工作流按道路实际分布取中心。
+                QVector<QPointF> candidates;
+                auto inside=[&entry](QPointF p){return entry.hasBounds&&p.x()>=entry.minLon&&p.x()<=entry.maxLon&&p.y()>=entry.minLat&&p.y()<=entry.maxLat;};
+                if(map_) {const auto center=geoPoint({.5,.5});if(inside(center))candidates.append(center);}
+                if(inside(QPointF(114.305,30.593))) candidates.append(QPointF(114.305,30.593));
+                flow_->loadNearRoads(entry,candidates,1.);
+            });
+        }
+        if(!entries.isEmpty()) datasets_->addSeparator();
+        for(const auto& [text,name,page]:{std::tuple{"在线地图…","mapOnlinePage","online"},std::tuple{"离线地图…","mapOfflinePage","offline"}}) {
+            auto* action=datasets_->addAction(QString::fromUtf8(text));action->setObjectName(name);
+            connect(action,&QAction::triggered,this,[this,page=page]{emit pageRequested(page);});
+        }
+    }
     void refreshDatasets() {
         if(catalog_) return;
         auto* watcher=new QFutureWatcher<QVector<app::ImportResult>>(this);catalog_=watcher;
         connect(watcher,&QFutureWatcher<QVector<app::ImportResult>>::finished,this,[this,watcher] {
-            const auto entries=watcher->result();catalog_=nullptr;watcher->deleteLater();datasets_->clear();
-            if(entries.isEmpty()) {auto* empty=datasets_->addAction("暂无地图，请先导入");empty->setEnabled(false);}
-            for(const auto& entry:entries) {
-                auto* action=datasets_->addAction(entry.fileName);action->setToolTip(entry.sourceFormat);
-                action->setCheckable(true);action->setChecked(flow_->activeDataset()&&flow_->activeDataset()->cachePath==entry.cachePath);
-                connect(action,&QAction::triggered,this,[this,entry] {
-                    // 依次尝试当前视图中心、武汉演示点；区域内没有道路时由工作流按道路实际分布取中心。
-                    QVector<QPointF> candidates;
-                    auto inside=[&entry](QPointF p){return entry.hasBounds&&p.x()>=entry.minLon&&p.x()<=entry.maxLon&&p.y()>=entry.minLat&&p.y()<=entry.maxLat;};
-                    if(map_) {const auto center=geoPoint({.5,.5});if(inside(center))candidates.append(center);}
-                    if(inside(QPointF(114.305,30.593))) candidates.append(QPointF(114.305,30.593));
-                    flow_->loadNearRoads(entry,candidates,1.);
-                });
-            }
+            const auto entries=watcher->result();catalog_=nullptr;watcher->deleteLater();showDatasets(entries);
         });
         const auto directory=directory_;
         watcher->setFuture(QtConcurrent::run([directory] {
@@ -1429,7 +1491,7 @@ private:
             canvas_->setProperty("routeCount",count);canvas_->setProperty("markerCount",markers);
             canvas_->setProperty("regionRevision",pyramidRevision_);canvas_->setProperty("tilesComplete",complete);
         };
-        if(canvas_->gpuActive()) {
+        if(canvas_->live()) {
             // Painted by the OpenGL layer whenever the view or the content changes.
             std::optional<QPointF> marker;const auto markers=sceneMarkers(c,camera,marker).size();
             canvas_->setProperty("mapPitch",camera.pitch);canvas_->setProperty("mapBearing",camera.bearing);
@@ -1450,7 +1512,7 @@ private:
         auto* watcher=new QFutureWatcher<Prepared>(this);watcher_=watcher;
         connect(watcher,&QFutureWatcher<Prepared>::finished,this,[this,watcher,revision,view,published] {
             const auto result=watcher->result();watcher_=nullptr;watcher->deleteLater();
-            if(revision==revision_&&!canvas_->gpuActive()) {
+            if(revision==revision_&&!canvas_->live()) {
                 if(result.render.error.isEmpty()) {
                     canvas_->setFrame(result.render.frame,view);cache_=result.render.baseCache;key_=result.render.baseCacheKey;tile_=result.tile;tileKey_=result.tileKey;
                     published(result.render.stats.markerCount);
@@ -1472,22 +1534,21 @@ private:
         const auto& gpu=renderer::gpuInfo();
         gpuAction_->setText(gpu.available?QStringLiteral("GPU 渲染"):QStringLiteral("GPU 渲染（%1）").arg(gpu.reason));
         gpuAction_->setEnabled(gpu.available);gpuAction_->setToolTip(gpu.renderer);
-        canvas_->setProperty("gpuAvailable",gpu.available);canvas_->setProperty("gpuRenderer",gpu.renderer);
+        canvas_->setProperty("gpuAvailable",gpu.available);canvas_->setProperty("openGlAvailable",gpu.openGl);canvas_->setProperty("gpuRenderer",gpu.renderer);
         // Also created when the switch is saved as off, see MapGlLayer.
         if(gpu.available) canvas_->createGpuLayer();
         applyGpu(gpu.available);
     }
     void applyGpu(bool on) {
-        on=on&&renderer::gpuInfo().available;
-        if(!on) setCity(false,true);
-        gpuAction_->setChecked(on);canvas_->setGpuActive(on);canvas_->setProperty("gpuActive",on);applyCapabilities();
-        // The CPU path starts again from the current base map.
-        cache_=tile_=QImage();key_.clear();tileKey_.clear();schedule();
+        gpuOn_=on&&renderer::gpuInfo().available;
+        if(!gpuOn_) setCity(false,true);
+        gpuAction_->setChecked(gpuOn_);updateLive();applyCapabilities();
     }
     Theme& theme_;bool baseDark_=theme_.isDark();app::NavigationWorkflow* flow_;QString directory_;
     MapCanvas* canvas_;bool navigateAfterPlan_=false,replanWhenReady_=false;QMenu *menu_,*datasets_;QAction *gpuAction_=nullptr,*onlyMap_,*cancel_,*exportTrack_=nullptr,*matchTrack_=nullptr,*clearTrack_=nullptr;
     static constexpr double kMinTilt=20,kStartTilt=54; // degrees; the flat map is the untilted view
     static constexpr double kLevelSlack=.1;            // keeps the view from changing back and forth at the limit
+    bool gpuOn_=false,emulationNoted_=false;            // the GPU switch; the slow-3D notice was shown
     bool city_=false,tilted_=false;                    // chosen layer; whether it is shown tilted at this scale
     double pitch_=0,bearing_=0,cityPitch_=kStartTilt,cityBearing_=0; // of the view; to return to when close again
     QTimer tiltTimer_;double tiltFrom_=0,turnFrom_=0,tiltStart_=0;

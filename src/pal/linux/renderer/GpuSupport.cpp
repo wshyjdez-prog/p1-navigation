@@ -14,6 +14,7 @@ GpuInfo probe() {
     GpuInfo info;
     const QByteArray setting = qgetenv("P1_MAP_GPU").trimmed().toLower();
     if (setting == "off" || setting == "0") {
+        info.openGl = false;
         info.reason = QStringLiteral("已由 P1_MAP_GPU 关闭");
         return info;
     }

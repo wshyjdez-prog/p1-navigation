@@ -168,7 +168,7 @@ bool fetchTile(const ApiClient& client, ApiClient::Call call, const ApiClient::C
         } catch (const RemoteError& e) {
             if (e.code == QLatin1String("TILE_NOT_FOUND")) return false;
             if (e.code == QLatin1String("DATASET_CHANGED") || e.code == QLatin1String("DATASET_NOT_FOUND"))
-                throw std::runtime_error("服务器上的地图已更新或删除，请在“离线地图”页重新打开");
+                throw std::runtime_error("服务器上的地图已更新或删除，请在“在线地图”页重新打开");
             if (e.retryAfterMs <= 0 || patience.hasExpired()) throw;
             for (int waited = 0; waited < e.retryAfterMs && !cancelled->load(); waited += 50) QThread::msleep(50);
             if (cancelled->load()) throw std::runtime_error("已取消");

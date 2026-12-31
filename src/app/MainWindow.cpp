@@ -4,6 +4,7 @@
 #include "app/MapDataSource.h"
 #include "app/NavigationWorkflow.h"
 #include "app/user/OfflinePage.h"
+#include "app/user/OnlinePage.h"
 #include "app/user/UserDataService.h"
 #include "app/user/UserPage.h"
 #include "contracts/ImportedDataset.h"
@@ -102,6 +103,7 @@ MainWindow::MainWindow(Theme& theme, QWidget* parent, const QString& importCache
     addNavigation("map","地图","map",true,true);
     addNavigation("favorites","收藏","star",false,true);
     addNavigation("history","历史","history",false,true);
+    addNavigation("online","在线地图","globe",false,true);
     addNavigation("offline","离线地图","download",false,true);
     addNavigation("settings","设置","sliders",true,true);
     addNavigation("import","数据导入","upload",true,false);
@@ -237,7 +239,16 @@ MainWindow::MainWindow(Theme& theme, QWidget* parent, const QString& importCache
     auto* offlinePage=new OfflinePage(theme,userData_->available()?userData_->adapter():nullptr);
     registerPage("offline","离线地图","下载、更新和打开地图",offlinePage);
     connectOfflineMaps(offlinePage);
-    trace("offlinePage");
+    auto* onlinePage=new OnlinePage(theme);
+    registerPage("online","在线地图","连接地图服务器，不下载直接使用",onlinePage);
+    connectOnlineMaps(onlinePage);
+    // 两页各自连接。连接成功的服务器填到另一页，不用再输入一次。
+    const auto remember=[this](const QString& address){userData_->setPreference(UserDataService::kScopeApp,UserDataService::kMapServer,address);};
+    connect(onlinePage,&OnlinePage::serverConnected,this,[remember,offlinePage](const QString& address,const QString& token){remember(address);offlinePage->setServer(address,token);});
+    connect(offlinePage,&OfflinePage::serverConnected,this,[remember,onlinePage](const QString& address,const QString& token){remember(address);onlinePage->setServer(address,token);});
+    const QString server=userData_->preference(UserDataService::kScopeApp,UserDataService::kMapServer);
+    onlinePage->setServer(server);offlinePage->setServer(server);
+    trace("mapSourcePages");
     registerLazyPage("components","组件预览","检查公共控件与交互状态。此页为独立演示，不导入业务数据。",[this]{return makeGallery();});
     registerPage("settings","设置","数据与工具、外观与启动、导航偏好",makeSettings());
     trace("galleryAndSettings");
@@ -376,7 +387,7 @@ void MainWindow::refreshNavigation() {
     static const QRegularExpression fileType(QStringLiteral("(\\.(osm|osmx|pbf|gz|bz2|xml|sqlite))+$"),QRegularExpression::CaseInsensitiveOption);
     bar_->place()->setText(map?QString(map->info().name).remove(fileType):QStringLiteral("未打开地图"));
     bar_->place()->setDetail(!map?QStringLiteral(" "):map->localData()?QStringLiteral("离线"):QStringLiteral("在线"));
-    bar_->place()->setToolTip(map?QStringLiteral("当前地图：%1。点一下切换地图").arg(map->info().name):QStringLiteral("选择已导入的地图"));
+    bar_->place()->setToolTip(map?QStringLiteral("当前地图：%1。点一下切换地图").arg(map->info().name):QStringLiteral("选择地图"));
     bar_->place()->setAccessibleName(bar_->place()->toolTip());
 #ifdef P1_VOICE_AVAILABLE
     const auto* voice=findChild<VoiceService*>("voiceService");
@@ -386,7 +397,7 @@ void MainWindow::refreshNavigation() {
 
 void MainWindow::resizeEvent(QResizeEvent* event) {
     QMainWindow::resizeEvent(event);
-    compact_ = width() < 1280;
+    compact_ = width() < 1360;  // 六个页面按钮放得下，还给当前地图留出位置
     bar_->setCompact(compact_);
     applyMapLayout();
 }
@@ -641,9 +652,6 @@ void MainWindow::connectOfflineMaps(OfflinePage* page) {
         const auto use=datasetUse(map.cachePath);
         return OfflinePage::MapUsage{use.inUse,use.blocked};
     });
-    page->setServerAddress(userData_->preference(UserDataService::kScopeApp,UserDataService::kMapServer));
-    connect(page,&OfflinePage::serverConnected,this,[this](const QString& address){
-        userData_->setPreference(UserDataService::kScopeApp,UserDataService::kMapServer,address);});
     connect(page,&OfflinePage::openMapRequested,this,[this](const ImportResult& map,const QString& name,std::optional<QPointF> center,bool showMap){
         std::optional<QPointF> last;  // 同一张地图回到上次的位置
         if(userData_->preference(UserDataService::kScopeApp,UserDataService::kLastDataset)==map.cachePath) {
@@ -653,7 +661,16 @@ void MainWindow::connectOfflineMaps(OfflinePage* page) {
         openDataset(map,last,center,showMap);
         notify(showMap?QStringLiteral("正在打开离线地图：%1").arg(name):QStringLiteral("已更新并重新打开：%1").arg(name));
     });
-    connect(page,&OfflinePage::openOnlineRequested,this,[this](const std::shared_ptr<remote::ApiClient>& client,const protocol::DatasetOffer& offer){
+    connect(page,&OfflinePage::mapReleasing,this,[this](const ImportResult& map){
+        rememberTileCache(map);
+        workflow_->unloadDataset(map.cachePath);
+    });
+    connect(page,&OfflinePage::mapReleased,this,&MainWindow::forgetDataset);
+}
+
+// 在线地图页：地图留在服务器上，本机只缓存看过的瓦片和建筑。
+void MainWindow::connectOnlineMaps(OnlinePage* page) {
+    connect(page,&OnlinePage::openRequested,this,[this](const std::shared_ptr<remote::ApiClient>& client,const protocol::DatasetOffer& offer){
         const auto& p=offer.package;
         // 武汉演示点在范围内时优先，与打开本地地图一致；否则用服务器给出的默认位置。
         const QPointF demo(114.305,30.593);
@@ -663,11 +680,6 @@ void MainWindow::connectOfflineMaps(OfflinePage* page) {
         setCurrentPage("map");
         notify(QStringLiteral("正在使用在线地图：%1").arg(p.name));
     });
-    connect(page,&OfflinePage::mapReleasing,this,[this](const ImportResult& map){
-        rememberTileCache(map);
-        workflow_->unloadDataset(map.cachePath);
-    });
-    connect(page,&OfflinePage::mapReleased,this,&MainWindow::forgetDataset);
 }
 
 bool MainWindow::restoreLastMap() {

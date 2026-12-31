@@ -115,6 +115,7 @@ int main(int argc, char* argv[]) {
             {250, [&window] { window.setCurrentPage("components"); }, "components-light"},
             {250, [&window] { window.setCurrentPage("favorites"); }, "favorites-light"},
             {250, [&window] { window.setCurrentPage("history"); }, "history-light"},
+            {250, [&window] { window.setCurrentPage("online"); }, "online-light"},
             {250, [&window] { window.setCurrentPage("offline"); }, "offline-light"},
             {250, [&window] { window.setCurrentPage("settings"); }, "settings-light"},
 #ifdef P1_VOICE_AVAILABLE

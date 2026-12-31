@@ -4,6 +4,8 @@ add_library(p1_renderer STATIC
     GpuSupport.cpp
     BuildingMesh.cpp
     BuildingLayer.cpp
+    OffscreenGround.cpp
+    OffscreenGround.h
     MapScene.cpp
     MockMapScene.cpp
     LinuxRenderer.cpp

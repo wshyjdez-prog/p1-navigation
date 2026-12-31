@@ -12,6 +12,7 @@
 #include "ui/map/TilePyramid.h"
 #include <QtTest>
 #include <QAction>
+#include <QElapsedTimer>
 #include <QMenu>
 #include <QOpenGLWidget>
 #include <QPushButton>
@@ -176,11 +177,50 @@ private slots:
         MapCamera high=camera;high.view=QRectF(c.x()-5000,c.y()-3125,10000,6250);QVERIFY(store.tiles(high).isEmpty()); // too far out
         store.clear();QVERIFY(store.tiles(camera).isEmpty());QVERIFY(QDir(directory).removeRecursively());
     }
+    // No GPU: the flat map stays on the CPU path; the 3D city is drawn with emulated OpenGL into
+    // an image, never with an OpenGL widget. Where not even that works the map stays flat.
+    void cityWithoutGpu(){
+        ui::Theme theme;theme.apply(*qApp);app::MainWindow window(theme,nullptr,dir_.filePath("cache"));window.resize(1200,800);window.show();window.setCurrentPage("map");
+        auto* canvas=window.findChild<QWidget*>("mapRenderCanvas");auto* view=window.findChild<QAction*>("map3dLayer");auto* flatLayer=window.findChild<QAction*>("mapFlatLayer");auto* gpu=window.findChild<QAction*>("mapGpuRendering");QVERIFY(canvas&&view&&flatLayer&&gpu);
+        if(canvas->property("gpuAvailable").toBool()||!canvas->property("openGlAvailable").toBool())QSKIP("this device has a GPU, or OpenGL is turned off");
+        const auto entry=import();QVERIFY(entry.ok);auto* flow=window.findChild<app::NavigationWorkflow*>();QSignalSpy done(flow,&app::NavigationWorkflow::completed);
+        flow->load(entry,30.593,114.3035,1);QTRY_COMPARE_WITH_TIMEOUT(done.count(),1,10000);QTRY_VERIFY_WITH_TIMEOUT(canvas->property("tilesComplete").toBool(),10000);
+        auto* page=window.findChild<QWidget*>("mapPage");auto active=[&]{return canvas->property("gpuActive").toBool();};auto notice=[&]{return canvas->property("mapNotice").toString();};
+        QVERIFY(!window.findChild<QWidget*>("mapGlLayer"));QVERIFY(view->isEnabled()&&!view->isChecked()&&view->text()=="3D 城市图层");QVERIFY(!gpu->isEnabled()&&!active());
+        QTest::qWait(400);const auto flat=canvas->grab().toImage();
+        view->trigger();QVERIFY(view->isChecked()&&active()&&!gpu->isChecked());QVERIFY2(notice().contains("没有 GPU"),qPrintable(notice()));
+        QVERIFY(QTest::qWaitFor([&]{return notice().contains("不可用")||(canvas->property("map3dShown").toBool()&&canvas->property("buildingCount").toInt()==6&&canvas->property("buildingsComplete").toBool());},10000));
+        if(notice().contains("不可用")){QVERIFY2(notice().contains("OpenGL"),qPrintable(notice()));QTRY_VERIFY(!view->isChecked()&&!active());QCOMPARE(canvas->property("map3dShown").toBool(),false);return;}
+        // Map tiles still arrive after the tilt: wait until the ground has not been drawn for half a second.
+        QElapsedTimer waited;waited.start();bool still=false;while(!still&&waited.elapsed()<15000){canvas->setProperty("groundPaintMs",-1);QTest::qWait(500);still=canvas->property("groundPaintMs").toDouble()<0;}QVERIFY(still);
+        QCOMPARE(canvas->property("mapPitch").toDouble(),54.);const auto tilted=canvas->grab().toImage(); // what is on the screen, buttons included
+        if(!qEnvironmentVariableIsEmpty("P1_TEST_SHOTS"))tilted.save(qEnvironmentVariable("P1_TEST_SHOTS")+"/test-3d-cpu.png");
+        QCOMPARE(tilted.size(),flat.size());int changed=0,samples=0;for(int y=0;y<flat.height();y+=4)for(int x=0;x<flat.width();x+=4){++samples;changed+=std::abs(qGray(flat.pixel(x,y))-qGray(tilted.pixel(x,y)))>6;}
+        QVERIFY2(changed>samples/50,qPrintable(QString("%1 of %2").arg(changed).arg(samples)));
+        // Repainting without a movement does not draw the ground again.
+        const auto painted=canvas->property("gpuFrames").toULongLong();canvas->setProperty("groundPaintMs",-1);canvas->update();
+        QTRY_VERIFY(canvas->property("gpuFrames").toULongLong()>painted);QCOMPARE(canvas->property("groundPaintMs").toDouble(),-1.);
+        // Back to the flat map, the same picture as before; OpenGL has stopped.
+        flatLayer->trigger();QVERIFY(!view->isChecked()&&active());QTRY_VERIFY_WITH_TIMEOUT(!active(),3000);QCOMPARE(canvas->property("map3dShown").toBool(),false);
+        const auto frames=canvas->property("gpuFrames").toULongLong();QTest::qWait(500);QMetaObject::invokeMethod(page,"zoomIn");QTest::qWait(300);QCOMPARE(canvas->property("gpuFrames").toULongLong(),frames);
+        // Navigation starts flat, as the user decided for machines without a GPU, but keeps a chosen 3D city.
+        flow->setEndpoint(true,{114.300,30.592});flow->setEndpoint(false,{114.308,30.592});flow->plan({114.300,30.592},{114.308,30.592});QTRY_VERIFY_WITH_TIMEOUT(!flow->busy()&&flow->state().route.size()>1,10000);
+        auto* drive=window.findChild<ui::SimulatedDrive*>("simulatedDrive");auto* start=window.findChild<QPushButton*>("navigationStart");QVERIFY(drive&&start);
+        start->click();QVERIFY2(drive->active(),qPrintable(drive->lastError()));QVERIFY(!view->isChecked()&&!active());
+        view->trigger();QVERIFY(active()&&canvas->property("navigationFollowing").toBool());QTRY_VERIFY_WITH_TIMEOUT(drive->matchedPosition().has_value(),10000);QTest::qWait(1500);
+        QCOMPARE(canvas->property("mapPitch").toDouble(),54.);window.findChild<QPushButton*>("navigationStop")->click();QVERIFY(view->isChecked()&&active());
+        start->click();QVERIFY(canvas->property("navigationFollowing").toBool());drive->stop();
+        // Often and quickly: ends in the state chosen last.
+        for(int i=0;i<10;++i){(i%2?view:flatLayer)->trigger();QTest::qWait(40);}
+        QVERIFY(view->isChecked()&&active());flatLayer->trigger();QTRY_VERIFY_WITH_TIMEOUT(!active(),3000);
+    }
     void switchNeedsGpu(){
         ui::Theme theme;theme.apply(*qApp);app::MainWindow window(theme,nullptr,dir_.filePath("cache"));window.resize(1200,800);window.show();window.setCurrentPage("map");
         auto* canvas=window.findChild<QWidget*>("mapRenderCanvas");auto* view=window.findChild<QAction*>("map3dLayer");auto* flatLayer=window.findChild<QAction*>("mapFlatLayer");auto* button=window.findChild<QPushButton*>("mapLayerButton");QVERIFY(canvas&&view&&flatLayer&&button);
         QVERIFY(button->isVisible()&&flatLayer->isChecked());
-        if(!canvas->property("gpuAvailable").toBool()){QVERIFY(!view->isEnabled()&&!view->isChecked());view->trigger();QVERIFY(flatLayer->isChecked()&&!canvas->property("map3d").toBool());return;}
+        if(!canvas->property("openGlAvailable").toBool()){ // no OpenGL at all: the reason is in the menu
+            QVERIFY(!view->isEnabled()&&!view->isChecked()&&view->text().startsWith("3D 城市图层（"));view->trigger();QVERIFY(flatLayer->isChecked()&&!canvas->property("map3d").toBool());return;}
+        if(!canvas->property("gpuAvailable").toBool())QSKIP("no GPU (P1_MAP_GPU=software on a display runs it with emulated OpenGL)");
         // Needs OpenGL on a display; without a GPU run it with P1_MAP_GPU=software.
         const auto entry=import();QVERIFY(entry.ok);auto* flow=window.findChild<app::NavigationWorkflow*>();QSignalSpy done(flow,&app::NavigationWorkflow::completed);
         flow->load(entry,30.593,114.3035,1);QTRY_COMPARE_WITH_TIMEOUT(done.count(),1,10000);
@@ -211,9 +251,11 @@ private slots:
         const double before=canvas->property("centerLongitude").toDouble();
         QTest::mousePress(canvas,Qt::LeftButton,{},{600,400});QTest::mouseMove(canvas,{500,400});QTest::mouseMove(canvas,{450,400});QTest::mouseRelease(canvas,Qt::LeftButton,{},{450,400});
         QTRY_VERIFY_WITH_TIMEOUT(canvas->property("centerLongitude").toDouble()>before,3000);
-        // GPU rendering off ends 3D; on again starts flat.
-        auto* gpu=window.findChild<QAction*>("mapGpuRendering");gpu->trigger();QVERIFY(!view->isChecked()&&!view->isEnabled());QTest::qWait(300);
-        gpu->trigger();QVERIFY(view->isEnabled()&&!view->isChecked());QTRY_COMPARE_WITH_TIMEOUT(canvas->property("mapPitch").toDouble(),0.,3000);
+        // GPU rendering off ends 3D; the 3D city can still be chosen, and is all that OpenGL draws then.
+        auto* gpu=window.findChild<QAction*>("mapGpuRendering");auto active=[&]{return canvas->property("gpuActive").toBool();};
+        gpu->trigger();QVERIFY(!view->isChecked()&&view->isEnabled()&&!active());QTest::qWait(300);
+        view->trigger();QVERIFY(view->isChecked()&&!gpu->isChecked()&&active());flatLayer->trigger();QTRY_VERIFY_WITH_TIMEOUT(!active(),3000);
+        gpu->trigger();QVERIFY(active()&&view->isEnabled()&&!view->isChecked());QTRY_COMPARE_WITH_TIMEOUT(canvas->property("mapPitch").toDouble(),0.,3000);
         // 3D navigation along the only street, eastwards.
         flow->setEndpoint(true,{114.300,30.592});flow->setEndpoint(false,{114.308,30.592});flow->plan({114.300,30.592},{114.308,30.592});QTRY_VERIFY_WITH_TIMEOUT(!flow->busy()&&flow->state().route.size()>1,10000);
         auto* drive=window.findChild<ui::SimulatedDrive*>("simulatedDrive");auto* recenter=window.findChild<QPushButton*>("recenterVehicle");QVERIFY(drive&&recenter);
@@ -252,7 +294,7 @@ private slots:
         flatLayer->trigger();drive->stop();start->click();QVERIFY(drive->active()&&!following()&&!view->isChecked());
         view->trigger();QVERIFY(following());drive->stop();QVERIFY(!following());
         flatLayer->trigger();start->click();QVERIFY(following()&&view->isChecked()); // switched off without driving: no lasting choice
-        drive->stop();gpu->trigger();start->click();QVERIFY(drive->active()&&!following()&&!view->isChecked());drive->stop(); // no GPU rendering
+        drive->stop();gpu->trigger();start->click();QVERIFY(drive->active()&&!following()&&!view->isChecked());drive->stop(); // GPU rendering is off
         gpu->trigger(); // the choice is saved
     }
 };

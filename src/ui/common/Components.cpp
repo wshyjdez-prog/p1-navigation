@@ -45,6 +45,12 @@ QWidget* scrollable(QWidget* content) {
 }
 
 namespace {
+// 只建立这个控件自己的窗口。不能用 winId()：它会把同一父控件下的其他控件（包括地图）也变成原生窗口，
+// 地图里的 OpenGL 图层随后变黑或停住。
+struct WindowMaker : QWidget {
+    static void make(QWidget* widget) { (widget->*&WindowMaker::create)(0, true, true); }
+};
+
 void roundMenu(QMenu* menu) {
     menu->setAttribute(Qt::WA_TranslucentBackground);
     // Wayland 要求子菜单的窗口挂在上一级菜单上。同一个菜单有时是子菜单、有时单独弹出，所以每次弹出前再定。
@@ -52,7 +58,7 @@ void roundMenu(QMenu* menu) {
         const auto* above = QApplication::activePopupWidget();
         if (!above || above == menu) above = menu->parentWidget() ? menu->parentWidget()->window() : nullptr;
         if (!above) return;
-        menu->winId();  // 先建窗口才有 windowHandle()
+        WindowMaker::make(menu);  // 先建窗口才有 windowHandle()
         menu->windowHandle()->setTransientParent(above->windowHandle());
     });
 }

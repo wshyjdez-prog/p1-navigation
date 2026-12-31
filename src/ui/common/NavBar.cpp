@@ -70,7 +70,7 @@ NavButton::NavButton(const QString& icon, const QString& text, QWidget* parent) 
     setFocusPolicy(Qt::TabFocus);
     setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
 }
-int NavButton::padding() const { return compact_ ? 14 : disc_ ? 20 : 27; }
+int NavButton::padding() const { return compact_ ? 12 : disc_ ? 20 : 27; }
 int NavButton::iconRoom() const { return disc_ ? kDisc : kIcon; }
 QSize NavButton::sizeHint() const {
     int width = iconRoom() + kIconGap + QFontMetrics(sized(font(), 17, true)).horizontalAdvance(text()) + 2 * padding();

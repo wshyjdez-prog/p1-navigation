@@ -4,7 +4,7 @@
 #include "app/MainWindow.h"
 #include "app/MapDataSource.h"
 #include "app/NavigationWorkflow.h"
-#include "app/user/OfflinePage.h"
+#include "app/user/OnlinePage.h"
 #include "app/user/UserDataService.h"
 #include "app/voice/VoiceInterpreter.h"
 #include "ui/common/MapFont.h"
@@ -346,15 +346,14 @@ private:
         }
     };
     void openOnline(Desk& desk) {
-        desk.window.setCurrentPage("offline");
-        auto* page = desk.window.findChild<app::OfflinePage*>("offlinePage");
-        QTRY_VERIFY(!page->busy());
-        page->findChild<QLineEdit*>("offlineSourceInput")->setText(address());
-        page->findChild<QLineEdit*>("offlineToken")->setText(QLatin1String(kToken));
-        page->findChild<QPushButton*>("offlineCheckUpdates")->click();
+        desk.window.setCurrentPage("online");
+        auto* page = desk.window.findChild<app::OnlinePage*>("onlinePage");
+        page->findChild<QLineEdit*>("onlineServer")->setText(address());
+        page->findChild<QLineEdit*>("onlineToken")->setText(QLatin1String(kToken));
+        page->findChild<QPushButton*>("onlineConnect")->click();
         QTRY_VERIFY_WITH_TIMEOUT(!page->busy(), 10000);
-        page->findChild<QListWidget*>("offlineCandidateList")->setCurrentRow(0);
-        page->findChild<QPushButton*>("offlineOpenOnline")->click();
+        page->findChild<QListWidget*>("onlineMapList")->setCurrentRow(0);
+        page->findChild<QPushButton*>("onlineOpen")->click();
         QTRY_VERIFY_WITH_TIMEOUT(desk.canvas->property("tilesComplete").toBool() && desk.canvas->property("realDataset").toBool(), 30000);
     }
 

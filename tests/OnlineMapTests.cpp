@@ -8,6 +8,7 @@
 #include "app/NavigationWorkflow.h"
 #include "app/RoutePlanning.h"
 #include "app/user/OfflinePage.h"
+#include "app/user/OnlinePage.h"
 #include "contracts/ImportedDataset.h"
 #include "data/import/OsmImportParser.h"
 #include "data/import/Sqlite.h"
@@ -26,6 +27,7 @@
 #include "ui/map/TilePyramid.h"
 
 #include <QAction>
+#include <QDirIterator>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -671,17 +673,35 @@ private slots:
         theme.apply(*qApp);
         window.resize(1280, 800);
         window.show();
-        window.setCurrentPage("offline");
-        auto* page = window.findChild<app::OfflinePage*>("offlinePage");
-        QTRY_VERIFY(!page->busy());
-        auto* open = page->findChild<QPushButton*>("offlineOpenOnline");
+        // 还没有打开地图：地图页给出去“在线地图”的按钮。
+        window.findChild<QPushButton*>("emptyMapOnline")->click();
+        QCOMPARE(window.currentPageId(), QStringLiteral("online"));
+        auto* page = window.findChild<app::OnlinePage*>("onlinePage");
+        auto* offline = window.findChild<app::OfflinePage*>("offlinePage");
+        auto* open = page->findChild<QPushButton*>("onlineOpen");
+        auto* list = page->findChild<QListWidget*>("onlineMapList");
+        auto* status = page->findChild<QLabel*>("onlineStatus");
+        const auto type = [&](const char* name, const QString& text) { page->findChild<QLineEdit*>(name)->setText(text); };
+        const auto join = [&] { page->findChild<QPushButton*>("onlineConnect")->click(); return QTest::qWaitFor([&] { return !page->busy(); }, 10000); };
         QVERIFY(!open->isEnabled());
-        page->findChild<QLineEdit*>("offlineSourceInput")->setText(address());
-        page->findChild<QLineEdit*>("offlineToken")->setText(QLatin1String(kToken));
-        page->findChild<QPushButton*>("offlineCheckUpdates")->click();
-        QTRY_VERIFY_WITH_TIMEOUT(!page->busy(), 10000);
-        page->findChild<QListWidget*>("offlineCandidateList")->setCurrentRow(0);
-        QVERIFY2(open->isEnabled(), qPrintable(page->findChild<QLabel*>("offlineSourceLabel")->text()));
+        QVERIFY(join() && status->text().contains(QStringLiteral("请先填写服务器地址")));
+        type("onlineServer", address());
+        type("onlineToken", QStringLiteral("wrong-token"));
+        QVERIFY(join());
+        QVERIFY2(status->text().contains(QStringLiteral("无法连接")) && status->text().contains(QStringLiteral("令牌")), qPrintable(status->text()));
+        QVERIFY(list->count() == 0 && !open->isEnabled());
+        QVERIFY(offline->findChild<QLineEdit*>("offlineSourceInput")->text().isEmpty());  // 没有连上，不带到另一页
+        type("onlineToken", QLatin1String(kToken));
+        QVERIFY(join());
+        QCOMPARE(list->count(), 1);
+        QVERIFY2(list->item(0)->text().contains(QStringLiteral("3D 城市")) && list->item(0)->text().contains(QStringLiteral("路线：")), qPrintable(list->item(0)->text()));
+        QVERIFY2(open->isEnabled(), qPrintable(status->text()));  // 第一张地图已选中
+        // 离线地图页填好同一台服务器，但不联网，也没有在线打开的按钮。
+        QCOMPARE(offline->findChild<QLineEdit*>("offlineSourceInput")->text(), address());
+        QCOMPARE(offline->findChild<QLineEdit*>("offlineToken")->text(), QLatin1String(kToken));
+        QVERIFY(!offline->busy() && offline->findChild<QListWidget*>("offlineCandidateList")->count() == 0);
+        for (auto* b : offline->findChildren<QPushButton*>()) QVERIFY2(!b->text().contains(QStringLiteral("在线")), qPrintable(b->text()));
+        if (const QString captures = qEnvironmentVariable("P1_CAPTURE_DIR"); !captures.isEmpty()) window.grab().save(captures + "/online-page-test.png");
         open->click();
         QCOMPARE(window.currentPageId(), QStringLiteral("map"));
 
@@ -712,8 +732,8 @@ private slots:
         // 可以导航；暂不支持的功能禁用并说明原因
         QVERIFY(window.findChild<QPushButton*>("navigationStart")->isEnabled());
         QVERIFY(!window.findChild<QMenu*>("mapRouteAlgorithmMenu")->isEnabled());
-        // 3D 图层只取决于这台电脑有没有 GPU，与离线地图相同。
-        QCOMPARE(window.findChild<QAction*>("map3dLayer")->isEnabled(), canvas->property("gpuAvailable").toBool());
+        // 3D 图层只取决于这台电脑能不能用 OpenGL（没有 GPU 也可以），与离线地图相同。
+        QCOMPARE(window.findChild<QAction*>("map3dLayer")->isEnabled(), canvas->property("openGlAvailable").toBool());
         QVERIFY(!window.findChild<QAction*>("map3dLayer")->text().contains(QStringLiteral("服务器")));
         if (const QString captures = qEnvironmentVariable("P1_CAPTURE_DIR"); !captures.isEmpty()) { QTest::qWait(500); window.grab().save(captures + "/online-map-test.png"); }
 
@@ -733,6 +753,75 @@ private slots:
         flow->plan(QPointF(114.3030, 30.5930), QPointF(114.3150, 30.6100));
         QTRY_VERIFY_WITH_TIMEOUT(!flow->busy() && flow->lastResult().ok, 20000);
         QTRY_VERIFY(!canvas->property("mapNotice").toString().contains(QStringLiteral("服务器没有运行")));
+    }
+
+    // 平面底图全部由服务器画，本机只显示图片（组员 1 于 2026-12-31 确认的要求）。
+    // 把服务器画好的瓦片都换成纯色，再用没有缓存的客户端打开同一处：
+    // 除了比例尺和来源说明，窗口里只能有这个颜色。本机只要自己画了道路、水面或地名，就会露出来。
+    void flatMapIsDrawnByTheServer() {
+        QVERIFY(publish(importCity(cityOsm(40))));
+        const QColor paint(255, 0, 255);
+        // 每次都是新的客户端；依次看打开时的视野和放大后的视野。
+        const auto look = [&](const QString& client) {
+            QVector<QImage> seen;
+            const auto map = openRemote(QStringLiteral("city"), kToken);
+            if (!map) return seen;
+            ui::Theme theme;
+            app::MainWindow window(theme, nullptr, dir_->filePath(client));
+            theme.apply(*qApp);
+            window.resize(1280, 800);
+            window.show();
+            auto* page = window.findChild<QWidget*>("mapPage");
+            auto* canvas = window.findChild<QWidget*>("mapRenderCanvas");
+            if (auto* gpu = window.findChild<QAction*>("mapGpuRendering"); gpu->isChecked()) gpu->trigger();  // render() 看不到 OpenGL 画面
+            window.setCurrentPage("map");
+            window.workflow()->openMap(map);
+            for (int step = 0; step < 2; ++step) {
+                if (step) for (int i = 0; i < 2; ++i) QMetaObject::invokeMethod(page, "zoomIn");
+                QTest::qWait(400);  // 等视野变化后的加载开始
+                if (!QTest::qWaitFor([&] { return canvas->property("tilesComplete").toBool() && canvas->property("realDataset").toBool(); }, 30000)) return seen;
+                QTest::qWait(200);
+                QImage picture(canvas->size(), QImage::Format_RGB32);
+                canvas->render(&picture, {}, {}, QWidget::DrawWindowBackground);  // 不含浮在地图上的提示条
+                seen.append(picture);
+            }
+            return seen;
+        };
+        // 右下角是比例尺和来源说明，由本机写。
+        const auto drawn = [&](const QImage& image) {
+            const QRect corner(image.width() - 420, image.height() - 60, 420, 60);
+            int other = 0;
+            for (int y = 0; y < image.height(); ++y)
+                for (int x = 0; x < image.width(); ++x)
+                    if (!corner.contains(x, y) && image.pixel(x, y) != paint.rgb()) ++other;
+            return other;
+        };
+        QVERIFY(startProcess(data()));
+        const auto real = look(QStringLiteral("first"));
+        stopProcess();
+        QCOMPARE(real.size(), 2);
+        int replaced = 0;
+        for (QDirIterator it(dir_->filePath("server-cache"), {"*.png"}, QDir::Files, QDirIterator::Subdirectories); it.hasNext();) {
+            QImage image(it.next());
+            QVERIFY(!image.isNull());
+            image = image.convertToFormat(QImage::Format_RGB32);
+            image.fill(paint);
+            QVERIFY(image.save(it.filePath(), "PNG"));
+            ++replaced;
+        }
+        QVERIFY(replaced > 10);
+        QVERIFY(startProcess(data()));
+        const auto plain = look(QStringLiteral("second"));
+        QCOMPARE(plain.size(), 2);
+        for (int i = 0; i < 2; ++i) {
+            if (const QString captures = qEnvironmentVariable("P1_CAPTURE_DIR"); !captures.isEmpty()) {
+                real[i].save(captures + QStringLiteral("/server-tiles-%1.png").arg(i));
+                plain[i].save(captures + QStringLiteral("/server-tiles-%1-plain.png").arg(i));
+            }
+            QCOMPARE(plain[i].size(), real[i].size());
+            QVERIFY(drawn(real[i]) > real[i].width() * real[i].height() / 2);
+            QCOMPARE(drawn(plain[i]), 0);
+        }
     }
 
     // 真实数据（默认跳过）：没有任何本地地图的桌面程序，在线打开湖北，看图、搜索、规划。

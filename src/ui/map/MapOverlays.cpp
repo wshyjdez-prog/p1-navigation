@@ -830,19 +830,21 @@ void ConfirmBar::fit(int room) {
     resize(sizeHint());
 }
 
-EmptyMapCard::EmptyMapCard(QWidget* parent) : Panel(PanelTone::Light, parent), download(button(QStringLiteral("下载离线地图"), true)), import(button(QStringLiteral("导入地图文件"))), choose(button(QStringLiteral("打开已有地图"))) {
+EmptyMapCard::EmptyMapCard(QWidget* parent) : Panel(PanelTone::Light, parent), online(button(QStringLiteral("使用在线地图"), true)), download(button(QStringLiteral("下载离线地图"))), import(button(QStringLiteral("导入地图文件"))), choose(button(QStringLiteral("打开已有地图"))) {
     setObjectName("emptyMapCard");
     auto* column = new QVBoxLayout(this);
     column->setContentsMargins(S + 28, S + 26, S + 28, S + 26);
     column->setSpacing(12);
     column->addWidget(overlayText(QStringLiteral("还没有打开地图"), 22, true));
     column->addSpacing(6);
+    online->setObjectName("emptyMapOnline");
+    static_cast<ActionButton*>(online)->setIconName("globe");
     download->setObjectName("emptyMapDownload");
     static_cast<ActionButton*>(download)->setIconName("download");
     import->setObjectName("emptyMapImport");
     static_cast<ActionButton*>(import)->setIconName("upload");
     choose->setObjectName("emptyMapChoose");
     static_cast<ActionButton*>(choose)->setIconName("map");
-    for (auto* b : {download, import, choose}) column->addWidget(b);
+    for (auto* b : {online, download, import, choose}) column->addWidget(b);
 }
 }  // namespace p1::ui

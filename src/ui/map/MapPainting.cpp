@@ -5,6 +5,8 @@
 #include "ui/map/TilePyramid.h"
 
 #include <QElapsedTimer>
+#include <QHash>
+#include <QImage>
 #include <QLinearGradient>
 #include <QPainterPath>
 #include <QRadialGradient>
@@ -306,6 +308,34 @@ void paintGroundRoute(QPainter& p, const MapContent& c, const MapCamera& camera)
     });
 }
 
+// 给整行文字描边很慢（2 倍屏上的来源说明约 30 毫秒），而比例尺和来源说明很少变化：画一次，之后直接用。
+// 平面地图在工作线程里画，所以用 QImage，每个线程各存一份。
+void keptHaloText(QPainter& p, QPointF baseline, const QString& text, const QColor& ink, const QColor& halo) {
+    constexpr double kMargin = 4;
+    constexpr int kKept = 16;
+    thread_local QHash<QString, QImage> kept;
+    const QTransform device = p.deviceTransform();
+    const double scale = device.m11();
+    const QFontMetricsF fm(p.font());
+    const QString key = QStringLiteral("%1/%2/%3/%4/%5").arg(p.font().key(), ink.name(QColor::HexArgb), halo.name(QColor::HexArgb)).arg(scale).arg(text);
+    auto found = kept.constFind(key);
+    if (found == kept.cend()) {
+        if (kept.size() >= kKept) kept.clear();
+        QImage image((QSizeF(fm.horizontalAdvance(text) + 2 * kMargin, fm.height() + 2 * kMargin) * scale).toSize() + QSize(1, 1), QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        image.setDevicePixelRatio(scale);
+        QPainter q(&image);
+        q.setRenderHints(p.renderHints());
+        q.setFont(p.font());
+        haloText(q, QPointF(kMargin, kMargin + fm.ascent()), text, ink, halo);
+        q.end();
+        found = kept.insert(key, image);
+    }
+    // 对齐到实际像素，文字不发虚。
+    const QPointF at = device.map(baseline - QPointF(kMargin, kMargin + fm.ascent()));
+    p.drawImage(device.inverted().map(QPointF(std::round(at.x()), std::round(at.y()))), *found);
+}
+
 void paintScale(QPainter& p, const MapContent& c, const MapCamera& camera, double metresPerPixel) {
     const auto size = camera.size;
     const double target = metresPerPixel * 100, unit = std::pow(10., std::floor(std::log10(std::max(.001, target))));
@@ -320,11 +350,11 @@ void paintScale(QPainter& p, const MapContent& c, const MapCamera& camera, doubl
     p.drawPolyline(bracket);
     p.setFont(sized(p.font(), 13, true));
     const QString text = distance >= 1000 ? QStringLiteral("%1 km").arg(distance / 1000) : QStringLiteral("%1 m").arg(distance);
-    haloText(p, QPointF(right - width / 2 - QFontMetricsF(p.font()).horizontalAdvance(text) / 2, y - 8), text, c.colors.label, c.colors.labelHalo);
+    keptHaloText(p, QPointF(right - width / 2 - QFontMetricsF(p.font()).horizontalAdvance(text) / 2, y - 8), text, c.colors.label, c.colors.labelHalo);
     p.setFont(sized(p.font(), 11, false));
     const auto& info = c.map->info();
     const QString source = camera.pitch < 1 || info.buildings3dAttribution.isEmpty() ? info.attribution : info.attribution + QStringLiteral(" · ") + info.buildings3dAttribution;
-    haloText(p, QPointF(right - QFontMetricsF(p.font()).horizontalAdvance(source), size.height() - 7), source, c.colors.label, c.colors.labelHalo);
+    keptHaloText(p, QPointF(right - QFontMetricsF(p.font()).horizontalAdvance(source), size.height() - 7), source, c.colors.label, c.colors.labelHalo);
     p.setFont(QFont());
 }
 

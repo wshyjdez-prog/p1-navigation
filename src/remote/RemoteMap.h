@@ -1,6 +1,8 @@
 #pragma once
 // 在线地图：底图、搜索和规划都由 p1-map-server 完成，本机不需要地图数据。
 // 与本地地图实现同一接口（MapDataSource），地图页的绘制和操作完全共用。
+// 平面底图由服务器画成图片，本机只下载、拼接和缩放，不画道路、水面和地名（测试 flatMapIsDrawnByTheServer）。
+// 3D 城市由服务器提供建筑和地名数据，在本机绘制。
 #include "app/MapDataSource.h"
 #include "protocol/Protocol.h"
 #include "remote/ApiClient.h"

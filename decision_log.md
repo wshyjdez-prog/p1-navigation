@@ -1318,6 +1318,7 @@ Windows Qt 6.12 Release 预检中 A 相对 B 的中位耗时低约 3.0%，P95 �
 - 仅 C：`simplified()`、`buildMesh()` 的 `simplify`、`BuildingStore::tiles()` 的远近判断、测试 `simplifiedMeshKeepsShape`。
 - 试验专用，选定后删除：`BuildingVariant`、`BuildingStore::setVariant()`；`tools/bench/Buildings3DTrial.cpp`、`Map3DWindowTrial.cpp`；`CMakeLists.txt` 的 `P1_BUILD_3D_TRIAL`。
 - 证据：[试验程序、数据与截图](docs/benchmarks/trials/DEC-20261223-1-buildings-3d-01/)；对标 `NAVIT-20261223-1-buildings-3d-01`；日志：ai_log 对话编号 67。
+- 补充（2026-12-31，1 号）：用户要求在线地图能开 3D 城市，而本机没有 GPU。绘制方式仍是方案 C，没有换算法；没有 GPU 时，同一个 `BuildingLayer` 改在离屏画面里绘制（`OffscreenGround`）。“没有 GPU 就默认关闭 GPU 绘制”保持不变：GPU 开关仍不可用，平面地图仍由处理器绘制，开始导航不会自动进入 3D；用户自己选“3D 城市图层”时才使用。见 `NAVIT-20261231-1-online-3d-cpu-01`。
 
 #### 清理与复测（2026-12-23）
 

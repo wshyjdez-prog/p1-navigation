@@ -98,7 +98,7 @@ cmake --install build-release --prefix "$HOME/p1-navigation"
 
 ## 服务端与离线地图（1 号，进行中）
 
-本项目正在改造成“服务端 + 客户端”，分阶段进行，见 [服务端方案](docs/server-plan.md)。已实现阶段 1 至 4：`p1-map-server` 提供城市地图下载、在线底图、地点搜索、路径规划、在线导航和文字指令；桌面程序的“离线地图”页可以下载后离线使用，也可以直接在线打开。在线地图也有 3D 城市图层、3D 导航、当前道路名和车道，桌面端和安卓都可用（1.1.0 起）。使用与部署见 [部署说明](docs/server-deployment.md)，接口见 [接口文档](docs/server-api.md)。安卓客户端（`android/`）代码已写完，尚未在真手机上验证，见[使用与测试](docs/android-client.md)和[方案与进展](docs/android-plan.md)。
+本项目正在改造成“服务端 + 客户端”，分阶段进行，见 [服务端方案](docs/server-plan.md)。已实现阶段 1 至 4：`p1-map-server` 提供城市地图下载、在线底图、地点搜索、路径规划、在线导航和文字指令；桌面程序在“离线地图”页下载后离线使用，在“在线地图”页不下载直接使用（1.4.0 及以前没有“在线地图”页，在“离线地图”页点“在线打开”）。在线地图也有 3D 城市图层、3D 导航、当前道路名和车道，桌面端和安卓都可用（1.1.0 起）。使用与部署见 [部署说明](docs/server-deployment.md)，接口见 [接口文档](docs/server-api.md)。安卓客户端（`android/`）代码已写完，尚未在真手机上验证，见[使用与测试](docs/android-client.md)和[方案与进展](docs/android-plan.md)。
 
 ## 统一开发环境
 

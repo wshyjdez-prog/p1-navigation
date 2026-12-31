@@ -6,6 +6,7 @@ namespace p1::renderer {
 // Whether the map may be drawn with OpenGL on a real GPU.
 struct GpuInfo {
     bool available = false;  // the map's GPU switch can be turned on
+    bool openGl = true;      // OpenGL may be used at all, also emulated by the CPU (the 3D city)
     bool software = false;   // OpenGL works, but the CPU emulates it
     QString renderer;        // GL_RENDERER, empty when no context was created
     QString reason;          // why it is not available

@@ -263,6 +263,6 @@ private:
 class EmptyMapCard final : public Panel {
 public:
     explicit EmptyMapCard(QWidget* parent);
-    QPushButton *download, *import, *choose;
+    QPushButton *online, *download, *import, *choose;
 };
 }  // namespace p1::ui

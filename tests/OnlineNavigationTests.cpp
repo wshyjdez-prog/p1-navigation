@@ -7,7 +7,7 @@
 #include "app/NavigationWorkflow.h"
 #include "app/RoutePlanning.h"
 #include "app/guidance/RouteGuidance.h"
-#include "app/user/OfflinePage.h"
+#include "app/user/OnlinePage.h"
 #include "remote/RemoteNavigationRun.h"
 #include "server/DatasetCatalog.h"
 #include "ui/common/MapFont.h"
@@ -770,19 +770,18 @@ private slots:
     }
 
 private:
-    // 在“离线地图”页连接服务器，在线打开第 row 个地图。
+    // 在“在线地图”页连接服务器，打开第 row 个地图。
     void openInWindow(app::MainWindow& window, int row) {
         window.resize(1280, 800);
         window.show();
-        window.setCurrentPage("offline");
-        auto* page = window.findChild<app::OfflinePage*>("offlinePage");
-        QTRY_VERIFY(!page->busy());
-        page->findChild<QLineEdit*>("offlineSourceInput")->setText(address());
-        page->findChild<QLineEdit*>("offlineToken")->setText(QLatin1String(kToken));
-        page->findChild<QPushButton*>("offlineCheckUpdates")->click();
+        window.setCurrentPage("online");
+        auto* page = window.findChild<app::OnlinePage*>("onlinePage");
+        page->findChild<QLineEdit*>("onlineServer")->setText(address());
+        page->findChild<QLineEdit*>("onlineToken")->setText(QLatin1String(kToken));
+        page->findChild<QPushButton*>("onlineConnect")->click();
         QTRY_VERIFY_WITH_TIMEOUT(!page->busy(), 10000);
-        page->findChild<QListWidget*>("offlineCandidateList")->setCurrentRow(row);
-        page->findChild<QPushButton*>("offlineOpenOnline")->click();
+        page->findChild<QListWidget*>("onlineMapList")->setCurrentRow(row);
+        page->findChild<QPushButton*>("onlineOpen")->click();
         auto* canvas = window.findChild<QWidget*>("mapRenderCanvas");
         QTRY_VERIFY_WITH_TIMEOUT(canvas->property("tilesComplete").toBool() && canvas->property("realDataset").toBool(), 60000);
     }
@@ -927,7 +926,8 @@ private slots:
         window.show();
         window.setCurrentPage("map");
         auto* canvas = window.findChild<QWidget*>("mapRenderCanvas");
-        if (!canvas->property("gpuAvailable").toBool()) QSKIP("没有可用的 OpenGL");
+        if (!canvas->property("openGlAvailable").toBool()) QSKIP("没有可用的 OpenGL");
+        const bool gpu = canvas->property("gpuAvailable").toBool();
         QVERIFY(startProcess(published, {"--quiet"}));
         openInWindow(window, QTest::currentDataTag() == QLatin1String("hubei") ? 0 : 1);
         if (QTest::currentTestFailed()) return;
@@ -938,6 +938,7 @@ private slots:
             // 地图上的文字由 QPainter 画在 OpenGL 层里，只有该层自己的帧缓冲里有；再把浮层画上去。
             auto* layer = window.findChild<QOpenGLWidget*>("mapGlLayer");
             QImage image = window.grab().toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+            if (!layer) { image.save(d + "/online-3d-" + tag + "-" + what + ".png"); return; }  // 没有 GPU：画面就在窗口里
             QPainter p(&image);
             p.drawImage(QRect(layer->mapTo(&window, QPoint()), layer->size()), layer->grabFramebuffer());
             for (auto* panel : canvas->findChildren<QWidget*>(Qt::FindDirectChildrenOnly))
@@ -969,18 +970,23 @@ private slots:
         const int buildings = canvas->property("buildingCount").toInt();
         QTest::qWait(1000);
         save("city");
-        // 3D 导航：自动进入，车辆在镜头固定的位置，显示当前道路和车道。
+        // 3D 导航：有 GPU 时自动进入，没有时先选 3D 城市；车辆在镜头固定的位置，显示当前道路和车道。
         city->setChecked(false);
         window.findChild<QAction*>("mapFlatLayer")->trigger();
+        if (!gpu) city->trigger();
         window.findChild<QPushButton*>("navigationStart")->click();
         QVERIFY(drive->active() && city->isChecked());
         QTRY_VERIFY2_WITH_TIMEOUT(drive->matchedPosition().has_value(), qPrintable(drive->phase()), 20000);
         const auto frames = canvas->property("gpuFrames").toULongLong();
         t.start();
         bool road = false, lanes = false;
-        while (t.elapsed() < 45000 && drive->active() && !drive->arrived() && !(lanes && t.elapsed() > 15000)) {
+        QVector<double> ground, scene;  // 每帧画地面和画其余内容的毫秒数，每 250 毫秒取一次
+        const int limitMs = qEnvironmentVariableIsSet("P1_DRIVE_MS") ? qEnvironmentVariableIntValue("P1_DRIVE_MS") : 45000;
+        while (t.elapsed() < limitMs && drive->active() && !drive->arrived() && !(lanes && t.elapsed() > 15000)) {
             QTest::qWait(250);
             road |= window.findChild<QWidget*>("roadChip")->isVisible();
+            ground.append(canvas->property("groundPaintMs").toDouble());
+            scene.append(canvas->property("gpuPaintMs").toDouble());
             if (!lanes && window.findChild<QWidget*>("lanePanel")->isVisible()) {
                 lanes = true;
                 QTest::qWait(600);
@@ -991,6 +997,8 @@ private slots:
         QVERIFY(drive->active() && canvas->property("map3dShown").toBool() && canvas->property("navigationFollowing").toBool());
         QCOMPARE(canvas->property("mapPitch").toDouble(), 54.);
         QVERIFY(road);
+        const auto median = [](QVector<double> v) { std::sort(v.begin(), v.end()); return v.isEmpty() ? 0. : v[v.size() / 2]; };
+        qInfo().noquote() << "画布" << canvas->size() * canvas->devicePixelRatioF() << "像素；每帧中位：地面" << QString::number(median(ground), 'f', 1) << "毫秒，其余" << QString::number(median(scene), 'f', 1) << "毫秒";
         QVERIFY2(!canvas->property("mapNotice").toString().contains(QStringLiteral("3D 建筑")), qPrintable(canvas->property("mapNotice").toString()));
         save("drive");
         const auto rss = [](const QString& process) {

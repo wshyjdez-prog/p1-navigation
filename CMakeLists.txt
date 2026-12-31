@@ -168,6 +168,8 @@ add_library(p1_ui STATIC
     src/app/user/UserPage.h
     src/app/user/OfflinePage.cpp
     src/app/user/OfflinePage.h
+    src/app/user/OnlinePage.cpp
+    src/app/user/OnlinePage.h
     ${P1_UI_VOICE_SOURCES}
     src/app/MainWindow.cpp)
 target_include_directories(p1_ui PUBLIC src)
@@ -294,6 +296,9 @@ if(BUILD_TESTING)
     target_link_libraries(p1-buildings3d-tests PRIVATE p1_ui Qt6::OpenGLWidgets Qt6::Test)
     add_test(NAME map-buildings-3d COMMAND p1-buildings3d-tests)
     set_tests_properties(map-buildings-3d PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    # OpenGL 完全关闭时 3D 城市不可选，并说明原因。
+    add_test(NAME map-buildings-3d-off COMMAND p1-buildings3d-tests switchNeedsGpu)
+    set_tests_properties(map-buildings-3d-off PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;P1_MAP_GPU=off")
     # 1 号：离线地图全流程（真实启动服务端程序，下载后关闭服务端再导航）。
     if(P1_BUILD_SERVER)
         qt_add_executable(p1-offline-map-tests tests/OfflineMapTests.cpp)

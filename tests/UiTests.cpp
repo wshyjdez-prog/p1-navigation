@@ -69,11 +69,11 @@ private slots:
         QVERIFY(window_->height() <= qMax(720,available.height()));
     }
 
-    // 启动即地图；底部导航栏只有五个主要页面，工具类页面从“设置”进入并可返回。
+    // 启动即地图；底部导航栏只有六个主要页面，工具类页面从“设置”进入并可返回。
     void bottomBarSwitchesPagesAndToolsReturnToSettings() {
         QCOMPARE(window_->currentPageId(),QString("map"));
         QVERIFY(!window_->findChild<QWidget*>("workspaceHeader")->isVisible());
-        for (const char* id : {"map","favorites","history","offline","settings"}) {
+        for (const char* id : {"map","favorites","history","online","offline","settings"}) {
             auto* button = window_->findChild<QPushButton*>(QString("nav_%1").arg(id));
             QVERIFY2(button && button->isVisible() && button->isEnabled(),id);
             QTest::mouseClick(button,Qt::LeftButton);
@@ -239,7 +239,7 @@ private slots:
     // 弹窗都用项目自己的样式：没有系统标题栏，圆角以外透明，按钮是中文，危险操作默认停在“取消”。
     // 操作说明只在帮助里：每个快捷键都写到，页面上不出现。
     void helpHoldsTheInstructions() {
-        for (const char* id : {"favorites","history","offline","import","settings","components"}) {
+        for (const char* id : {"favorites","history","online","offline","import","settings","components"}) {
             QVERIFY(window_->setCurrentPage(id));
             for (auto* text : window_->findChildren<QLabel*>()) if (text->isVisible())
                 for (const char* words : {"Ctrl+","保存在本机","数据位置","保存位置","还没有收藏","暂无历史","还没有下载"})
@@ -370,10 +370,39 @@ private slots:
         themes->popup({90,90});
         QCOMPARE(themes->windowHandle()->transientParent(),more->windowHandle());
         for (auto* menu : {themes,more,layers}) menu->close();
-        // “选择已导入地图”也会从底栏单独弹出。
+        // “切换地图”也会从底栏单独弹出；在线地图和离线地图各有入口。
         maps->popup({20,20});
         QCOMPARE(maps->windowHandle()->transientParent(),window_->windowHandle());
         maps->close();
+        // 弹出菜单不能让地图等控件变成独立的原生窗口：3D 用的 OpenGL 图层会因此变黑或停住。
+        for (const auto* widget : window_->findChildren<QWidget*>())
+            QVERIFY2(widget->isWindow() || !widget->testAttribute(Qt::WA_NativeWindow),qPrintable(widget->objectName()));
+        for (const auto& [action,page] : {std::pair{"mapOnlinePage","online"},{"mapOfflinePage","offline"}}) {
+            QVERIFY(window_->setCurrentPage("map"));
+            maps->findChild<QAction*>(action)->trigger();
+            QCOMPARE(window_->currentPageId(),QString(page));
+        }
+    }
+
+    // 各种宽度下，导航栏的按钮互不重叠，当前地图的名称和“在线/离线”留有位置。
+    void bottomBarFitsEveryWidth() {
+        QVERIFY(window_->setCurrentPage("settings"));
+        auto* place = window_->findChild<QPushButton*>("currentMap");
+        for (int width : {1024,1100,1279,1280,1359,1360,1366,1440}) {
+            window_->resize(width,720);
+            QTRY_COMPARE(window_->width(),width);
+            QCoreApplication::processEvents();
+            int right = place->geometry().right();
+            QVERIFY2(place->width()>=160,qPrintable(QString("%1: %2").arg(width).arg(place->width())));
+            for (const char* id : {"map","favorites","history","online","offline","settings"}) {
+                const auto* button = window_->findChild<QPushButton*>(QString("nav_%1").arg(id));
+                QVERIFY2(button->x()>right && button->width()>=button->sizeHint().width(),qPrintable(QString("%1 %2").arg(width).arg(id)));
+                right = button->geometry().right();
+            }
+            const auto* voice = window_->findChild<QPushButton*>("voiceAssistant");
+            if (voice->isVisible()) { QVERIFY(voice->x()>right); right = voice->geometry().right(); }
+            QVERIFY2(right<width,qPrintable(QString::number(width)));
+        }
     }
 
     void disabledRoutesDoNotChangePage() {
@@ -437,11 +466,11 @@ private slots:
         auto* replacement = new QWidget;
         QVERIFY(window_->registerPage("import","已接入页面","测试模块替换",replacement));
         QCOMPARE(stack->currentWidget(),replacement);
-        // 启动即创建：导入、地图、收藏、历史、离线地图、设置（+ 语音）；算法与组件预览首次打开时才创建。
+        // 启动即创建：导入、地图、收藏、历史、在线地图、离线地图、设置（+ 语音）；算法与组件预览首次打开时才创建。
 #ifdef P1_VOICE_AVAILABLE
-        QCOMPARE(stack->count(),7);
+        QCOMPARE(stack->count(),8);
 #else
-        QCOMPARE(stack->count(),6);
+        QCOMPARE(stack->count(),7);
 #endif
         QVERIFY(!window_->findChild<QWidget*>("algorithmsPage"));
         QVERIFY(window_->setCurrentPage("algorithms"));
@@ -520,7 +549,7 @@ private slots:
         const QRect viewport(QPoint(0,0),window_->size());
         QVERIFY(viewport.contains(QRect(choose->mapTo(window_,QPoint(0,0)),choose->size())));
         // 最小窗口下底部导航栏仍完整显示，文字不收起。
-        for (const char* id : {"map","favorites","history","offline","settings"}) {
+        for (const char* id : {"map","favorites","history","online","offline","settings"}) {
             auto* button = window_->findChild<QPushButton*>(QString("nav_%1").arg(id));
             QVERIFY(!button->text().isEmpty());
             QVERIFY2(viewport.contains(QRect(button->mapTo(window_,QPoint(0,0)),button->size())),id);
